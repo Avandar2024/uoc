@@ -1,0 +1,12 @@
+[package]
+name = "uoc-planning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+uoc-observation.workspace = true
+uoc-numerics.workspace = true
+
+thiserror.workspace = true

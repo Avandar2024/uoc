@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/domain", "crates/observation", "crates/numerics", "crates/spatial", "crates/scenario", "crates/logistics",
+  "crates/simulation", "crates/campaign", "crates/planning", "crates/persistence",
+  "crates/presentation", "crates/runtime", "crates/rendering", "crates/interface", "crates/editor",
+  "apps/game", "apps/map-editor", "apps/sim-cli", "apps/ai-benchmark",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.2.0"
+license = "MIT OR Apache-2.0"  # Scaffold's own code only; verify original game/assets separately
+
+[workspace.dependencies]
+thiserror = "2"
+# Persistence is an embedded, single-machine backend: no ORM or runtime reflection.
+serde = { version = "=1.0.229", features = ["derive"] }
+ciborium = "=0.2.2"
+zstd = { version = "=0.14.3", default-features = false }
+blake3 = "=1.8.7"
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+bevy = { version = "=0.20.1" }
+# Scientific computing: only the numerics crate may import these directly.
+ndarray = { version = "=0.17.2" }
+nalgebra = { version = "=0.35.0", default-features = false, features = ["std"] }
+faer = { version = "=0.24.4", default-features = false }
+uoc-domain = { path = "crates/domain" }
+uoc-observation = { path = "crates/observation" }
+uoc-numerics = { path = "crates/numerics" }
+uoc-spatial = { path = "crates/spatial" }
+uoc-scenario = { path = "crates/scenario" }
+uoc-logistics = { path = "crates/logistics" }
+uoc-simulation = { path = "crates/simulation" }
+uoc-campaign = { path = "crates/campaign" }
+uoc-planning = { path = "crates/planning" }
+uoc-persistence = { path = "crates/persistence" }
+uoc-presentation = { path = "crates/presentation" }
+uoc-runtime = { path = "crates/runtime" }
+uoc-rendering = { path = "crates/rendering" }
+uoc-interface = { path = "crates/interface" }
+uoc-editor = { path = "crates/editor" }

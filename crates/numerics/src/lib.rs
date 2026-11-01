@@ -1,0 +1,15 @@
+#![forbid(unsafe_code)]
+//! Scientific COMPUTATION primitives, not gameplay rules.
+//!
+//! ndarray: spatially indexed numeric fields, heightmaps, batching.
+//! nalgebra: small-vector geometry / offline transforms.
+//! faer (opt-in): dense linear algebra only when an actual workload needs it.
+//!
+//! No path or supply rules, no GameState, no Bevy, no `petgraph`.
+//! Integer fixed-scale quantities remain authoritative for game decisions.
+pub mod error;
+pub mod field;
+pub mod geometry;
+pub mod scalar;
+#[cfg(feature = "dense-linalg")]
+pub mod dense;

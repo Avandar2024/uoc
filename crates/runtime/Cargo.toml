@@ -1,0 +1,21 @@
+[package]
+name = "uoc-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+uoc-observation.workspace = true
+uoc-simulation.workspace = true
+uoc-presentation.workspace = true
+uoc-persistence = { workspace = true, optional = true }
+uoc-planning = { workspace = true, optional = true }
+bevy.workspace = true
+
+thiserror.workspace = true
+
+[features]
+default = []
+save-support = ["dep:uoc-persistence"]
+ai-support = ["dep:uoc-planning"]

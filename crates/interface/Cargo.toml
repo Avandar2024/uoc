@@ -1,0 +1,12 @@
+[package]
+name = "uoc-interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+uoc-presentation.workspace = true
+bevy.workspace = true
+
+thiserror.workspace = true

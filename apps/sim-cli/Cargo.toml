@@ -1,0 +1,8 @@
+[package]
+name = "uoc-sim-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-simulation = { workspace = true }

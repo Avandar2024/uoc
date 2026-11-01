@@ -1,0 +1,57 @@
+{
+  description = "Rust + Bevy development environment for the UOC engine workspace";
+
+  inputs = {
+    # Same nixpkgs mirror as the NixOS host configuration.
+    nixpkgs.url = "git+https://git.nju.edu.cn/nix-mirror/nixpkgs.git?ref=nixos-unstable";
+
+    # Bevy tracks recent Rust releases; use a matching, reproducible toolchain.
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { nixpkgs, rust-overlay, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
+
+      rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+        extensions = [ "rust-src" "rust-analyzer" "rustfmt" "clippy" ];
+      };
+
+      # Bevy's Linux native build/runtime libraries (Wayland + X11 fallback).
+      bevyLibs = with pkgs; [
+        alsa-lib
+        libudev-zero
+        vulkan-loader
+        libx11
+        libxcursor
+        libxi
+        libxrandr
+        libxkbcommon
+        wayland
+      ];
+    in
+    {
+      formatter.${system} = pkgs.alejandra;
+
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          rustToolchain
+          pkg-config
+          vulkan-tools
+          python3 # scripts/check_architecture.py
+        ];
+
+        buildInputs = bevyLibs;
+
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath bevyLibs;
+        RUST_BACKTRACE = "1";
+      };
+    };
+}

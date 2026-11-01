@@ -1,0 +1,16 @@
+[package]
+name = "uoc-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+uoc-runtime = { workspace = true }
+uoc-rendering = { workspace = true }
+uoc-interface = { workspace = true }
+
+[dev-dependencies]
+uoc-domain.workspace = true
+uoc-observation.workspace = true
+uoc-presentation.workspace = true

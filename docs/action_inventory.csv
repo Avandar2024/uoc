@@ -1,0 +1,64 @@
+legacy_source_line,method,parameters,api_confidence,rule_confidence
+848,deployment_start,self,API confirmed,rules unverified
+851,deployment_end,self,API confirmed,rules unverified
+854,deployment_store_deploy_to_unit,"self, unit_id, fp_identifier",API confirmed,rules unverified
+858,action_elite_store_deploy_to_unit,"self, unit_id, fp_identifier",API confirmed,rules unverified
+861,action_start_turn,"self, complete=False",API confirmed,rules unverified
+873,action_end_turn,self,API confirmed,rules unverified
+876,action_end_game,self,API confirmed,rules unverified
+879,action_surrender_game,self,API confirmed,rules unverified
+881,action_debug_end_game,"self, objectives",API confirmed,rules unverified
+890,action_move,"self, unit_id, route",API confirmed,rules unverified
+893,action_combat,"self, att_id, dfe_id",API confirmed,rules unverified
+896,action_deploy_truck,"self, uv",API confirmed,rules unverified
+899,action_reorg_truck,"self, uv",API confirmed,rules unverified
+902,action_set_trucks,"self, trucks",API confirmed,rules unverified
+905,action_enroute_unit,"self, unit_id, uv",API confirmed,rules unverified
+908,action_enroute_hq,"self, hq_id, uv",API confirmed,rules unverified
+911,action_hq_move,"self, hq_id, uv",API confirmed,rules unverified
+914,action_hq_reorg,"self, hq_id",API confirmed,rules unverified
+917,action_hq_upgrade,"self, hq_id, desc",API confirmed,rules unverified
+920,action_bridge_repair,"self, hq_id, uvt",API confirmed,rules unverified
+923,action_bridge_destroy,"self, hq_id, uvt",API confirmed,rules unverified
+926,action_bridge_create,"self, hq_id, uvt",API confirmed,rules unverified
+929,action_river_crossing,"self, hq_id, unit_id, uv",API confirmed,rules unverified
+932,action_assault_crossing,"self, hq_id, att_id, dfe_id",API confirmed,rules unverified
+935,action_entrenchment,"self, hq_id, unit_id",API confirmed,rules unverified
+938,action_supply_emergency,"self, hq_id, unit_id",API confirmed,rules unverified
+941,action_motor_pool,"self, hq_id, unit_id",API confirmed,rules unverified
+944,action_supply_dump,"self, hq_id, unit_id",API confirmed,rules unverified
+947,action_pindown,"self, hq_id, att_id, dfe_id",API confirmed,rules unverified
+950,action_set_piece_attack,"self, hq_id, att_id, dfe_id",API confirmed,rules unverified
+953,action_suppressive_fire,"self, hq_id, att_id, dfe_id",API confirmed,rules unverified
+956,action_no_retreat,"self, hq_id, unit_id",API confirmed,rules unverified
+959,action_rearguard,"self, hq_id, unit_id",API confirmed,rules unverified
+962,action_elastic_defense,"self, hq_id, unit_id",API confirmed,rules unverified
+965,action_recon_in_force,"self, hq_id, unit_id, uv",API confirmed,rules unverified
+968,action_deploy,"self, hq_id, unit_id, fp_identifier",API confirmed,rules unverified
+972,action_reorg,"self, hq_id, unit_id, fp_identifier",API confirmed,rules unverified
+976,action_transfer,"self, hq_id, from_unit_id, to_unit_id, fp_identifier",API confirmed,rules unverified
+980,action_security_unit,"self, hq_id, nationality, uv, steps, name_brief, name_full",API confirmed,rules unverified
+983,action_air_attack,"self, dfe_id",API confirmed,rules unverified
+986,action_saturation_strike,"self, dfe_id",API confirmed,rules unverified
+989,action_flying_artillery,"self, dfe_id",API confirmed,rules unverified
+992,action_precision_bombing,"self, uv=None, uvt=None",API confirmed,rules unverified
+995,action_naval_bombardment,"self, dfe_id",API confirmed,rules unverified
+998,action_air_supply,"self, unit_id",API confirmed,rules unverified
+1001,action_long_range_recon,"self, uv",API confirmed,rules unverified
+1004,action_naval_landing,"self, unit_id, uv",API confirmed,rules unverified
+1007,action_naval_assault,"self, att_id, dfe_id",API confirmed,rules unverified
+1010,action_para_drop,"self, unit_id, uv",API confirmed,rules unverified
+1013,action_recoup_card,"self, position",API confirmed,rules unverified
+1016,action_change_card_position,"self, from_position, to_position",API confirmed,rules unverified
+1019,action_add_pending_card,"self, position, card_type, unit_id",API confirmed,rules unverified
+1022,action_play_card,"self, position",API confirmed,rules unverified
+1025,action_card_truck,"self, position, hq_id",API confirmed,rules unverified
+1028,action_power_hq,"self, position, hq_id",API confirmed,rules unverified
+1031,action_card_elite_store,"self, position",API confirmed,rules unverified
+1034,action_card_espionage,"self, position",API confirmed,rules unverified
+1037,action_card_arty_prep,"self, position",API confirmed,rules unverified
+1040,action_card_sabotage,"self, position, uv=None, uvt=None",API confirmed,rules unverified
+1043,action_tactical_naval_landing,"self, position, uv",API confirmed,rules unverified
+1046,action_tactical_naval_assault,"self, position, dfe_id",API confirmed,rules unverified
+1049,action_tactical_naval_in_fow,"self, position, uv",API confirmed,rules unverified
+1052,action_tactical_para_drop,"self, position, uv",API confirmed,rules unverified

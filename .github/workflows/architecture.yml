@@ -1,0 +1,17 @@
+name: Architecture and Rust checks
+on:
+  push:
+  pull_request:
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: python3 scripts/check_architecture.py
+      - run: cargo fmt --all --check
+      - run: cargo check --workspace
+      - run: python3 -u scripts/test_progress.py --mode full --heartbeat 15 --timeout 1800
+      - run: cargo clippy --workspace --all-targets

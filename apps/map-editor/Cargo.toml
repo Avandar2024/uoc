@@ -1,0 +1,11 @@
+[package]
+name = "uoc-map-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+uoc-rendering = { workspace = true }
+uoc-interface = { workspace = true }
+uoc-editor = { workspace = true }

@@ -1,0 +1,17 @@
+[package]
+name = "uoc-numerics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Dense linear algebra is NOT needed for combat, paths or supplies; opt in only for proven workloads.
+dense-linalg = ["dep:faer"]
+
+[dependencies]
+ndarray.workspace = true
+nalgebra.workspace = true
+faer = { workspace = true, optional = true }
+
+thiserror.workspace = true

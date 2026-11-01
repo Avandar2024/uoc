@@ -1,0 +1,10 @@
+[package]
+name = "uoc-observation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+
+thiserror.workspace = true

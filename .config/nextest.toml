@@ -1,0 +1,11 @@
+# Per-test progress and bounded tests. Total build time is bounded by scripts/test_progress.py.
+[profile.default]
+status-level = "all"
+final-status-level = "fail"
+failure-output = "immediate"
+fail-fast = false
+slow-timeout = { period = "20s", terminate-after = 6, grace-period = "5s" }
+
+[[profile.default.overrides]]
+filter = 'test(integration_) | test(end_to_end_)'
+slow-timeout = { period = "60s", terminate-after = 10, grace-period = "10s" }

@@ -1,0 +1,58 @@
+# Architecture v0.3 — typed authority boundaries
+
+The authoritative dependency and capability contract is [`TYPE_BOUNDARIES.md`](TYPE_BOUNDARIES.md). This diagram is a **reading aid**; restrictions are implemented with crate dependencies, privacy, private capabilities and private transaction types.
+
+```mermaid
+flowchart TB
+    subgraph USER[Untrusted producers]
+        UI[Bevy input / map and UI]
+        AI[Planner: observation-only missions and speculative overlay]
+    end
+    subgraph VIEW[View-only Rust types]
+        INTENT[ActionIntent: no actor field]
+        OBS[PlayerObservation: sanitized, owned]
+        PRESENT[Bevy VisibleFrame, sprites, animation]
+    end
+    subgraph HOST[Trusted composition root — uoc-runtime]
+        AUTH[PRIVATE Authority Resource]
+    end
+    subgraph SIM[uoc-simulation: private mutable state]
+        SEAT[Borrowed PlayerSeat]
+        ISSUED[IssuedCommand]
+        VALID[Validated]
+        PREP[Prepared]
+        COMMIT[commit: atomic StateDelta]
+        STATE[(GameState / RNG / fog / turn)]
+    end
+    SCENARIO[Validated ScenarioDefinition] -.->|bootstrap TODO| STATE
+    UI --> INTENT
+    AI -->|proposed GameAction only| INTENT
+    INTENT --> AUTH
+    AUTH --> SEAT --> ISSUED --> VALID --> PREP --> COMMIT
+    COMMIT --> STATE
+    STATE -->|filtered observe only| OBS
+    OBS --> AI
+    OBS --> PRESENT
+    COMMIT -.->|privileged Transition, not public UI| AUTH
+```
+
+### Rust crate boundaries
+
+- `uoc-domain`: typed IDs, **untrusted** `GameAction` and `ActionIntent`; no execution authority.
+- `uoc-observation`: owned faction-visible DTO; **does not depend on simulation**.
+- `uoc-simulation`: private `GameState`, internal patches, private rule typestate; sole authority.
+- `uoc-planning`: depends only on `domain` and `observation`; cannot import simulation.
+- `uoc-presentation`: depends only on `domain`, `observation`, Bevy; no simulation Resource.
+- `uoc-runtime`: joins trusted simulation with untrusted input and filtered output; keeps `Authority` private.
+- `uoc-persistence`: trusted privileged snapshot layer, explicitly allowed to depend on simulation; codec still TODO.
+
+### Current deliberate limitations
+
+`SimulationSession::from_scenario` fails with `NotImplemented` until a validated scenario loader exists. `observe` fails with `VisibilityRulesNotImplemented` until fog-of-war rules can be validated. Input commands for unported actions fail. The Bevy app is a graphical shell, not yet a playable game.
+
+Source grounding remains in `SOURCE_EVIDENCE.md`, `LEGACY_FEATURE_MATRIX.md` and `RULE_QUESTIONS.md`. Data fields and action names are provisional when the decompilation had failure markers.
+
+
+## Numeric/data-layout boundary (v0.4)
+
+See [`NUMERICAL_ARCHITECTURE.md`](NUMERICAL_ARCHITECTURE.md) for concrete crate and cost types. `uoc-numerics` owns external math crates; `uoc-spatial` owns typed immutable CSR, not an external graph abstraction. 

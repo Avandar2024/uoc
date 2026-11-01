@@ -1,0 +1,12 @@
+[package]
+name = "uoc-logistics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+uoc-spatial.workspace = true
+uoc-numerics.workspace = true
+
+thiserror.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "uoc-simulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+uoc-domain.workspace = true
+uoc-observation.workspace = true
+uoc-spatial.workspace = true
+uoc-scenario.workspace = true
+uoc-logistics.workspace = true
+
+thiserror.workspace = true

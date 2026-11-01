@@ -1,0 +1,48 @@
+#![forbid(unsafe_code)]
+//! ECS-only renderer. The only game-related inputs are sanitized presentation
+//! components, `VisibleFrame`, and approved static rendering metadata.
+//! GPU materials/meshes are shared asset handles; core simulation is never imported.
+pub mod error;
+pub mod terrain;
+pub mod layout;
+pub mod visuals;
+pub mod animation;
+pub mod diagnostic;
+pub mod overlay;
+pub use error::*;
+pub use layout::RenderSpatialLayout;
+pub use visuals::{RenderPose, RenderBound, VisualAssetCatalog, VisualKind};
+pub use animation::{VisualCue, VisualCueQueue};
+pub use diagnostic::DiagnosticRenderingPlugin;
+pub use overlay::{OverlayRegistry, OverlayLayer, OverlayError};
+use bevy::prelude::*;
+use uoc_presentation::BridgeStage;
+
+/// Explicit ordering: projection's deferred spawns must be visible before binding.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RenderStage { AttachPose, BindMesh, Position, Visibility, Overlays, CollectCues }
+
+pub struct RenderingPlugin;
+impl Plugin for RenderingPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<RenderSpatialLayout>()
+            .init_resource::<terrain::TerrainRenderManifest>()
+            .init_resource::<VisualCueQueue>()
+            .init_resource::<OverlayRegistry>()
+            .configure_sets(Update, (
+                RenderStage::AttachPose,
+                RenderStage::BindMesh,
+                RenderStage::Position,
+                RenderStage::Visibility,
+                RenderStage::Overlays,
+                RenderStage::CollectCues,
+            ).chain())
+            .add_systems(Update, visuals::attach_poses.in_set(BridgeStage::Animate).in_set(RenderStage::AttachPose))
+            .add_systems(Update, visuals::attach_meshes.in_set(BridgeStage::Animate).in_set(RenderStage::BindMesh))
+            .add_systems(Update, visuals::synchronize_poses.in_set(BridgeStage::Animate).in_set(RenderStage::Position))
+            .add_systems(Update, terrain::synchronize_chunk_visibility.in_set(BridgeStage::Animate).in_set(RenderStage::Visibility))
+            .add_systems(Update, overlay::prune_stale_overlays.in_set(BridgeStage::Animate).in_set(RenderStage::Overlays))
+            .add_systems(Update, animation::collect_projection_cues.in_set(BridgeStage::Animate).in_set(RenderStage::CollectCues));
+    }
+}
+

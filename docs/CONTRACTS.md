@@ -1,0 +1,26 @@
+# Type and behavior contracts v0.3
+
+See `TYPE_BOUNDARIES.md` for the normative crate DAG and forbidden APIs.
+
+## Input → authority
+
+`ActionIntent::new(expected_revision, GameAction)` is untrusted and carries **no actor**. The trusted runtime receives it, uses a **private** `Authority` resource and borrows a `PlayerSeat<'_>` from `SimulationSession`. The seat mints a private-fields `IssuedCommand` with actor identity bound by the host. External code cannot construct `IssuedCommand` or `StateDelta`.
+
+The simulation's private `authorize → prepare → commit` chain checks revision and active faction before attempting game rules; phase eligibility follows. All unported action semantics return explicit errors. The finer-grained ownership, fog and multiplayer authentication rules are TODO; don't infer security merely from the types.
+
+## Authority → observation
+
+`SimulationSession::observe(faction)` returns `PlayerObservation`, **not** `&GameState`. The data model separates own-unit stats from minimal enemy contacts. Until the source-informed fog policy is implemented, observation fails closed. `uoc-planning` and `uoc-presentation` cannot name `GameState` because they lack its crate dependency.
+
+## StateDelta, reversibility and visibility
+
+Internal `StatePatch`, `Change`, `apply_delta`, `undo_delta` are `pub(crate)` or private. `Transition` fields are private with read-only accessors. Every changed authoritative field must be captured by StateDelta and round-trip tests, including presence vs null values, RNG, visibility and revision. `Transition` itself is privileged and must not be sent to UI. Only sanitized `ActionOutcome` codes may be reported to the interface.
+
+## Source-specific open work
+
+Movement route semantics, combat formulas, bridge/traffic, HQ supplies, deployment, player enrollment, observability and scenario/campaign codecs are not yet validated. `ScenarioDefinition`, `GameState`, `CampaignState` remain distinct. No replay guarantee until initial snapshot + patch journal + deterministic RNG are tested together.
+
+
+## Action inventory (v0.6)
+
+Read `ACTION_CONTRACTS.md`. All 63 source methods are represented by typed Rust action variants, verified method names/signatures and explicit per-action rule stubs. No gameplay behavior implemented.
