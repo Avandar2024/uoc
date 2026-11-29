@@ -1,7 +1,9 @@
 //! Source-informed tactical missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_position_units.py:7` class `MoveUnitsToBetterPosition`.
 /// Config key: `move_units_to_better_position`. Source file contains failure markers: `False`.
@@ -13,9 +15,16 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct MoveUnitsToBetterPosition;
 impl Mission for MoveUnitsToBetterPosition {
-    fn kind(&self) -> MissionKind { MissionKind::MoveUnitsToBetterPosition }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("MoveUnitsToBetterPosition.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::MoveUnitsToBetterPosition
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "MoveUnitsToBetterPosition.find_future_state",
+        ))
     }
 }
 
@@ -29,9 +38,16 @@ impl Mission for MoveUnitsToBetterPosition {
 #[derive(Default)]
 pub struct OpportunisticAttack;
 impl Mission for OpportunisticAttack {
-    fn kind(&self) -> MissionKind { MissionKind::OpportunisticAttack }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("OpportunisticAttack.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::OpportunisticAttack
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "OpportunisticAttack.find_future_state",
+        ))
     }
 }
 
@@ -45,9 +61,16 @@ impl Mission for OpportunisticAttack {
 #[derive(Default)]
 pub struct OpportunisticMoveAndAttack;
 impl Mission for OpportunisticMoveAndAttack {
-    fn kind(&self) -> MissionKind { MissionKind::OpportunisticMoveAndAttack }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("OpportunisticMoveAndAttack.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::OpportunisticMoveAndAttack
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "OpportunisticMoveAndAttack.find_future_state",
+        ))
     }
 }
 
@@ -61,9 +84,16 @@ impl Mission for OpportunisticMoveAndAttack {
 #[derive(Default)]
 pub struct TheaterAssetAttacks;
 impl Mission for TheaterAssetAttacks {
-    fn kind(&self) -> MissionKind { MissionKind::TheaterAssetAttacks }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("TheaterAssetAttacks.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::TheaterAssetAttacks
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "TheaterAssetAttacks.find_future_state",
+        ))
     }
 }
 
@@ -77,8 +107,15 @@ impl Mission for TheaterAssetAttacks {
 #[derive(Default)]
 pub struct FixEntrenchedUnits;
 impl Mission for FixEntrenchedUnits {
-    fn kind(&self) -> MissionKind { MissionKind::FixEntrenchedUnits }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("FixEntrenchedUnits.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::FixEntrenchedUnits
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "FixEntrenchedUnits.find_future_state",
+        ))
     }
 }

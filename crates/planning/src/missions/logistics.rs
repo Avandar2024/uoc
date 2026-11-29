@@ -1,7 +1,9 @@
 //! Source-informed logistics missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_supply.py:8` class `ClearRailCut`.
 /// Config key: `clear_rail_cut`. Source file contains failure markers: `False`.
@@ -13,9 +15,16 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct ClearRailCut;
 impl Mission for ClearRailCut {
-    fn kind(&self) -> MissionKind { MissionKind::ClearRailCut }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ClearRailCut.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ClearRailCut
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ClearRailCut.find_future_state",
+        ))
     }
 }
 
@@ -29,9 +38,16 @@ impl Mission for ClearRailCut {
 #[derive(Default)]
 pub struct ReorgTruck;
 impl Mission for ReorgTruck {
-    fn kind(&self) -> MissionKind { MissionKind::ReorgTruck }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ReorgTruck.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ReorgTruck
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ReorgTruck.find_future_state",
+        ))
     }
 }
 
@@ -45,9 +61,16 @@ impl Mission for ReorgTruck {
 #[derive(Default)]
 pub struct DeployTruck;
 impl Mission for DeployTruck {
-    fn kind(&self) -> MissionKind { MissionKind::DeployTruck }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("DeployTruck.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::DeployTruck
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "DeployTruck.find_future_state",
+        ))
     }
 }
 
@@ -61,8 +84,15 @@ impl Mission for DeployTruck {
 #[derive(Default)]
 pub struct CutEnemySupply;
 impl Mission for CutEnemySupply {
-    fn kind(&self) -> MissionKind { MissionKind::CutEnemySupply }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("CutEnemySupply.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::CutEnemySupply
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "CutEnemySupply.find_future_state",
+        ))
     }
 }

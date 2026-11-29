@@ -1,7 +1,9 @@
 //! Source-informed infrastructure missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_bridges.py:7` class `RepairBridge`.
 /// Config key: `repair_bridge`. Source file contains failure markers: `False`.
@@ -13,9 +15,16 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct RepairBridge;
 impl Mission for RepairBridge {
-    fn kind(&self) -> MissionKind { MissionKind::RepairBridge }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("RepairBridge.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::RepairBridge
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "RepairBridge.find_future_state",
+        ))
     }
 }
 
@@ -29,8 +38,15 @@ impl Mission for RepairBridge {
 #[derive(Default)]
 pub struct DestroyBridge;
 impl Mission for DestroyBridge {
-    fn kind(&self) -> MissionKind { MissionKind::DestroyBridge }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("DestroyBridge.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::DestroyBridge
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "DestroyBridge.find_future_state",
+        ))
     }
 }

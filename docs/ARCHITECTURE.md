@@ -48,7 +48,7 @@ flowchart TB
 
 ### Current deliberate limitations
 
-`SimulationSession::from_scenario` fails with `NotImplemented` until a validated scenario loader exists. `observe` fails with `VisibilityRulesNotImplemented` until fog-of-war rules can be validated. Input commands for unported actions fail. The Bevy app is a graphical shell, not yet a playable game.
+`SimulationSession::from_scenario` now validates a `ScenarioDefinition` and builds the scheduler state (`turn=1`, `phase=0`, ordinal 1 after the initial `start_turn`/`deployment_start` record) plus units, ownership and the explicit fog mask. It does **not** run the side effects of `StartTurn`/`StartDeployment` (weather, supply, HQ, objectives, fog refresh), because those subsystems are unported. `EndTurn` and `DeploymentEnd` are ported as source-faithful scheduler transitions; `StartTurn` remains blocked on those side effects. `observe` projects the current mask using the source `VisibilityFaction` rules and fails closed (no hexes) when a faction has no explicit mask; fog *propagation* is still unimplemented. Input commands for unported actions fail. The Bevy app is a graphical shell, not yet a playable game.
 
 Source grounding remains in `SOURCE_EVIDENCE.md`, `LEGACY_FEATURE_MATRIX.md` and `RULE_QUESTIONS.md`. Data fields and action names are provisional when the decompilation had failure markers.
 

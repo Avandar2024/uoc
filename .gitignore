@@ -2,3 +2,5 @@
 .DS_Store
 *.swp
 *.swo
+# Local copy of the user's installed game packages; rights are not established.
+/local-game-assets/

@@ -8,8 +8,8 @@ from pathlib import Path
 import sys, tomllib
 root=Path(__file__).resolve().parents[1]
 allowed={
- 'domain':set(), 'observation':{'domain'}, 'numerics':{'ndarray','nalgebra','faer'},
- 'spatial':{'domain','numerics'}, 'scenario':{'domain','spatial'},
+ 'domain':set(), 'observation':{'domain'}, 'numerics':{'ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
+ 'spatial':{'domain','numerics'}, 'scenario':{'domain','spatial','serde','serde_yaml_ng'},
  'logistics':{'domain','spatial','numerics'},
  'simulation':{'domain','observation','spatial','scenario','logistics'},
  'campaign':{'domain','scenario'},
@@ -29,7 +29,7 @@ for manifest in [root/'Cargo.toml', *root.glob('crates/*/Cargo.toml'), *root.glo
 for manifest in root.glob('crates/*/Cargo.toml'):
  if manifest.parent.name != 'numerics':
   with manifest.open('rb') as f: deps=tomllib.load(f).get('dependencies', {})
-  for d in ('ndarray', 'nalgebra', 'faer'):
+  for d in ('ndarray', 'ndarray-npy', 'nalgebra', 'faer', 'differential-dataflow', 'timely'):
    if d in deps: errors.append(f'{manifest.parent.name} must use uoc-numerics instead of {d}')
 for name,permitted in allowed.items():
  p=root/'crates'/name/'Cargo.toml'

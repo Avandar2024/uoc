@@ -38,3 +38,14 @@ Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas no
 - Campaign: saved persistent forces, scenario transitions and conference decisions.
 
 All expected values require reference fixtures and must not be guessed from decompiled methods marked Failure.
+
+## v1.2 status note
+
+- P0 scenario/spatial: validated structural map construction, reversible coordinate lookup,
+  declared-edge CSR, scenario validation and bootstrap are implemented. Legacy asset file
+  import and start-of-game side effects remain TODO.
+- P1 visibility: faction projection is implemented against the explicit fog mask using
+  `VisibilityFaction`; fog propagation and `own` boundary recomputation remain TODO.
+- All movement/combat/supply/turn-transition rules remain unimplemented; `EndTurn` and
+  `DeploymentEnd` are ported (v1.3) but `StartTurn`/`StartDeployment` still cannot run
+  because their weather/supply/HQ/objective/fog recomputation is unported.

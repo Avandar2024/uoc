@@ -6,7 +6,10 @@ pub struct MovementPoints(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Disruption(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EdgeCharge { pub movement: MovementPoints, pub disruption: Disruption }
+pub struct EdgeCharge {
+    pub movement: MovementPoints,
+    pub disruption: Disruption,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdgePassability {
     Blocked,

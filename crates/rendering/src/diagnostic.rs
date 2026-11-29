@@ -1,7 +1,7 @@
 //! Optional debug visuals, not licensed game assets or production art.
 //! Uses only Bevy's built-in PBR; install **after** DefaultPlugins.
-use bevy::prelude::*;
 use crate::visuals::VisualAssetCatalog;
+use bevy::prelude::*;
 
 fn install_debug_assets(
     mut commands: Commands,

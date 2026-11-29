@@ -1,19 +1,25 @@
 #![forbid(unsafe_code)]
 //! The ONLY authoritative mutable state crate. There is no public state-mutation API.
-pub mod error;
-mod state;
-mod transition;
-mod rules;
-mod observation;
-mod session;
+mod bootstrap;
 mod checkpoint;
-pub use state::{UnitState, HqState, ObjectiveState, GameState, TurnState, SupplyHubState,
-    SupplySourceState, StragglersState, WeatherState, BattleResources, DeterministicRandomState};
+pub mod error;
+mod observation;
+mod rules;
+mod session;
+mod state;
+mod supply_search;
+mod transition;
+pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
+pub use state::{
+    BattleResources, DeterministicRandomState, FactionState, GameState, HqState, ObjectiveState,
+    StragglersState, SupplyHubState, SupplySourceState, TurnState, UnitState, WeatherState,
+};
 pub use transition::{StateDelta, Transition};
-pub use error::{SimulationError, RuleRejection, ObservationError, SimulationResult, ViewResult};
 
-pub use session::{SimulationSession, PlayerSeat, IssuedCommand};
 pub use checkpoint::CommittedCheckpoint;
+pub use session::{IssuedCommand, PlayerSeat, SimulationSession};
 
 #[cfg(test)]
 mod error_tests;
+#[cfg(test)]
+mod legacy_terrain_search_tests;

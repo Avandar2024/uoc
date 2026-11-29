@@ -1,10 +1,10 @@
 //! The ECS-facing snapshot is sanitized, owned and explicitly replaceable.
 //! This is *not* an authority capability. Only the runtime can acquire truth.
+use crate::ProjectionError;
 use bevy::prelude::Resource;
 use std::collections::BTreeSet;
 use uoc_domain::{FactionId, HexId};
 use uoc_observation::PlayerObservation;
-use crate::ProjectionError;
 
 /// Read-only render-facing scope. Carries only fog-approved geometry metadata,
 /// never a full observation or an authoritative simulation capability.
@@ -15,9 +15,15 @@ pub struct VisibleScope<'a> {
     visible_hexes: &'a BTreeSet<HexId>,
 }
 impl<'a> VisibleScope<'a> {
-    pub fn viewer(self) -> FactionId { self.viewer }
-    pub fn revision(self) -> u64 { self.revision }
-    pub fn visible_hexes(self) -> &'a BTreeSet<HexId> { self.visible_hexes }
+    pub fn viewer(self) -> FactionId {
+        self.viewer
+    }
+    pub fn revision(self) -> u64 {
+        self.revision
+    }
+    pub fn visible_hexes(self) -> &'a BTreeSet<HexId> {
+        self.visible_hexes
+    }
 }
 
 #[derive(Resource, Default)]
@@ -26,7 +32,9 @@ pub struct VisibleFrame {
     generation: u64,
 }
 impl VisibleFrame {
-    pub(crate) fn current(&self) -> Option<&PlayerObservation> { self.current.as_ref() }
+    pub(crate) fn current(&self) -> Option<&PlayerObservation> {
+        self.current.as_ref()
+    }
 
     /// Rendering and UI should consume this narrow view rather than PlayerObservation.
     pub fn scope(&self) -> Option<VisibleScope<'_>> {
@@ -36,7 +44,9 @@ impl VisibleFrame {
             visible_hexes: observation.visible_hexes(),
         })
     }
-    pub fn generation(&self) -> u64 { self.generation }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
 
     /// Reject out-of-order revisions and accidental faction switches.
     /// Changing viewer requires explicitly clearing the old frame first.
@@ -47,10 +57,13 @@ impl VisibleFrame {
             }
             if next.revision() < old.revision() {
                 return Err(ProjectionError::StaleFrame {
-                    incoming: next.revision(), current: old.revision()
+                    incoming: next.revision(),
+                    current: old.revision(),
                 });
             }
-            if old == &next { return Ok(false); }
+            if old == &next {
+                return Ok(false);
+            }
             if next.revision() == old.revision() {
                 return Err(ProjectionError::SameRevisionChanged);
             }
@@ -70,5 +83,7 @@ impl VisibleFrame {
         }
     }
 
-    pub fn viewer(&self) -> Option<FactionId> { self.current.as_ref().map(PlayerObservation::viewer) }
+    pub fn viewer(&self) -> Option<FactionId> {
+        self.current.as_ref().map(PlayerObservation::viewer)
+    }
 }

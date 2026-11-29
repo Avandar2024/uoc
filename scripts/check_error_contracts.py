@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static API checks, not a Rust type checker. cargo check remains mandatory."""
 from pathlib import Path
-import sys, tomllib
+import re, sys, tomllib
 root = Path(__file__).resolve().parents[1]
 errors=[]
 with (root/'Cargo.toml').open('rb') as f: w=tomllib.load(f)
@@ -18,9 +18,11 @@ for p in root.glob('crates/*'):
     if 'thiserror' not in manifest.get('dependencies', {}):
         errors.append(f'{p.name} missing thiserror dependency')
 runtime=(root/'crates/runtime/src/lib.rs').read_text()
+# rustfmt may split the match alternatives across lines; compare collapsed text.
+runtime_c=re.sub(r'\s+',' ',runtime)
 if 'fn public_error_code(' not in runtime:
     errors.append('missing sanitized error classifier')
-if 'SimulationError::InvalidPatch(_) | SimulationError::InvariantViolation' not in runtime:
+if 'SimulationError::InvalidPatch(_) | SimulationError::InvariantViolation' not in runtime_c:
     errors.append('internal state errors not classified as internal')
 if 'UiRejectCode::InternalFailure' not in runtime:
     errors.append('missing internal failure UI code')

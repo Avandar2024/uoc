@@ -1,3 +1,13 @@
+## v1.3 — M2 action-record lifecycle and phase transitions
+
+See `CHANGELOG_LIFECYCLE.md`. Committed ordinal/history, `EndTurn`/`DeploymentEnd`, full
+patch coverage and atomic rejection fixtures; no movement/combat/supply rule.
+
+## v1.2 — validated scenario bootstrap and faction observation
+
+See `CHANGELOG_SCENARIO.md`. Hex-map construction, scenario validation, authoritative
+bootstrap and source-verified faction visibility; no gameplay formula.
+
 ## v0.6 — 63 source actions as Rust framework
 
 See `CHANGELOG_ACTIONS.md` and `docs/ACTION_CONTRACTS.md`.

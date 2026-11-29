@@ -24,7 +24,7 @@ cargo test --workspace
 cargo fmt --all --check
 ```
 
-Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The production rules, scenario constructor and fog policy are still `NotImplemented`; tests do not pretend otherwise.
+Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The production rules and the legacy scenario file import are still `NotImplemented`; the bootstrap only validates and materialises scheduler/entity data, and tests do not pretend otherwise.
 
 ## Legacy project information
 
@@ -61,12 +61,14 @@ The previous skeleton modeled only three actions, a flat unit/turn state, and a 
 
 - Source-informed Rust types: commands, route payloads, phase groups, entity states, static spatial edges, scenario and campaign models.
 - Pure Rust mutation transaction API: `StatePatch`, `StateDelta`, `apply_delta`, `undo_delta`, with internal unit tests for atomicity and exact round trips (not public mutation APIs).
-- Distinct `PlayerObservation` and planner `FutureOverlay`; the current fog projection explicitly returns `VisibilityRulesNotImplemented`.
+- Distinct `PlayerObservation` and planner `FutureOverlay`; observation is projected from the explicit fog mask (source `VisibilityFaction`), and a missing mask yields no visible hexes rather than an omniscient view.
 - Structured Bevy 0.20.1 runtime boundary and ordered stages; no gameplay rule is silently implemented.
+- **v1.2 structural slice:** validated hex-map construction (cells, declared edges, reversible coordinate lookup, CSR topology), scenario validation, authoritative session bootstrap from a scenario, and faction-safe `observe` based on the verified `VisibilityFaction` rules.
+- **v1.3 action-record lifecycle:** committed `ar_ord`/`ar_list` history inside the atomic delta, source-faithful `EndTurn` and `DeploymentEnd` phase transitions, full mutable-field patch coverage, and atomic rejection fixtures.
 
 ## Unimplemented
 
-Scenario import, gameplay rules, action authorization, precise FOW, AI scoring, combat/supply algorithms, asset decoding, renderer, game/editor UI, snapshot codec. `sim-cli` and `ai-benchmark` intentionally exit nonzero until real behavior exists. The game window is only a shell. Scenario bootstrap and fog observation both fail closed.
+Legacy scenario file import (`main.yml`, `own/fow/playable.npz`, vector maps), `StartTurn`/`StartDeployment` side effects (weather, supply, HQ, objectives, fog refresh), movement/combat/supply rules, fog propagation, AI scoring, asset decoding, renderer, game/editor UI, snapshot codec. `ai-benchmark` intentionally exits nonzero until real behavior exists; `uoc-sim-cli --fixture synthetic-duel` inspects the structural slice only. Scenario bootstrap succeeds for a validated definition, but the resulting state is not yet playable.
 
 ## Check
 
@@ -77,7 +79,7 @@ cargo check --workspace
 cargo test --workspace
 ```
 
-A Rust toolchain was not present when this scaffold was produced: **Cargo compilation is unverified**. Source evidence is from the user's uploaded archive; the archive itself is NOT included in this scaffold.
+Cargo `1.99.1` was used to verify the workspace in this environment. Source evidence is from the user-uploaded archive; the archive is NOT redistributed as part of this scaffold's license. See `CHANGELOG_SCENARIO.md` for the v1.2 structural slice.
 
 ## Target principle
 
@@ -124,3 +126,28 @@ python3 -u scripts/test_progress.py --mode strategy --heartbeat 5
 cargo check --workspace
 cargo run -p uoc-ai-benchmark -- --profiles
 ```
+
+## v1.2 validated scenario bootstrap
+
+`ScenarioDefinition` is now structurally validated and can be materialized by
+`SimulationSession::from_scenario` (turn 1, phase 0, source unit defaults, explicit fog
+mask). `SimulationSession::observe` projects the mask with the verified `VisibilityFaction`
+rules and hides enemy data on fogged cells. Hex maps can be built from explicit cells and
+edges, converted to the typed CSR topology, and round-tripped between `HexId` and its
+declared `(u, v)` coordinate.
+
+Still missing: legacy asset import, start-of-game side effects (weather/supply/HQ/objective
+initialization, fog refresh), fog propagation, and every gameplay rule. See
+[`CHANGELOG_SCENARIO.md`](CHANGELOG_SCENARIO.md).
+
+```sh
+cargo run -p uoc-sim-cli -- --fixture synthetic-duel
+```
+
+## v1.3 action-record lifecycle (M2)
+
+Committed commands now carry the source `ar_ord`/`ar_list` bookkeeping inside one atomic
+`StateDelta`, with undo restoring revision, RNG, history and all other fields. `EndTurn` and
+`DeploymentEnd` implement the verified phase transitions; `StartTurn`/`StartDeployment`
+remain explicit because their recomputation is still unported. See
+[`CHANGELOG_LIFECYCLE.md`](CHANGELOG_LIFECYCLE.md).

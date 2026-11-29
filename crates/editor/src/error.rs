@@ -8,7 +8,11 @@ pub enum EditorError {
     #[error("editor operation is not implemented")]
     NotImplemented,
     #[error("failed to save authoring file {path:?}: {source}")]
-    Io { path: PathBuf, #[source] source: io::Error },
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("scenario import error: {0}")]
     Scenario(#[from] uoc_scenario::ScenarioImportError),
     #[error("spatial data error: {0}")]

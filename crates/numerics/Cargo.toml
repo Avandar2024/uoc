@@ -8,10 +8,15 @@ license.workspace = true
 default = []
 # Dense linear algebra is NOT needed for combat, paths or supplies; opt in only for proven workloads.
 dense-linalg = ["dep:faer"]
+# Experimental derived-data backend; never an authority over battle state.
+incremental-dataflow = ["dep:differential-dataflow", "dep:timely"]
 
 [dependencies]
 ndarray.workspace = true
+ndarray-npy.workspace = true
 nalgebra.workspace = true
 faer = { workspace = true, optional = true }
+differential-dataflow = { workspace = true, optional = true }
+timely = { workspace = true, optional = true }
 
 thiserror.workspace = true

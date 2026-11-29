@@ -8,7 +8,7 @@ This document is normative for **structure**, not rule correctness.
 2. `GameAction::kind()` and `ActionKind::spec()` are exhaustive Rust matches. No catch-all, no `LegacyUnmapped` escape hatch.
 3. `ActionIntent` has private fields and **no actor**. `IssuedCommand` is minted inside `SimulationSession`.
 4. A normal `PlayerSeat` cannot request `DebugEndGame`, and `StartTurn { complete: true }` is reserved because source's `complete` affects replay/schema handling.
-5. Every stub returns `SimulationError::NotImplemented("source_method")`; no default `Ok(())` or empty StateDelta.
+5. Every **unported** action returns `SimulationError::NotImplemented("source_method")`; no default `Ok(())` or empty StateDelta. Ported actions are listed in `scripts/check_action_inventory.py` and must ship accepted/rejected + apply/undo fixtures.
 6. Parameters `uv`, `route`, `uvt`, `trucks` are **not interchangeable**. `uv` is presently a `HexId` after parsing, routes hold all steps, `uvt` remains a separate raw 3-tuple, and `trucks` use **signed** deltas.
 7. `action_start_turn` bypasses `@action` decorators in source; model as `StartTurnOnly`. Debug action uses `TrustedDebug` metadata. Other broad phase families follow recovered decorators. This does NOT substitute for exact action-specific permission checks.
 8. `ActionSpec::source_parameters` preserves legacy parameter order, names and defaults; the typed Rust command representation is a new interface, not an exact Python/YAML wire codec.

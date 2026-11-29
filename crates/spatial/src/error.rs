@@ -9,6 +9,10 @@ pub enum SpatialError {
     MissingHex(HexId),
     #[error("invalid edge geometry")]
     InvalidEdge,
+    #[error("map cell id does not match its map key")]
+    CellIdentityMismatch,
+    #[error("two map cells share the same u/v coordinate")]
+    DuplicateCoordinate,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum TopologyError {
@@ -24,6 +28,30 @@ pub enum TopologyError {
     InvalidEdge,
     #[error("CSR row arcs are duplicated or out of order")]
     ArcOrder,
+}
+
+#[derive(Debug, Error)]
+pub enum LegacyGridError {
+    #[error("legacy grid dimensions are empty, too large, or exceed the configured limit")]
+    InvalidDimensions,
+    #[error("legacy grid coordinate or id is outside the grid")]
+    OutOfBounds,
+    #[error("legacy edge endpoints are not adjacent")]
+    NonAdjacent,
+    #[error("legacy edge coordinate falls outside the stored raster")]
+    EdgeOutsideRaster,
+    #[error("terrain raster dimensions differ from the legacy grid")]
+    RasterShapeMismatch,
+    #[error("legacy grid allocation failed")]
+    Allocation,
+    #[error("terrain raster error: {0}")]
+    Raster(#[from] uoc_numerics::terrain_raster::TerrainRasterError),
+    #[error("vector raster error: {0}")]
+    VectorRaster(#[from] uoc_numerics::vector_raster::VectorRasterError),
+    #[error("control raster error: {0}")]
+    ControlRaster(#[from] uoc_numerics::control_raster::ControlRasterError),
+    #[error("generated topology is invalid: {0}")]
+    Topology(#[from] TopologyError),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum RoutingError {
@@ -50,6 +78,9 @@ mod tests {
     fn routing_preserves_topology_source() {
         let error: RoutingError = TopologyError::InvalidOffsets.into();
         assert!(error.source().is_some());
-        assert!(matches!(error, RoutingError::Topology(TopologyError::InvalidOffsets)));
+        assert!(matches!(
+            error,
+            RoutingError::Topology(TopologyError::InvalidOffsets)
+        ));
     }
 }

@@ -7,7 +7,9 @@ impl Digest {
     pub const ZERO: Self = Self([0; 32]);
 }
 
-pub fn hash_bytes(bytes: &[u8]) -> Digest { Digest(*blake3::hash(bytes).as_bytes()) }
+pub fn hash_bytes(bytes: &[u8]) -> Digest {
+    Digest(*blake3::hash(bytes).as_bytes())
+}
 
 /// On-disk chain construction is fixed by bytes and revision, NOT by Debug/Hash or CBOR map order.
 pub fn chain_hash(previous: Digest, revision: u64, encoded_record: &[u8]) -> Digest {
@@ -21,7 +23,11 @@ pub fn chain_hash(previous: Digest, revision: u64, encoded_record: &[u8]) -> Dig
 }
 
 pub fn verify_hash(bytes: &[u8], expected: Digest) -> PersistenceResult<()> {
-    if hash_bytes(bytes) == expected { Ok(()) } else { Err(PersistenceError::IntegrityMismatch) }
+    if hash_bytes(bytes) == expected {
+        Ok(())
+    } else {
+        Err(PersistenceError::IntegrityMismatch)
+    }
 }
 
 #[cfg(test)]

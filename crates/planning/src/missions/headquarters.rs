@@ -1,7 +1,9 @@
 //! Source-informed headquarters missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_hqs.py:14` class `DeployHQ`.
 /// Config key: `deploy_hq`. Source file contains failure markers: `True`.
@@ -13,8 +15,13 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct DeployHQ;
 impl Mission for DeployHQ {
-    fn kind(&self) -> MissionKind { MissionKind::DeployHQ }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
+    fn kind(&self) -> MissionKind {
+        MissionKind::DeployHQ
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
         Err(PlanningError::NotImplemented("DeployHQ.find_future_state"))
     }
 }
@@ -29,8 +36,13 @@ impl Mission for DeployHQ {
 #[derive(Default)]
 pub struct MoveHQ;
 impl Mission for MoveHQ {
-    fn kind(&self) -> MissionKind { MissionKind::MoveHQ }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
+    fn kind(&self) -> MissionKind {
+        MissionKind::MoveHQ
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
         Err(PlanningError::NotImplemented("MoveHQ.find_future_state"))
     }
 }

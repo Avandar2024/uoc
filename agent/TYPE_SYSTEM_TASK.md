@@ -11,7 +11,7 @@ Implement ONLY the next typed port and make the following checks true before wri
 - Never introduce `ActionActor` or `System` role into `ActionIntent`.
 - All incoming client operations are *proposals*. Only a session-borrowed seat can mint a committed action.
 - Keep `PlayerObservation` owned and sanitized. `EnemyContact` must not embed authoritative `UnitState`.
-- Source-derived fog rules must be validated before implementing `observe` (it currently fails closed).
+- Fog *propagation* rules must be validated before changing the stored mask; the projection itself follows the verified `VisibilityFaction` rules and fails closed without a mask.
 - Any violation: redesign the caller, not relax the boundary.
 
 ## Acceptance

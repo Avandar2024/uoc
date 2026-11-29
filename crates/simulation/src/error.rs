@@ -1,6 +1,6 @@
 //! Authoritative failures. A rule rejection is never an internal state corruption.
 use thiserror::Error;
-use uoc_domain::{UnitId, HexId};
+use uoc_domain::{HexId, UnitId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RuleRejection {
@@ -12,6 +12,12 @@ pub enum RuleRejection {
     IllegalRoute,
     #[error("insufficient action resources")]
     InsufficientResources,
+    #[error("truck allocations contain a duplicate position")]
+    DuplicateTruckPosition,
+    #[error("truck allocation position is not owned by the active faction")]
+    TruckPositionNotOwned,
+    #[error("no supply hub exists at the requested position")]
+    NoSupplyHub,
     #[error("requested unit does not exist: {0:?}")]
     UnknownUnit(UnitId),
     #[error("requested hex does not exist: {0:?}")]
@@ -34,6 +40,8 @@ pub enum SimulationError {
     PermissionDenied,
     #[error("game rule rejected action: {0}")]
     Rejected(#[from] RuleRejection),
+    #[error("scenario is not valid: {0}")]
+    InvalidScenario(#[from] uoc_scenario::ScenarioValidationError),
     #[error("simulation invariant violated: {reason}")]
     InvariantViolation { reason: &'static str },
     #[error("state revision overflow")]
@@ -46,8 +54,6 @@ pub enum SimulationError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ObservationError {
-    #[error("visibility rules have not been implemented")]
-    VisibilityRulesNotImplemented,
     #[error("unknown observing faction")]
     UnknownFaction,
     #[error("visibility projection invariant violated: {reason}")]

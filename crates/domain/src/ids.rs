@@ -19,9 +19,19 @@ id_type!(CampaignId);
 
 /// Edge identity is independent of orientation; for a move keep its direction separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HexEdge { pub low: HexId, pub high: HexId }
+pub struct HexEdge {
+    pub low: HexId,
+    pub high: HexId,
+}
 impl HexEdge {
     pub fn new(a: HexId, b: HexId) -> Option<Self> {
-        if a == b { None } else { Some(Self { low: a.min(b), high: a.max(b) }) }
+        if a == b {
+            None
+        } else {
+            Some(Self {
+                low: a.min(b),
+                high: a.max(b),
+            })
+        }
     }
 }

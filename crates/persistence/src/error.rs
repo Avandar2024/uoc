@@ -11,7 +11,11 @@ pub enum PersistenceError {
     #[error("invalid or truncated save data")]
     InvalidFormat,
     #[error("unsupported {kind} format version {found} (current {current})")]
-    UnsupportedVersion { kind: &'static str, found: u32, current: u32 },
+    UnsupportedVersion {
+        kind: &'static str,
+        found: u32,
+        current: u32,
+    },
     #[error("save is incompatible with this scenario or ruleset")]
     IncompatibleRuleset,
     #[error("snapshot or journal digest mismatch")]
@@ -25,11 +29,18 @@ pub enum PersistenceError {
     #[error("payload exceeds configured size limit ({limit_bytes} bytes)")]
     SizeLimit { limit_bytes: u64 },
     #[error("save I/O error for {path:?}: {source}")]
-    Io { path: PathBuf, #[source] source: io::Error },
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("save database error: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("save codec failed: {source}")]
-    Codec { #[source] source: Box<dyn std::error::Error + Send + Sync> },
+    Codec {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("simulation restore or replay failed: {0}")]
     Simulation(#[from] uoc_simulation::SimulationError),
 }

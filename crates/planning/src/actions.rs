@@ -1,16 +1,25 @@
 //! The legacy `FutureAction` has independent check_skip/check_play/check_result and
 //! post-play reservations. They must remain separate, not collapsed into one bool.
-use std::collections::BTreeSet;
-use uoc_domain::{GameAction, UnitId};
 use crate::board::ChangeTag;
 use crate::catalog::MissionKind;
 use crate::error::{PlanningError, PlanningResult};
+use std::collections::BTreeSet;
+use uoc_domain::{GameAction, UnitId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchBudget {pub max_nodes: usize, pub max_candidates: usize}
+pub struct SearchBudget {
+    pub max_nodes: usize,
+    pub max_candidates: usize,
+}
 impl SearchBudget {
     pub fn new(max_nodes: usize, max_candidates: usize) -> PlanningResult<Self> {
-        if max_nodes == 0 || max_candidates == 0 {Err(PlanningError::InvalidBudget)}
-        else {Ok(Self {max_nodes,max_candidates})}
+        if max_nodes == 0 || max_candidates == 0 {
+            Err(PlanningError::InvalidBudget)
+        } else {
+            Ok(Self {
+                max_nodes,
+                max_candidates,
+            })
+        }
     }
 }
 /// Completeness of the recovered `FutureAction` callback contract.
@@ -53,13 +62,20 @@ pub struct PlannedStep {
 }
 impl PlannedStep {
     pub fn new(action: GameAction) -> Self {
-        Self { action,guard_provenance:GuardProvenance::Unverified,skip_when:Vec::new(),can_play_when:Vec::new(),
-            check_after:Vec::new(),reserve_on_success:BTreeSet::new(),invalidates:BTreeSet::new() }
+        Self {
+            action,
+            guard_provenance: GuardProvenance::Unverified,
+            skip_when: Vec::new(),
+            can_play_when: Vec::new(),
+            check_after: Vec::new(),
+            reserve_on_success: BTreeSet::new(),
+            invalidates: BTreeSet::new(),
+        }
     }
     /// Must only be called after reviewing the source's check_skip/check_play/
     /// check_result requirements. An explicit provenance assertion is auditable.
-    pub fn with_reviewed_guards(mut self, source:&'static str) -> Self {
-        self.guard_provenance=GuardProvenance::SourceReviewed{source};
+    pub fn with_reviewed_guards(mut self, source: &'static str) -> Self {
+        self.guard_provenance = GuardProvenance::SourceReviewed { source };
         self
     }
 }
@@ -73,9 +89,19 @@ pub struct Plan {
 }
 impl Plan {
     pub fn validate_shape(&self) -> PlanningResult<()> {
-        if self.steps.is_empty() { return Err(PlanningError::InvalidCandidate {reason:"empty action plan"}); }
-        if self.steps.iter().any(|step|matches!(step.guard_provenance, GuardProvenance::Unverified)) {
-            return Err(PlanningError::InvalidCandidate {reason:"action callback guard contract not source-reviewed"});
+        if self.steps.is_empty() {
+            return Err(PlanningError::InvalidCandidate {
+                reason: "empty action plan",
+            });
+        }
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.guard_provenance, GuardProvenance::Unverified))
+        {
+            return Err(PlanningError::InvalidCandidate {
+                reason: "action callback guard contract not source-reviewed",
+            });
         }
         Ok(())
     }
@@ -83,17 +109,51 @@ impl Plan {
 /// These decisions are supplied by an observation-only implementation of legacy
 /// check_skip, check_play and check_result. No default `true` is permitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Condition {Satisfied, NotSatisfied, InsufficientEvidence}
+pub enum Condition {
+    Satisfied,
+    NotSatisfied,
+    InsufficientEvidence,
+}
 pub trait GuardEvaluator: Send + Sync {
-    fn should_skip(&self, step:&PlannedStep, observed:&uoc_observation::PlayerObservation) -> PlanningResult<Condition>;
-    fn can_play(&self, step:&PlannedStep, observed:&uoc_observation::PlayerObservation) -> PlanningResult<Condition>;
-    fn after(&self, step:&PlannedStep, observed:&uoc_observation::PlayerObservation) -> PlanningResult<Condition>;
+    fn should_skip(
+        &self,
+        step: &PlannedStep,
+        observed: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition>;
+    fn can_play(
+        &self,
+        step: &PlannedStep,
+        observed: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition>;
+    fn after(
+        &self,
+        step: &PlannedStep,
+        observed: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition>;
 }
 /// A truthful default: guards are not implemented, so the framework cannot
 /// accidentally dispatch an unverifiable action.
 pub struct MissingGuardEvaluator;
 impl GuardEvaluator for MissingGuardEvaluator {
-    fn should_skip(&self, _step:&PlannedStep, _obs:&uoc_observation::PlayerObservation)->PlanningResult<Condition>{Err(PlanningError::NotImplemented("FutureAction.check_skip"))}
-    fn can_play(&self, _step:&PlannedStep, _obs:&uoc_observation::PlayerObservation)->PlanningResult<Condition>{Err(PlanningError::NotImplemented("FutureAction.check_play"))}
-    fn after(&self, _step:&PlannedStep, _obs:&uoc_observation::PlayerObservation)->PlanningResult<Condition>{Err(PlanningError::NotImplemented("FutureAction.check_result"))}
+    fn should_skip(
+        &self,
+        _step: &PlannedStep,
+        _obs: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition> {
+        Err(PlanningError::NotImplemented("FutureAction.check_skip"))
+    }
+    fn can_play(
+        &self,
+        _step: &PlannedStep,
+        _obs: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition> {
+        Err(PlanningError::NotImplemented("FutureAction.check_play"))
+    }
+    fn after(
+        &self,
+        _step: &PlannedStep,
+        _obs: &uoc_observation::PlayerObservation,
+    ) -> PlanningResult<Condition> {
+        Err(PlanningError::NotImplemented("FutureAction.check_result"))
+    }
 }

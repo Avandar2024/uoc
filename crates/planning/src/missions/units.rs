@@ -1,7 +1,9 @@
 //! Source-informed units missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_units.py:57` class `EntrenchUnit`.
 /// Config key: `entrench_unit`. Source file contains failure markers: `True`.
@@ -13,9 +15,16 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct EntrenchUnit;
 impl Mission for EntrenchUnit {
-    fn kind(&self) -> MissionKind { MissionKind::EntrenchUnit }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("EntrenchUnit.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::EntrenchUnit
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "EntrenchUnit.find_future_state",
+        ))
     }
 }
 
@@ -29,9 +38,16 @@ impl Mission for EntrenchUnit {
 #[derive(Default)]
 pub struct SetDefenseMarkers;
 impl Mission for SetDefenseMarkers {
-    fn kind(&self) -> MissionKind { MissionKind::SetDefenseMarkers }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("SetDefenseMarkers.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::SetDefenseMarkers
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "SetDefenseMarkers.find_future_state",
+        ))
     }
 }
 
@@ -45,9 +61,16 @@ impl Mission for SetDefenseMarkers {
 #[derive(Default)]
 pub struct AddSecurityUnit;
 impl Mission for AddSecurityUnit {
-    fn kind(&self) -> MissionKind { MissionKind::AddSecurityUnit }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("AddSecurityUnit.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::AddSecurityUnit
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "AddSecurityUnit.find_future_state",
+        ))
     }
 }
 
@@ -61,8 +84,15 @@ impl Mission for AddSecurityUnit {
 #[derive(Default)]
 pub struct EmergencySupplyUnit;
 impl Mission for EmergencySupplyUnit {
-    fn kind(&self) -> MissionKind { MissionKind::EmergencySupplyUnit }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("EmergencySupplyUnit.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::EmergencySupplyUnit
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "EmergencySupplyUnit.find_future_state",
+        ))
     }
 }

@@ -16,6 +16,7 @@ license = "MIT OR Apache-2.0"  # Scaffold's own code only; verify original game/
 thiserror = "2"
 # Persistence is an embedded, single-machine backend: no ORM or runtime reflection.
 serde = { version = "=1.0.229", features = ["derive"] }
+serde_yaml_ng = "=0.10.0"
 ciborium = "=0.2.2"
 zstd = { version = "=0.14.3", default-features = false }
 blake3 = "=1.8.7"
@@ -23,8 +24,12 @@ rusqlite = { version = "=0.41.1", features = ["bundled"] }
 bevy = { version = "=0.20.1" }
 # Scientific computing: only the numerics crate may import these directly.
 ndarray = { version = "=0.17.2" }
+ndarray-npy = { version = "=0.10.0", default-features = false, features = ["compressed_npz"] }
 nalgebra = { version = "=0.35.0", default-features = false, features = ["std"] }
 faer = { version = "=0.24.4", default-features = false }
+# Optional incremental computation, contained within uoc-numerics.
+differential-dataflow = "=0.26.1"
+timely = "=0.32.0"
 uoc-domain = { path = "crates/domain" }
 uoc-observation = { path = "crates/observation" }
 uoc-numerics = { path = "crates/numerics" }

@@ -1,9 +1,9 @@
 //! Only presentation-approved static spatial information reaches this crate.
 //! Never accept `GameState`, dynamic ownership, hidden unit coordinates or route costs.
-use std::collections::BTreeMap;
-use bevy::prelude::*;
-use uoc_domain::HexId;
 use crate::RenderingError;
+use bevy::prelude::*;
+use std::collections::BTreeMap;
+use uoc_domain::HexId;
 
 /// Explicit layout input: **NOT** inferred from HexId or unverified legacy UV.
 /// An application-level loader must validate the map coordinate convention first.
@@ -31,8 +31,12 @@ impl RenderSpatialLayout {
         self.positions.get(&id).copied()
     }
 
-    pub fn len(&self) -> usize { self.positions.len() }
-    pub fn is_empty(&self) -> bool { self.positions.is_empty() }
+    pub fn len(&self) -> usize {
+        self.positions.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -41,8 +45,14 @@ mod tests {
     #[test]
     fn rejects_duplicate_or_non_finite_input() {
         let id = HexId(1);
-        assert!(matches!(RenderSpatialLayout::from_positions([(id, Vec3::ZERO), (id, Vec3::X)]), Err(RenderingError::DuplicateHex)));
-        assert!(matches!(RenderSpatialLayout::from_positions([(id, Vec3::new(f32::NAN, 0., 0.))]), Err(RenderingError::NonFinitePosition)));
+        assert!(matches!(
+            RenderSpatialLayout::from_positions([(id, Vec3::ZERO), (id, Vec3::X)]),
+            Err(RenderingError::DuplicateHex)
+        ));
+        assert!(matches!(
+            RenderSpatialLayout::from_positions([(id, Vec3::new(f32::NAN, 0., 0.))]),
+            Err(RenderingError::NonFinitePosition)
+        ));
     }
     #[test]
     fn positions_are_explicit_not_derived_from_ids() {

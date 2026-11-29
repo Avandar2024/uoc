@@ -1,11 +1,16 @@
 #![forbid(unsafe_code)]
 //! Stateless supply routing inputs/results; simulation owns live supply objects.
 pub mod error;
+pub mod supply_cost;
+pub mod supply_frontier;
+pub mod supply_label;
+pub mod supply_search;
+pub mod trucks;
 pub use error::*;
 use std::collections::{BTreeMap, BTreeSet};
 use uoc_domain::{FactionId, HexEdge, HexId};
-use uoc_spatial::{HexMap, topology::CsrTopology, routing::EdgeCostPolicy};
-use uoc_numerics::scalar::{EdgePassability, Disruption};
+use uoc_numerics::scalar::{Disruption, EdgePassability};
+use uoc_spatial::{HexMap, routing::EdgeCostPolicy, topology::CsrTopology};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogisticsQuery {
     pub faction: FactionId,
@@ -24,7 +29,10 @@ pub struct LogisticsField {
 }
 
 /// TODO: port original supply_cost/RouterSupply incl weather, rivers, road, rail, stragglers.
-pub fn compute_supply(_map: &HexMap, _query: &LogisticsQuery) -> Result<LogisticsField, LogisticsError> {
+pub fn compute_supply(
+    _map: &HexMap,
+    _query: &LogisticsQuery,
+) -> Result<LogisticsField, LogisticsError> {
     Err(LogisticsError::NotImplemented)
 }
 
@@ -35,7 +43,9 @@ pub trait SupplyCostPolicy: EdgeCostPolicy {
 
 /// An alternative topology-aware entry point. Baseline remains unimplemented until verified.
 pub fn compute_supply_on_topology(
-    _map: &HexMap, _graph: &CsrTopology, _query: &LogisticsQuery,
+    _map: &HexMap,
+    _graph: &CsrTopology,
+    _query: &LogisticsQuery,
     _policy: &dyn SupplyCostPolicy,
 ) -> Result<LogisticsField, LogisticsError> {
     Err(LogisticsError::NotImplemented)

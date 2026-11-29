@@ -1,7 +1,9 @@
 //! Source-informed objectives missions.
 //! All `find_future_state` implementations are deliberately unimplemented.
 //! Never substitute a guessed heuristic or return `NoCandidate` to conceal a missing port.
-use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, PlanningError, PlanningResult};
+use crate::{
+    Mission, MissionContext, MissionKind, MissionSearchOutcome, PlanningError, PlanningResult,
+};
 
 /// Legacy `state/ai/missions/decompiled_objectives_defend.py:11` class `ObjectivesDefendStatic`.
 /// Config key: `objectives_static`. Source file contains failure markers: `False`.
@@ -13,9 +15,16 @@ use crate::{MissionKind, Mission, MissionContext, MissionSearchOutcome, Planning
 #[derive(Default)]
 pub struct ObjectivesDefendStatic;
 impl Mission for ObjectivesDefendStatic {
-    fn kind(&self) -> MissionKind { MissionKind::ObjectivesStatic }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ObjectivesDefendStatic.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ObjectivesStatic
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ObjectivesDefendStatic.find_future_state",
+        ))
     }
 }
 
@@ -29,9 +38,16 @@ impl Mission for ObjectivesDefendStatic {
 #[derive(Default)]
 pub struct ObjectivesDefendPlaceUnit;
 impl Mission for ObjectivesDefendPlaceUnit {
-    fn kind(&self) -> MissionKind { MissionKind::ObjectivesDefendPlaceUnit }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ObjectivesDefendPlaceUnit.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ObjectivesDefendPlaceUnit
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ObjectivesDefendPlaceUnit.find_future_state",
+        ))
     }
 }
 
@@ -45,9 +61,16 @@ impl Mission for ObjectivesDefendPlaceUnit {
 #[derive(Default)]
 pub struct ObjectivesDefendFrontLine;
 impl Mission for ObjectivesDefendFrontLine {
-    fn kind(&self) -> MissionKind { MissionKind::ObjectivesDefendFrontLine }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ObjectivesDefendFrontLine.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ObjectivesDefendFrontLine
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ObjectivesDefendFrontLine.find_future_state",
+        ))
     }
 }
 
@@ -61,9 +84,16 @@ impl Mission for ObjectivesDefendFrontLine {
 #[derive(Default)]
 pub struct ObjectivesDefendStrategic;
 impl Mission for ObjectivesDefendStrategic {
-    fn kind(&self) -> MissionKind { MissionKind::ObjectivesDefendStrategic }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("ObjectivesDefendStrategic.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::ObjectivesDefendStrategic
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "ObjectivesDefendStrategic.find_future_state",
+        ))
     }
 }
 
@@ -77,9 +107,16 @@ impl Mission for ObjectivesDefendStrategic {
 #[derive(Default)]
 pub struct AttackTargets;
 impl Mission for AttackTargets {
-    fn kind(&self) -> MissionKind { MissionKind::AttackTargets }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("AttackTargets.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::AttackTargets
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "AttackTargets.find_future_state",
+        ))
     }
 }
 
@@ -93,8 +130,15 @@ impl Mission for AttackTargets {
 #[derive(Default)]
 pub struct KillTargets;
 impl Mission for KillTargets {
-    fn kind(&self) -> MissionKind { MissionKind::KillTargets }
-    fn find_future_state(&mut self, _ctx: MissionContext<'_>) -> PlanningResult<MissionSearchOutcome> {
-        Err(PlanningError::NotImplemented("KillTargets.find_future_state"))
+    fn kind(&self) -> MissionKind {
+        MissionKind::KillTargets
+    }
+    fn find_future_state(
+        &mut self,
+        _ctx: MissionContext<'_>,
+    ) -> PlanningResult<MissionSearchOutcome> {
+        Err(PlanningError::NotImplemented(
+            "KillTargets.find_future_state",
+        ))
     }
 }

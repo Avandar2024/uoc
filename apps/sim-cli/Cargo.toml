@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 uoc-simulation = { workspace = true }
+uoc-scenario = { workspace = true }

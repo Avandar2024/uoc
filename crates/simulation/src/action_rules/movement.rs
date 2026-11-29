@@ -1,14 +1,16 @@
 //! Movement domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
+use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_move(self, unit_id, route)`, decompiled_game.py:890.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_move(
     _state: &GameState,
-    _command: &IssuedCommand, _unit_id: &UnitId, _route: &Vec<HexId>,
+    _command: &IssuedCommand,
+    _unit_id: &UnitId,
+    _route: &Vec<HexId>,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_move"))
 }
@@ -17,7 +19,9 @@ pub(crate) fn action_move(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_enroute_unit(
     _state: &GameState,
-    _command: &IssuedCommand, _unit_id: &UnitId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _unit_id: &UnitId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_enroute_unit"))
 }
@@ -26,7 +30,9 @@ pub(crate) fn action_enroute_unit(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_enroute_hq(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_enroute_hq"))
 }
@@ -35,7 +41,9 @@ pub(crate) fn action_enroute_hq(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_naval_landing(
     _state: &GameState,
-    _command: &IssuedCommand, _unit_id: &UnitId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _unit_id: &UnitId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_naval_landing"))
 }
@@ -44,8 +52,9 @@ pub(crate) fn action_naval_landing(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_para_drop(
     _state: &GameState,
-    _command: &IssuedCommand, _unit_id: &UnitId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _unit_id: &UnitId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_para_drop"))
 }
-

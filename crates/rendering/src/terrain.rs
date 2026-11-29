@@ -1,8 +1,8 @@
 //! Chunk-based terrain contract. No per-hex draw call assumption and no fake mesh.
 //! A partially visible chunk cannot be rendered wholesale without a real fog mask.
 pub use crate::error::TerrainError;
-use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
 use uoc_domain::HexId;
 use uoc_numerics::field::HeightField;
 use uoc_presentation::VisibleFrame;
@@ -18,12 +18,24 @@ pub struct TerrainChunkManifest {
 /// Conservative for now: an entirely visible chunk can be shown; partial chunks
 /// require a genuine mask-aware mesh/material. Never expose hidden cells by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChunkExposure { Hidden, FullyVisible, NeedsMask }
+pub enum ChunkExposure {
+    Hidden,
+    FullyVisible,
+    NeedsMask,
+}
 impl TerrainChunkManifest {
     pub fn exposure(&self, chunk: TerrainChunkId, visible: &BTreeSet<HexId>) -> ChunkExposure {
-        let Some(cells) = self.chunks.get(&chunk) else { return ChunkExposure::Hidden; };
-        if cells.is_empty() || cells.is_disjoint(visible) { return ChunkExposure::Hidden; }
-        if cells.is_subset(visible) { ChunkExposure::FullyVisible } else { ChunkExposure::NeedsMask }
+        let Some(cells) = self.chunks.get(&chunk) else {
+            return ChunkExposure::Hidden;
+        };
+        if cells.is_empty() || cells.is_disjoint(visible) {
+            return ChunkExposure::Hidden;
+        }
+        if cells.is_subset(visible) {
+            ChunkExposure::FullyVisible
+        } else {
+            ChunkExposure::NeedsMask
+        }
     }
 }
 
@@ -65,9 +77,24 @@ mod tests {
     #[test]
     fn partial_visibility_never_exposes_entire_chunk() {
         let mut manifest = TerrainChunkManifest::default();
-        manifest.chunks.insert(TerrainChunkId(1), [HexId(1), HexId(2)].into_iter().collect());
-        assert_eq!(manifest.exposure(TerrainChunkId(1), &[HexId(1)].into_iter().collect()), ChunkExposure::NeedsMask);
-        assert_eq!(manifest.exposure(TerrainChunkId(1), &[HexId(1), HexId(2)].into_iter().collect()), ChunkExposure::FullyVisible);
-        assert_eq!(manifest.exposure(TerrainChunkId(1), &BTreeSet::new()), ChunkExposure::Hidden);
+        manifest.chunks.insert(
+            TerrainChunkId(1),
+            [HexId(1), HexId(2)].into_iter().collect(),
+        );
+        assert_eq!(
+            manifest.exposure(TerrainChunkId(1), &[HexId(1)].into_iter().collect()),
+            ChunkExposure::NeedsMask
+        );
+        assert_eq!(
+            manifest.exposure(
+                TerrainChunkId(1),
+                &[HexId(1), HexId(2)].into_iter().collect()
+            ),
+            ChunkExposure::FullyVisible
+        );
+        assert_eq!(
+            manifest.exposure(TerrainChunkId(1), &BTreeSet::new()),
+            ChunkExposure::Hidden
+        );
     }
 }

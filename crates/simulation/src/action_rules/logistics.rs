@@ -1,33 +1,124 @@
-//! Logistics domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
-use crate::rules::ProposedAction;
+//! Logistics domain: source-informed, transactional action handlers.
+use crate::rules::{HistoryEffect, ProposedAction};
 use crate::session::IssuedCommand;
+use crate::transition::{Change, StateDelta, StatePatch};
+use crate::{GameState, RuleRejection, SimulationError};
+use std::collections::BTreeSet;
 use uoc_domain::*;
 
 /// `Game.action_deploy_truck(self, uv)`, decompiled_game.py:896.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_deploy_truck(
     _state: &GameState,
-    _command: &IssuedCommand, _uv: &HexId,
+    _command: &IssuedCommand,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_deploy_truck"))
 }
 
 /// `Game.action_reorg_truck(self, uv)`, decompiled_game.py:899.
-/// The signature is confirmed; rule semantics remain unverified.
+/// `SuppyHubReorg.check_action` first requires a hub and then checks ownership
+/// (`decompiled_supply_hubs.py:62-108`). Deployment returns one truck immediately;
+/// playing uses the stored start-of-turn hub supply status.
 pub(crate) fn action_reorg_truck(
-    _state: &GameState,
-    _command: &IssuedCommand, _uv: &HexId,
+    state: &GameState,
+    _command: &IssuedCommand,
+    uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_reorg_truck"))
+    let mut hubs = state.supply_hubs().values().filter(|hub| hub.at == *uv);
+    let hub = match hubs.next() {
+        Some(hub) => hub,
+        None if state.supply_hubs_complete => return Err(RuleRejection::NoSupplyHub.into()),
+        None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
+    };
+    if hubs.next().is_some() {
+        return Err(SimulationError::InvariantViolation {
+            reason: "multiple supply hubs at one hex",
+        });
+    }
+    match state.ownership().hex_owner.get(uv) {
+        Some(Some(owner)) if *owner == state.turn().active_faction => {}
+        Some(_) => return Err(RuleRejection::TruckPositionNotOwned.into()),
+        None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
+    }
+    let delay = match state.turn().phase_kind {
+        PhaseKind::Deployment => 0,
+        PhaseKind::Playing => match hub.in_supply {
+            Some(true) => 1,
+            Some(false) => 2,
+            None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
+        },
+        _ => return Err(SimulationError::InvalidPhase),
+    };
+    if !(1..=5).contains(&hub.trucks) {
+        return Err(SimulationError::InvariantViolation {
+            reason: "invalid supply hub truck count",
+        });
+    }
+    let before = state.battle_resources().clone();
+    let mut after = before.clone();
+    let queue = after
+        .truck_queues
+        .get_mut(&state.turn().active_faction)
+        .ok_or(SimulationError::NotImplemented("action_reorg_truck"))?;
+    queue.add(delay, 1)?;
+    let next_hub = if hub.trucks == 1 {
+        None
+    } else {
+        let mut updated = hub.clone();
+        updated.trucks -= 1;
+        Some(updated)
+    };
+    Ok(ProposedAction {
+        delta: StateDelta {
+            before_revision: state.revision(),
+            after_revision: state
+                .revision()
+                .checked_add(1)
+                .ok_or(SimulationError::RevisionOverflow)?,
+            patches: vec![
+                StatePatch::SupplyHub {
+                    id: hub.id,
+                    value: Change {
+                        before: Some(hub.clone()),
+                        after: next_hub,
+                    },
+                },
+                StatePatch::BattleResources(Change { before, after }),
+            ],
+        },
+        events: vec![DomainEvent::SupplyInvalidated],
+        history: HistoryEffect::Record,
+    })
 }
 
 /// `Game.action_set_trucks(self, trucks)`, decompiled_game.py:902.
-/// The signature is confirmed; rule semantics remain unverified.
+/// `SetTrucks.check_action` rejects duplicate positions before other checks
+/// (`decompiled_supply_hubs.py:113-116`). Its effect has a decompiler failure
+/// marker and remains unimplemented.
 pub(crate) fn action_set_trucks(
-    _state: &GameState,
-    _command: &IssuedCommand, _trucks: &Vec<TruckAllocation>,
+    state: &GameState,
+    _command: &IssuedCommand,
+    trucks: &Vec<TruckAllocation>,
 ) -> Result<ProposedAction, SimulationError> {
+    let mut positions = BTreeSet::new();
+    if trucks
+        .iter()
+        .any(|allocation| !positions.insert(allocation.hex))
+    {
+        return Err(RuleRejection::DuplicateTruckPosition.into());
+    }
+    // Each nonzero entry is followed by further, currently unavailable checks.
+    // Stop at the first such entry so later ownership errors cannot overtake
+    // an unresolved earlier validation (source lines 121–145).
+    if let Some(allocation) = trucks.iter().find(|allocation| allocation.change != 0) {
+        match state.ownership().hex_owner.get(&allocation.hex) {
+            Some(owner) if *owner != Some(state.turn().active_faction) => {
+                return Err(RuleRejection::TruckPositionNotOwned.into());
+            }
+            Some(_) | None => {}
+        }
+    }
     Err(SimulationError::NotImplemented("action_set_trucks"))
 }
 
@@ -35,7 +126,9 @@ pub(crate) fn action_set_trucks(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_supply_emergency(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_supply_emergency"))
 }
@@ -44,7 +137,9 @@ pub(crate) fn action_supply_emergency(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_motor_pool(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_motor_pool"))
 }
@@ -53,7 +148,9 @@ pub(crate) fn action_motor_pool(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_supply_dump(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_supply_dump"))
 }
@@ -62,8 +159,8 @@ pub(crate) fn action_supply_dump(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_air_supply(
     _state: &GameState,
-    _command: &IssuedCommand, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_air_supply"))
 }
-

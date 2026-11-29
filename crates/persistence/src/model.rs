@@ -1,7 +1,7 @@
 //! Stable envelope DTOs; these are NOT direct serde derives on GameState/GameAction.
+use crate::{PersistenceError, PersistenceResult};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
-use crate::{PersistenceError, PersistenceResult};
 
 /// SQL schema has a real version; gameplay payload schemas remain RESERVED (0).
 pub const DB_SCHEMA_VERSION: u32 = 1;
@@ -14,12 +14,19 @@ pub struct SaveId(String);
 impl SaveId {
     pub fn parse(id: impl Into<String>) -> PersistenceResult<Self> {
         let id = id.into();
-        if id.is_empty() || id.len() > 96 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        if id.is_empty()
+            || id.len() > 96
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
             return Err(PersistenceError::InvalidId);
         }
         Ok(Self(id))
     }
-    pub fn as_str(&self) -> &str { &self.0 }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 impl<'de> Deserialize<'de> for SaveId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -36,7 +43,11 @@ pub struct SaveFormat {
 }
 impl Default for SaveFormat {
     fn default() -> Self {
-        Self { database: DB_SCHEMA_VERSION, snapshot: SNAPSHOT_FORMAT_VERSION, journal: JOURNAL_FORMAT_VERSION }
+        Self {
+            database: DB_SCHEMA_VERSION,
+            snapshot: SNAPSHOT_FORMAT_VERSION,
+            journal: JOURNAL_FORMAT_VERSION,
+        }
     }
 }
 
@@ -87,7 +98,9 @@ impl fmt::Debug for EncodedSnapshot {
     }
 }
 impl EncodedSnapshot {
-    pub fn metadata(&self) -> &SnapshotMeta { &self.meta }
+    pub fn metadata(&self) -> &SnapshotMeta {
+        &self.meta
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -104,7 +117,9 @@ impl fmt::Debug for EncodedJournalEntry {
     }
 }
 impl EncodedJournalEntry {
-    pub fn metadata(&self) -> &JournalMeta { &self.meta }
+    pub fn metadata(&self) -> &JournalMeta {
+        &self.meta
+    }
 }
 
 #[cfg(test)]
@@ -119,9 +134,14 @@ mod tests {
     #[test]
     fn metadata_cbor_roundtrip() {
         let manifest = SaveManifest {
-            save_id: SaveId::parse("local-1").unwrap(), scenario_id: 7,
-            scenario_digest: [1; 32], ruleset_digest: [2; 32],
-            format: SaveFormat::default(), head_revision: 0, head_digest: [0; 32], latest_checkpoint_revision: None,
+            save_id: SaveId::parse("local-1").unwrap(),
+            scenario_id: 7,
+            scenario_digest: [1; 32],
+            ruleset_digest: [2; 32],
+            format: SaveFormat::default(),
+            head_revision: 0,
+            head_digest: [0; 32],
+            latest_checkpoint_revision: None,
         };
         let mut bytes = Vec::new();
         ciborium::into_writer(&manifest, &mut bytes).unwrap();
@@ -134,8 +154,13 @@ mod tests {
     #[test]
     fn secret_payloads_are_not_debug_printed() {
         let snapshot = EncodedSnapshot {
-            meta: SnapshotMeta { revision: 1, format_version: 0, uncompressed_len: 6,
-                payload_digest: [1; 32], journal_head_digest: [2; 32] },
+            meta: SnapshotMeta {
+                revision: 1,
+                format_version: 0,
+                uncompressed_len: 6,
+                payload_digest: [1; 32],
+                journal_head_digest: [2; 32],
+            },
             compressed_bytes: b"secret".to_vec(),
         };
         assert!(!format!("{snapshot:?}").contains("secret"));

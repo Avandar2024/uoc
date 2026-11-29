@@ -21,7 +21,13 @@ impl std::fmt::Debug for CommittedCheckpoint {
     }
 }
 impl CommittedCheckpoint {
-    pub fn revision(&self) -> u64 { self.revision }
-    pub fn format_version(&self) -> u32 { self.format_version }
-    pub fn bytes(&self) -> &[u8] { &self.bytes }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn format_version(&self) -> u32 {
+        self.format_version
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
 }

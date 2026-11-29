@@ -1,14 +1,16 @@
 //! Headquarters domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
+use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_hq_move(self, hq_id, uv)`, decompiled_game.py:911.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_hq_move(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_hq_move"))
 }
@@ -17,7 +19,8 @@ pub(crate) fn action_hq_move(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_hq_reorg(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_hq_reorg"))
 }
@@ -26,7 +29,9 @@ pub(crate) fn action_hq_reorg(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_hq_upgrade(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _desc: &UpgradeDescription,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _desc: &UpgradeDescription,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_hq_upgrade"))
 }
@@ -35,7 +40,9 @@ pub(crate) fn action_hq_upgrade(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_entrenchment(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_entrenchment"))
 }
@@ -44,7 +51,9 @@ pub(crate) fn action_entrenchment(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_no_retreat(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_no_retreat"))
 }
@@ -53,7 +62,9 @@ pub(crate) fn action_no_retreat(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_rearguard(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_rearguard"))
 }
@@ -62,7 +73,9 @@ pub(crate) fn action_rearguard(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_elastic_defense(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_elastic_defense"))
 }
@@ -71,8 +84,10 @@ pub(crate) fn action_elastic_defense(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_recon_in_force(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _unit_id: &UnitId, _uv: &HexId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _unit_id: &UnitId,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_recon_in_force"))
 }
-

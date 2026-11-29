@@ -2,8 +2,8 @@
 //! Legacy: attack_unit, clear_route, position_on, matching, helpers.
 pub mod attack;
 pub mod clear_route;
-pub mod positioning;
 pub mod matching;
+pub mod positioning;
 use crate::actions::{Plan, SearchBudget};
 use crate::error::PlanningResult;
 use crate::future::FutureOverlay;
@@ -16,5 +16,5 @@ pub struct PlaybookContext<'a> {
     pub budget: SearchBudget,
 }
 pub trait Playbook: Send + Sync {
-    fn formulate(&self, context:PlaybookContext<'_>) -> PlanningResult<Option<Plan>>;
+    fn formulate(&self, context: PlaybookContext<'_>) -> PlanningResult<Option<Plan>>;
 }

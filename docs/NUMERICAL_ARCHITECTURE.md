@@ -7,6 +7,7 @@
 - `uoc-numerics` is the only crate that may depend directly on `ndarray`, `nalgebra`, or optional `faer`. Bevy rendering continues to use Bevy/glam types on frame-hot paths.
 - The numerical layer has NO access to `GameState`, faction-privileged data, scenario commands, or Bevy World. `rendering::terrain` is a thin view-side adapter and must not compute rules. AI numeric evaluation accepts only `PlayerObservation`.
 - Stubs must return explicit `NotImplemented`; never implement arbitrary formulas to make interfaces look complete.
+- Optional Differential Dataflow/Timely experiments are isolated in `uoc-numerics`; see `INCREMENTAL_DATAFLOW.md`. They are not an authoritative state store or a replacement for typed CSR topology.
 
 ## Library choice (as of 2026-11)
 
@@ -44,9 +45,9 @@ The simulation must NOT call any `ndarray` or `nalgebra` path directly. Only ver
 
 ## API/implementation checkpoints
 
-1. Validate hex coordinate convention and topology against one legacy scenario; build CSR deterministically. Until then do not guess axial/offset neighbor rules.
-2. Determine movement-cost semantics and multiobjective label ordering (including special markers and tie-breaks) from reproducible fixtures.
-3. Implement `RouteSolver` and `SupplyCostPolicy` using borrowed immutable topology; benchmark allocations and compare with source-oracle results.
+1. The explicit `LegacyGrid` uses the source UV offset-neighbor table and constructs deterministic typed CSR; its linear IDs are scaffold-owned. Validate scenario/playable-mask and map import before use in gameplay; do not infer world projection.
+2. Validate movement-cost semantics and multiobjective label selection against reproducible fixtures. Supply-node single-step arithmetic and partial dominance are transcribed in `uoc-logistics::supply_label` from `decompiled_router_supply.py:96-116`; edge-cost calculation, complete search and tie-breaking remain unverified.
+3. Implement `RouteSolver` and game-specific `SupplyCostPolicy` using borrowed immutable topology. A bounded generic supply frontier search exists with caller-supplied costs; it does not implement game supply rules. Benchmark representative workloads before claiming performance gains.
 4. Implement heightmap kernels using borrowed `ArrayView` / in-place `Zip` when beneficial, then profile tiled memory footprint.
 5. Only enable `dense-linalg` after a verified dense-matrix workload and a representative benchmark exists.
 

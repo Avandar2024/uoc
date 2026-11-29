@@ -1,10 +1,10 @@
 //! Visibility-scoped map overlay contracts (selection, routes, supply, fronts).
 //! There is no renderer implementation until map projection and overlay styles
 //! are confirmed. These APIs do NOT compute reachability or other game rules.
-use std::collections::{BTreeMap, BTreeSet};
 use bevy::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
-use uoc_domain::{HexId, FactionId};
+use uoc_domain::{FactionId, HexId};
 use uoc_presentation::VisibleFrame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -67,9 +67,15 @@ impl OverlayRegistry {
     }
 }
 
-pub(crate) fn prune_stale_overlays(frame: Res<VisibleFrame>, mut overlays: ResMut<OverlayRegistry>) {
-    if frame.scope().map(|scope| (scope.viewer(), scope.revision()))
-        != overlays.viewer.zip(overlays.revision) {
+pub(crate) fn prune_stale_overlays(
+    frame: Res<VisibleFrame>,
+    mut overlays: ResMut<OverlayRegistry>,
+) {
+    if frame
+        .scope()
+        .map(|scope| (scope.viewer(), scope.revision()))
+        != overlays.viewer.zip(overlays.revision)
+    {
         overlays.clear();
     }
 }

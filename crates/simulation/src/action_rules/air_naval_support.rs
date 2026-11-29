@@ -1,14 +1,15 @@
 //! AirAndNavalSupport domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
+use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_air_attack(self, dfe_id)`, decompiled_game.py:983.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_air_attack(
     _state: &GameState,
-    _command: &IssuedCommand, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_air_attack"))
 }
@@ -17,7 +18,8 @@ pub(crate) fn action_air_attack(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_saturation_strike(
     _state: &GameState,
-    _command: &IssuedCommand, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_saturation_strike"))
 }
@@ -26,7 +28,8 @@ pub(crate) fn action_saturation_strike(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_flying_artillery(
     _state: &GameState,
-    _command: &IssuedCommand, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_flying_artillery"))
 }
@@ -35,7 +38,9 @@ pub(crate) fn action_flying_artillery(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_precision_bombing(
     _state: &GameState,
-    _command: &IssuedCommand, _uv: &Option<HexId>, _uvt: &Option<LegacyUvt>,
+    _command: &IssuedCommand,
+    _uv: &Option<HexId>,
+    _uvt: &Option<LegacyUvt>,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_precision_bombing"))
 }
@@ -44,7 +49,8 @@ pub(crate) fn action_precision_bombing(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_naval_bombardment(
     _state: &GameState,
-    _command: &IssuedCommand, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_naval_bombardment"))
 }
@@ -53,8 +59,8 @@ pub(crate) fn action_naval_bombardment(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_long_range_recon(
     _state: &GameState,
-    _command: &IssuedCommand, _uv: &HexId,
+    _command: &IssuedCommand,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_long_range_recon"))
 }
-

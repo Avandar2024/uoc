@@ -1,0 +1,419 @@
+//! Explicit legacy UV grid adapter; IDs are local to one grid and dimensions.
+//!
+//! UV bounds and direction tables: `tools/map/decompiled_hexmap.py:30-62`.
+//! NumPy terrain uses `terrain.item(uv)` (vector_map_base.py:359,389-396).
+//! The linear HexId assignment below is scaffold-owned, not a legacy identifier.
+
+use crate::error::LegacyGridError;
+use crate::topology::CsrTopology;
+use std::io::{Read, Seek};
+use uoc_domain::{HexEdge, HexId};
+use uoc_numerics::control_raster::ControlRaster;
+use uoc_numerics::terrain_raster::TerrainRaster;
+use uoc_numerics::vector_raster::{RiverRaster, TrafficRaster, TrafficRasterKind, VectorSample};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyUv {
+    pub u: usize,
+    pub v: usize,
+}
+
+/// Index into a legacy `(u, v, 3)` hexside raster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyUvt {
+    pub u: usize,
+    pub v: usize,
+    pub t: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyGrid {
+    width: usize,
+    height: usize,
+    count: usize,
+}
+
+/// A grid and its matching terrain raster, kept together to prevent dimension
+/// mismatches. Undefined cells remain unknown and do not become water or land.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyTerrainGrid {
+    grid: LegacyGrid,
+    raster: TerrainRaster,
+}
+
+/// Initial scenario arrays, paired with the grid that defines their IDs.
+#[derive(Clone, Debug)]
+pub struct LegacyControlGrid {
+    grid: LegacyGrid,
+    raster: ControlRaster,
+}
+
+impl LegacyControlGrid {
+    pub fn read_npz(
+        grid: LegacyGrid,
+        playable: impl Read + Seek,
+        owner: impl Read + Seek,
+    ) -> Result<Self, LegacyGridError> {
+        let raster = ControlRaster::read_npz(playable, owner)?;
+        if raster.shape() != grid.shape() {
+            return Err(LegacyGridError::RasterShapeMismatch);
+        }
+        Ok(Self { grid, raster })
+    }
+
+    pub fn grid(&self) -> LegacyGrid {
+        self.grid
+    }
+
+    pub fn sample(&self, id: HexId) -> Result<(bool, u8), LegacyGridError> {
+        let uv = self.grid.uv(id)?;
+        Ok(self.raster.sample(uv.u, uv.v)?)
+    }
+}
+
+/// Validated static edge data for one grid. Samples retain source line IDs and
+/// ambiguity markers; they do not include live bridge or traffic changes.
+#[derive(Clone, Debug)]
+pub struct LegacyVectorGrid {
+    grid: LegacyGrid,
+    river: RiverRaster,
+    road: TrafficRaster,
+    rail: TrafficRaster,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyEdgeSamples {
+    pub river: VectorSample,
+    pub road: VectorSample,
+    pub rail: VectorSample,
+}
+
+impl LegacyVectorGrid {
+    /// The three inputs are trusted local NPZ archives; decoding is not capped.
+    pub fn read_npz(
+        grid: LegacyGrid,
+        river: impl Read + Seek,
+        road: impl Read + Seek,
+        rail: impl Read + Seek,
+    ) -> Result<Self, LegacyGridError> {
+        let river = RiverRaster::read_npz(river)?;
+        let road = TrafficRaster::read_npz(road, TrafficRasterKind::Road)?;
+        let rail = TrafficRaster::read_npz(rail, TrafficRasterKind::Rail)?;
+        if river.shape() != grid.shape()
+            || road.shape() != grid.shape()
+            || rail.shape() != grid.shape()
+        {
+            return Err(LegacyGridError::RasterShapeMismatch);
+        }
+        Ok(Self {
+            grid,
+            river,
+            road,
+            rail,
+        })
+    }
+
+    pub fn edge(&self, from: HexId, to: HexId) -> Result<LegacyEdgeSamples, LegacyGridError> {
+        let LegacyUvt { u, v, t } = self.grid.edge_uvt(from, to)?;
+        Ok(LegacyEdgeSamples {
+            river: self.river.sample(u, v, t)?,
+            road: self.road.sample(u, v, t)?,
+            rail: self.rail.sample(u, v, t)?,
+        })
+    }
+}
+
+impl LegacyTerrainGrid {
+    pub fn read_npz(reader: impl Read + Seek, max_cells: usize) -> Result<Self, LegacyGridError> {
+        let raster = TerrainRaster::read_npz(reader)?;
+        let (width, height) = raster.shape();
+        let grid = LegacyGrid::new(width, height, max_cells)?;
+        Ok(Self { grid, raster })
+    }
+
+    pub fn grid(&self) -> LegacyGrid {
+        self.grid
+    }
+
+    pub fn code_at(&self, id: HexId) -> Result<Option<u8>, LegacyGridError> {
+        self.grid.terrain_code(&self.raster, id)
+    }
+}
+
+impl LegacyGrid {
+    /// `max_cells` is a caller-supplied resource limit, not a game rule.
+    pub fn new(width: usize, height: usize, max_cells: usize) -> Result<Self, LegacyGridError> {
+        let count = width
+            .checked_mul(height)
+            .ok_or(LegacyGridError::InvalidDimensions)?;
+        if width == 0 || height == 0 || count > max_cells || u32::try_from(count - 1).is_err() {
+            return Err(LegacyGridError::InvalidDimensions);
+        }
+        Ok(Self {
+            width,
+            height,
+            count,
+        })
+    }
+
+    pub fn shape(self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    pub fn id(self, uv: LegacyUv) -> Result<HexId, LegacyGridError> {
+        if uv.u >= self.width || uv.v >= self.height {
+            return Err(LegacyGridError::OutOfBounds);
+        }
+        let index =
+            uv.u.checked_mul(self.height)
+                .and_then(|n| n.checked_add(uv.v))
+                .ok_or(LegacyGridError::InvalidDimensions)?;
+        Ok(HexId(
+            u32::try_from(index).map_err(|_| LegacyGridError::InvalidDimensions)?,
+        ))
+    }
+
+    pub fn uv(self, id: HexId) -> Result<LegacyUv, LegacyGridError> {
+        let index = usize::try_from(id.0).map_err(|_| LegacyGridError::OutOfBounds)?;
+        if index >= self.count {
+            return Err(LegacyGridError::OutOfBounds);
+        }
+        Ok(LegacyUv {
+            u: index / self.height,
+            v: index % self.height,
+        })
+    }
+
+    /// Six source-ordered neighbors; outside-grid positions are None.
+    pub fn neighbors(self, id: HexId) -> Result<[Option<HexId>; 6], LegacyGridError> {
+        let uv = self.uv(id)?;
+        let offsets = if uv.u % 2 == 0 {
+            [(0, -1), (1, -1), (1, 0), (0, 1), (-1, 0), (-1, -1)]
+        } else {
+            [(0, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)]
+        };
+        Ok(offsets.map(|(du, dv)| {
+            let next = LegacyUv {
+                u: uv.u.checked_add_signed(du)?,
+                v: uv.v.checked_add_signed(dv)?,
+            };
+            self.id(next).ok()
+        }))
+    }
+
+    /// Map adjacent cells to the shared hexside index. Source jump tables:
+    /// `tools/map/decompiled_hexmap.py:108-123`. Negative boundary indices are
+    /// rejected rather than silently adopting NumPy's negative-index wrapping.
+    pub fn edge_uvt(self, from: HexId, to: HexId) -> Result<LegacyUvt, LegacyGridError> {
+        let uv = self.uv(from)?;
+        self.uv(to)?;
+        let side = self
+            .neighbors(from)?
+            .iter()
+            .position(|neighbor| *neighbor == Some(to))
+            .ok_or(LegacyGridError::NonAdjacent)?;
+        let offsets = if uv.u % 2 == 0 {
+            [
+                (-1, -1, 0),
+                (0, 0, 2),
+                (0, 0, 1),
+                (-1, 0, 0),
+                (-1, 0, 2),
+                (-1, -1, 1),
+            ]
+        } else {
+            [
+                (-1, 0, 0),
+                (0, 0, 2),
+                (0, 0, 1),
+                (-1, 1, 0),
+                (-1, 1, 2),
+                (-1, 0, 1),
+            ]
+        };
+        let (du, dv, t) = offsets[side];
+        let u =
+            uv.u.checked_add_signed(du)
+                .ok_or(LegacyGridError::EdgeOutsideRaster)?;
+        let v =
+            uv.v.checked_add_signed(dv)
+                .ok_or(LegacyGridError::EdgeOutsideRaster)?;
+        if u >= self.width || v >= self.height {
+            return Err(LegacyGridError::EdgeOutsideRaster);
+        }
+        Ok(LegacyUvt { u, v, t })
+    }
+
+    /// Reads a matching raster without translating unknown/undefined cells.
+    pub fn terrain_code(
+        self,
+        raster: &TerrainRaster,
+        id: HexId,
+    ) -> Result<Option<u8>, LegacyGridError> {
+        if raster.shape() != self.shape() {
+            return Err(LegacyGridError::RasterShapeMismatch);
+        }
+        let uv = self.uv(id)?;
+        Ok(raster.code_at(uv.u, uv.v)?)
+    }
+
+    /// Dense geometric adjacency only; it does not imply playable or supplied cells.
+    pub fn topology(self) -> Result<CsrTopology, LegacyGridError> {
+        let mut nodes = Vec::new();
+        let mut offsets = Vec::new();
+        let mut arcs = Vec::new();
+        nodes
+            .try_reserve_exact(self.count)
+            .map_err(|_| LegacyGridError::Allocation)?;
+        offsets
+            .try_reserve_exact(
+                self.count
+                    .checked_add(1)
+                    .ok_or(LegacyGridError::Allocation)?,
+            )
+            .map_err(|_| LegacyGridError::Allocation)?;
+        arcs.try_reserve_exact(
+            self.count
+                .checked_mul(6)
+                .ok_or(LegacyGridError::Allocation)?,
+        )
+        .map_err(|_| LegacyGridError::Allocation)?;
+        offsets.push(0);
+        for index in 0..self.count {
+            let id = HexId(u32::try_from(index).map_err(|_| LegacyGridError::InvalidDimensions)?);
+            nodes.push(id);
+            let mut row = self.neighbors(id)?;
+            row.sort_unstable();
+            for target in row.into_iter().flatten() {
+                let edge = HexEdge::new(id, target).ok_or(LegacyGridError::OutOfBounds)?;
+                arcs.push((
+                    usize::try_from(target.0).map_err(|_| LegacyGridError::OutOfBounds)?,
+                    edge,
+                ));
+            }
+            offsets.push(arcs.len());
+        }
+        Ok(CsrTopology::from_parts(nodes, offsets, arcs)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires UOC_VECTOR_DIR pointing to installed game_data"]
+    fn installed_vector_edges_are_symmetric() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("UOC_VECTOR_DIR").expect("set UOC_VECTOR_DIR"),
+        );
+        let rivers = std::fs::File::open(dir.join("rivers.npz")).unwrap();
+        let roads = std::fs::File::open(dir.join("roads.npz")).unwrap();
+        let rails = std::fs::File::open(dir.join("rail.npz")).unwrap();
+        let grid = LegacyGrid::new(508, 373, 1_000_000).unwrap();
+        let vectors = LegacyVectorGrid::read_npz(grid, rivers, roads, rails).unwrap();
+        let a = grid.id(LegacyUv { u: 100, v: 100 }).unwrap();
+        for b in grid.neighbors(a).unwrap().into_iter().flatten() {
+            assert_eq!(vectors.edge(a, b).unwrap(), vectors.edge(b, a).unwrap());
+        }
+        let wrong_grid = LegacyGrid::new(2, 2, 4).unwrap();
+        assert!(matches!(
+            LegacyVectorGrid::read_npz(
+                wrong_grid,
+                std::fs::File::open(dir.join("rivers.npz")).unwrap(),
+                std::fs::File::open(dir.join("roads.npz")).unwrap(),
+                std::fs::File::open(dir.join("rail.npz")).unwrap()
+            ),
+            Err(LegacyGridError::RasterShapeMismatch)
+        ));
+    }
+
+    #[test]
+    fn hexside_indices_are_reciprocal_and_match_source_tables() {
+        let grid = LegacyGrid::new(5, 5, 25).unwrap();
+        for u in 1..4 {
+            for v in 1..4 {
+                let from = grid.id(LegacyUv { u, v }).unwrap();
+                for to in grid.neighbors(from).unwrap().into_iter().flatten() {
+                    assert_eq!(
+                        grid.edge_uvt(from, to).unwrap(),
+                        grid.edge_uvt(to, from).unwrap()
+                    );
+                }
+            }
+        }
+        let from = grid.id(LegacyUv { u: 2, v: 2 }).unwrap();
+        let expected = [
+            (1, 1, 0),
+            (2, 2, 2),
+            (2, 2, 1),
+            (1, 2, 0),
+            (1, 2, 2),
+            (1, 1, 1),
+        ];
+        for (to, (u, v, t)) in grid.neighbors(from).unwrap().into_iter().zip(expected) {
+            assert_eq!(
+                grid.edge_uvt(from, to.unwrap()).unwrap(),
+                LegacyUvt { u, v, t }
+            );
+        }
+        let left = grid.id(LegacyUv { u: 0, v: 1 }).unwrap();
+        let below = grid.id(LegacyUv { u: 0, v: 2 }).unwrap();
+        assert!(matches!(
+            grid.edge_uvt(left, below),
+            Err(LegacyGridError::EdgeOutsideRaster)
+        ));
+        assert!(matches!(
+            grid.edge_uvt(from, from),
+            Err(LegacyGridError::NonAdjacent)
+        ));
+    }
+
+    #[test]
+    fn uv_ids_round_trip_and_six_directions_follow_column_parity() {
+        let grid = LegacyGrid::new(5, 5, 25).unwrap();
+        for u in 0..5 {
+            for v in 0..5 {
+                let uv = LegacyUv { u, v };
+                assert_eq!(grid.uv(grid.id(uv).unwrap()).unwrap(), uv);
+            }
+        }
+        let coords = |u, v| {
+            grid.neighbors(grid.id(LegacyUv { u, v }).unwrap())
+                .unwrap()
+                .map(|id| grid.uv(id.unwrap()).unwrap())
+        };
+        assert_eq!(
+            coords(2, 2),
+            [(2, 1), (3, 1), (3, 2), (2, 3), (1, 2), (1, 1)].map(|(u, v)| LegacyUv { u, v })
+        );
+        assert_eq!(
+            coords(1, 2),
+            [(1, 1), (2, 2), (2, 3), (1, 3), (0, 3), (0, 2)].map(|(u, v)| LegacyUv { u, v })
+        );
+        assert!(grid.id(LegacyUv { u: 5, v: 0 }).is_err());
+        assert!(grid.uv(HexId(25)).is_err());
+        assert!(LegacyGrid::new(0, 5, 25).is_err());
+        assert!(LegacyGrid::new(5, 5, 24).is_err());
+    }
+
+    #[test]
+    fn topology_matches_neighbors_and_is_reciprocal_at_boundaries() {
+        let grid = LegacyGrid::new(4, 3, 12).unwrap();
+        let graph = grid.topology().unwrap();
+        for index in 0..12 {
+            let id = HexId(index);
+            let mut expected: Vec<_> = grid.neighbors(id).unwrap().into_iter().flatten().collect();
+            expected.sort_unstable();
+            let actual: Vec<_> = graph
+                .neighbors(id)
+                .unwrap()
+                .map(|(target, _)| target)
+                .collect();
+            assert_eq!(actual, expected);
+            for target in actual {
+                assert!(graph.neighbors(target).unwrap().any(|(back, _)| back == id));
+            }
+        }
+    }
+}

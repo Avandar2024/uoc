@@ -9,7 +9,7 @@ if 'uoc-simulation' in deps or 'bevy' in deps:errors.append('planning may not de
 with (p/'crates/runtime/Cargo.toml').open('rb') as f:rt=tomllib.load(f)
 if 'ai-support' not in rt.get('features',{}):errors.append('runtime ai-support feature missing')
 s=(src/'catalog.rs').read_text()
-expected=[m.group(1) for m in re.finditer(r'key:"([^"]+)"',s)]
+expected=[m.group(1) for m in re.finditer(r'key:\s*"([^"]+)"',s)]
 if len(expected)!=23 or len(set(expected))!=23:errors.append('catalog must cover 23 unique registered missions')
 for file in (src/'missions').glob('*.rs'):
  text=file.read_text()

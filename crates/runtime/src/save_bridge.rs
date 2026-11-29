@@ -1,7 +1,7 @@
 //! Trusted Runtime save adapter. This is feature-gated until the codecs and worker exist.
 //! Do not expose raw persistence details or any checkpoint bytes to Bevy UI.
+use uoc_persistence::worker::{SaveReply, SaveRequestId, SaveWorkerHandle};
 use uoc_persistence::{PersistenceError, PersistenceResult};
-use uoc_persistence::worker::{SaveWorkerHandle, SaveRequestId, SaveReply};
 use uoc_simulation::{SimulationSession, Transition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +17,9 @@ pub(crate) struct TrustedSaveCoordinator {
     worker: SaveWorkerHandle,
 }
 impl TrustedSaveCoordinator {
-    pub(crate) fn new(worker: SaveWorkerHandle) -> Self { Self { worker } }
+    pub(crate) fn new(worker: SaveWorkerHandle) -> Self {
+        Self { worker }
+    }
     /// Must only be called after a successful authoritative commit. Can eventually
     /// checkpoint using `session.export_checkpoint()`, never by reading its GameState.
     pub(crate) fn enqueue_committed(
@@ -25,7 +27,9 @@ impl TrustedSaveCoordinator {
         _transition: &Transition,
         _session: &SimulationSession,
     ) -> PersistenceResult<SaveRequestId> {
-        Err(PersistenceError::NotImplemented("committed transition -> save job"))
+        Err(PersistenceError::NotImplemented(
+            "committed transition -> save job",
+        ))
     }
     /// Reduce raw save errors to an unprivileged status. Keep full chain in trusted logs.
     pub(crate) fn sanitize_reply(reply: &SaveReply) -> PublicSaveStatus {

@@ -1,8 +1,8 @@
 //! Codec contracts. CBOR + zstd is selected, but gameplay wire mapping is intentionally TODO.
 //! Do not serialize GameState directly: its layout is internal and version-unstable.
-use crate::{PersistenceError, PersistenceResult};
 use crate::integrity::Digest;
 use crate::model::{EncodedJournalEntry, EncodedSnapshot};
+use crate::{PersistenceError, PersistenceResult};
 use uoc_simulation::{CommittedCheckpoint, Transition};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -20,9 +20,15 @@ impl std::fmt::Debug for RestoreImage {
     }
 }
 impl RestoreImage {
-    pub fn format_version(&self) -> u32 { self.format_version }
-    pub fn revision(&self) -> u64 { self.revision }
-    pub fn bytes(&self) -> &[u8] { &self.bytes }
+    pub fn format_version(&self) -> u32 {
+        self.format_version
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 pub trait SnapshotCodec: Send + Sync {
@@ -47,22 +53,35 @@ pub struct CborZstdSnapshotCodec {
 }
 impl Default for CborZstdSnapshotCodec {
     fn default() -> Self {
-        Self { max_uncompressed_bytes: 256 * 1024 * 1024, compression_level: 3 }
+        Self {
+            max_uncompressed_bytes: 256 * 1024 * 1024,
+            compression_level: 3,
+        }
     }
 }
 impl SnapshotCodec for CborZstdSnapshotCodec {
     fn encode(&self, _checkpoint: &CommittedCheckpoint) -> PersistenceResult<EncodedSnapshot> {
-        Err(PersistenceError::NotImplemented("versioned GameState CBOR mapping and bounded zstd encoding"))
+        Err(PersistenceError::NotImplemented(
+            "versioned GameState CBOR mapping and bounded zstd encoding",
+        ))
     }
     fn decode(&self, _snapshot: &EncodedSnapshot) -> PersistenceResult<RestoreImage> {
-        Err(PersistenceError::NotImplemented("bounded decompression, digest check, schema validation"))
+        Err(PersistenceError::NotImplemented(
+            "bounded decompression, digest check, schema validation",
+        ))
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CborActionCodec;
 impl JournalCodec for CborActionCodec {
-    fn encode_transition(&self, _transition: &Transition, _previous_digest: Digest) -> PersistenceResult<EncodedJournalEntry> {
-        Err(PersistenceError::NotImplemented("stable tagged GameAction / ActionActor serialization"))
+    fn encode_transition(
+        &self,
+        _transition: &Transition,
+        _previous_digest: Digest,
+    ) -> PersistenceResult<EncodedJournalEntry> {
+        Err(PersistenceError::NotImplemented(
+            "stable tagged GameAction / ActionActor serialization",
+        ))
     }
 }

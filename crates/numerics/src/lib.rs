@@ -7,9 +7,12 @@
 //!
 //! No path or supply rules, no GameState, no Bevy, no `petgraph`.
 //! Integer fixed-scale quantities remain authoritative for game decisions.
+pub mod control_raster;
+#[cfg(feature = "dense-linalg")]
+pub mod dense;
 pub mod error;
 pub mod field;
 pub mod geometry;
 pub mod scalar;
-#[cfg(feature = "dense-linalg")]
-pub mod dense;
+pub mod terrain_raster;
+pub mod vector_raster;

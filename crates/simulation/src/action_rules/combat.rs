@@ -1,14 +1,16 @@
 //! Combat domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
+use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_combat(self, att_id, dfe_id)`, decompiled_game.py:893.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_combat(
     _state: &GameState,
-    _command: &IssuedCommand, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_combat"))
 }
@@ -17,7 +19,10 @@ pub(crate) fn action_combat(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_assault_crossing(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_assault_crossing"))
 }
@@ -26,7 +31,10 @@ pub(crate) fn action_assault_crossing(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_pindown(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_pindown"))
 }
@@ -35,7 +43,10 @@ pub(crate) fn action_pindown(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_set_piece_attack(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_set_piece_attack"))
 }
@@ -44,7 +55,10 @@ pub(crate) fn action_set_piece_attack(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_suppressive_fire(
     _state: &GameState,
-    _command: &IssuedCommand, _hq_id: &HqId, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _hq_id: &HqId,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_suppressive_fire"))
 }
@@ -53,8 +67,9 @@ pub(crate) fn action_suppressive_fire(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_naval_assault(
     _state: &GameState,
-    _command: &IssuedCommand, _att_id: &UnitId, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _att_id: &UnitId,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_naval_assault"))
 }
-

@@ -4,10 +4,12 @@
 Examples:
   python3 -u scripts/test_progress.py --mode quick
   python3 -u scripts/test_progress.py --mode full --heartbeat 5
+  python3 -u scripts/test_progress.py --mode full --show-test-output
+  python3 -u scripts/test_progress.py --mode map --heartbeat 5
   python3 -u scripts/test_progress.py --mode static
 
-Prefers cargo-nextest for per-test status and slow-test termination. With plain
-cargo test, this wrapper still reports activity and enforces a process timeout.
+Prefers cargo-nextest when available. By default Cargo output is concise;
+stage status, heartbeats, failures and timeout reporting remain visible.
 The first Bevy build can take considerable time; not a proof of a hang.
 """
 from __future__ import annotations
@@ -35,16 +37,19 @@ STATIC = [
 ]
 
 
-def test_command(mode: str) -> list[str]:
+def test_command(mode: str, show_test_output: bool = False) -> list[str]:
+    if mode == "logistics":
+        return ["cargo", "test", *([] if show_test_output else ["--quiet"]), "-p", "uoc-logistics", *(["--", "--nocapture"] if show_test_output else [])]
     if mode == "strategy":
         # Pure-Rust only: avoids compiling Bevy/PBR/runtime during iterative AI work.
-        return ["cargo", "test", "-p", "uoc-planning", "--lib", "--", "--nocapture"]
+        return ["cargo", "test", *([] if show_test_output else ["--quiet"]), "-p", "uoc-planning", "--lib", *(["--", "--nocapture"] if show_test_output else [])]
     full = mode == "full"
     packages = [] if full else (["-p", "uoc-persistence"] if mode == "persistence" else (["-p", "uoc-planning", "-p", "uoc-runtime"] if mode == "ai" else ["-p", "uoc-rendering", "-p", "uoc-presentation", "-p", "uoc-runtime", "-p", "uoc-game", "-p", "uoc-planning"]))
     if shutil.which("cargo-nextest"):
         return ["cargo", "nextest", "run", *( ["--workspace"] if full else []), *packages,
-                "--show-progress=counter", "--status-level=all", "--no-fail-fast"]
-    return ["cargo", "test", *( ["--workspace"] if full else []), *packages, "--", "--nocapture"]
+                "--show-progress=counter", "--status-level=" + ("all" if show_test_output else "fail"),
+                *(["--success-output=immediate"] if show_test_output else []), "--no-fail-fast"]
+    return ["cargo", "test", *([] if show_test_output else ["--quiet"]), *( ["--workspace"] if full else []), *packages, *(["--", "--nocapture"] if show_test_output else [])]
 
 
 def run_step(command: list[str], index: int, total: int, heartbeat: int, limit: int) -> int:
@@ -113,23 +118,43 @@ def terminate(process: subprocess.Popen[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("static", "quick", "persistence", "ai", "strategy", "full"), default="quick")
+    parser.add_argument("--mode", choices=("static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "verus", "full"), default="quick")
     parser.add_argument("--heartbeat", type=int, default=10, help="seconds between activity messages")
+    parser.add_argument("--show-test-output", action="store_true", help="show successful test output and detailed test status")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per command; zero disables")
     args = parser.parse_args()
     if args.heartbeat < 1 or args.timeout < 0:
         parser.error("heartbeat must be >=1 and timeout must be >=0")
     steps = list(STATIC)
-    if args.mode != "static":
+    if args.mode == "verus":
+        verus = os.environ.get("VERUS", "verus")
+        if shutil.which(verus) is None:
+            print("[ERROR] Verus not found; install it or set VERUS to its executable", file=sys.stderr)
+            return 127
+        steps.append([verus, "verification/hex_edge_model.rs"])
+    elif args.mode != "static":
         if shutil.which("cargo") is None:
             print("[ERROR] cargo not found; run --mode static or install Rust toolchain", file=sys.stderr)
             return 127
-        steps.append(test_command(args.mode))
+        if args.mode == "dataflow":
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "--features", "incremental-dataflow", "--test", "incremental_dataflow", *(["--", "--nocapture"] if args.show_test_output else [])])
+        elif args.mode == "map":
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-simulation", "installed_map_runs_terrain_only_search", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+        elif args.mode == "vector":
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "vector_raster::tests"])
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "installed_vector_archives_smoke", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-spatial", "installed_vector_edges_are_symmetric", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+        elif args.mode == "control":
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "control_raster::tests"])
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-scenario", "installed_initial_control_loads_both_phase_owners", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-simulation", "installed_initial_control_drives_owned_search", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+        else:
+            steps.append(test_command(args.mode, args.show_test_output))
         if args.mode == "ai":
-            steps.append(["cargo", "check", "-p", "uoc-runtime", "--features", "ai-support"])
+            steps.append(["cargo", "check", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-runtime", "--features", "ai-support"])
         if args.mode == "full":
             # Nextest intentionally doesn't run doctests; always validate them separately.
-            steps.append(["cargo", "test", "--workspace", "--doc"])
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "--workspace", "--doc"])
     print(f"[PLAN] mode={args.mode}, stages={len(steps)}, heartbeat={args.heartbeat}s, timeout={args.timeout}s", flush=True)
     overall = time.monotonic()
     for i, command in enumerate(steps, 1):

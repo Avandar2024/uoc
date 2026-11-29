@@ -11,13 +11,24 @@ pub trait EdgeCostPolicy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RouteRequest { pub start: HexId, pub goal: HexId, pub faction: FactionId }
+pub struct RouteRequest {
+    pub start: HexId,
+    pub goal: HexId,
+    pub faction: FactionId,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RouteResult { pub hexes: Vec<HexId>, pub final_label: RouteLabel }
-
+pub struct RouteResult {
+    pub hexes: Vec<HexId>,
+    pub final_label: RouteLabel,
+}
 
 /// A solver must explicitly resolve label ordering and special movement-cost semantics.
 pub trait RouteSolver {
-    fn find_route(&self, map: &HexMap, graph: &CsrTopology, request: RouteRequest,
-        costs: &dyn EdgeCostPolicy) -> Result<Option<RouteResult>, RoutingError>;
+    fn find_route(
+        &self,
+        map: &HexMap,
+        graph: &CsrTopology,
+        request: RouteRequest,
+        costs: &dyn EdgeCostPolicy,
+    ) -> Result<Option<RouteResult>, RoutingError>;
 }

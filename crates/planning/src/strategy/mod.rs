@@ -6,20 +6,31 @@
 //! the first plan; it must re-observe/replan before following the next mission.
 //!
 //! No game rules, enemy positions, supply or combat odds are approximated here.
+pub mod benchmark;
 pub mod candidate;
+pub mod decision;
 pub mod difficulty;
+pub mod prediction;
 pub mod score;
 pub mod search;
-pub mod decision;
-pub mod benchmark;
-pub mod prediction;
-pub use candidate::{CandidatePlan, CandidateContext, CandidateGenerator, MissionCandidateGenerator, ClaimResolver, MissingClaimResolver, ResourceClaims, ResourceKey, ResourceStockProvider, NoKnownStock, validate_bundle};
+pub use benchmark::{
+    BenchmarkCase, BenchmarkReport, BenchmarkRunner, MatchOutcome, MissingBenchmarkRunner,
+};
+pub use candidate::{
+    CandidateContext, CandidateGenerator, CandidatePlan, ClaimResolver, MissingClaimResolver,
+    MissionCandidateGenerator, NoKnownStock, ResourceClaims, ResourceKey, ResourceStockProvider,
+    validate_bundle,
+};
+pub use decision::{CompetitiveDecision, DecisionPolicy, LegacyFirstFit};
 pub use difficulty::{Difficulty, StrategyLimits};
-pub use score::{PlanEvaluator, PlanScore, MissingPlanEvaluator, EvaluationContext, ScoreBreakdown};
-pub use search::{PlanSearch, SearchResult, SearchTrace, BoundedSubsetSearch, MissingPlanSearch};
-pub use decision::{DecisionPolicy, LegacyFirstFit, CompetitiveDecision};
-pub use prediction::{ForwardModel, ModelResult, MissingForwardModel, BeliefSampler, BeliefScenario, MissingBeliefSampler};
-pub use benchmark::{BenchmarkCase, BenchmarkReport, BenchmarkRunner, MatchOutcome, MissingBenchmarkRunner};
+pub use prediction::{
+    BeliefSampler, BeliefScenario, ForwardModel, MissingBeliefSampler, MissingForwardModel,
+    ModelResult,
+};
+pub use score::{
+    EvaluationContext, MissingPlanEvaluator, PlanEvaluator, PlanScore, ScoreBreakdown,
+};
+pub use search::{BoundedSubsetSearch, MissingPlanSearch, PlanSearch, SearchResult, SearchTrace};
 
 #[cfg(test)]
 mod tests;

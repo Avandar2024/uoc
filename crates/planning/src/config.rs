@@ -24,11 +24,16 @@ pub struct MissionRegistration {
 impl MissionRegistration {
     /// A metadata-only registration. Mission-specific YAML options MUST still be validated.
     pub fn legacy_default(kind: MissionKind) -> Option<Self> {
-        let descriptor=kind.descriptor()?;
+        let descriptor = kind.descriptor()?;
         Some(Self {
-            kind, play_levels:Vec::new(),
-            run_policy:if descriptor.legacy_run_once {RunPolicy::OnceUntilInvalidated} else {RunPolicy::Repeated},
-            requires_config_validation:true,
+            kind,
+            play_levels: Vec::new(),
+            run_policy: if descriptor.legacy_run_once {
+                RunPolicy::OnceUntilInvalidated
+            } else {
+                RunPolicy::Repeated
+            },
+            requires_config_validation: true,
         })
     }
     pub fn applies_to(&self, level: u32) -> bool {
@@ -44,16 +49,41 @@ pub struct MissionConfig {
 }
 impl MissionConfig {
     pub fn active_entries(&self) -> impl Iterator<Item = &MissionRegistration> {
-        self.missions.iter().filter(move |m| self.play_level.is_some_and(|l| m.applies_to(l)))
+        self.missions
+            .iter()
+            .filter(move |m| self.play_level.is_some_and(|l| m.applies_to(l)))
     }
 }
-#[cfg(test)] mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
-    #[test] fn level_filter_preserves_original_order() {
-        let a = MissionRegistration {kind:MissionKind::ObjectivesStatic,play_levels:vec![1],run_policy:RunPolicy::Repeated,requires_config_validation:false};
-        let b = MissionRegistration {kind:MissionKind::RepairBridge,play_levels:vec![],run_policy:RunPolicy::Repeated,requires_config_validation:false};
-        let c = MissionRegistration {kind:MissionKind::DeployHQ,play_levels:vec![2],run_policy:RunPolicy::Repeated,requires_config_validation:false};
-        let cfg=MissionConfig{missions:vec![a,b,c],play_level:Some(1)};
-        assert_eq!(cfg.active_entries().map(|e|e.kind).collect::<Vec<_>>(),vec![MissionKind::ObjectivesStatic,MissionKind::RepairBridge]);
+    #[test]
+    fn level_filter_preserves_original_order() {
+        let a = MissionRegistration {
+            kind: MissionKind::ObjectivesStatic,
+            play_levels: vec![1],
+            run_policy: RunPolicy::Repeated,
+            requires_config_validation: false,
+        };
+        let b = MissionRegistration {
+            kind: MissionKind::RepairBridge,
+            play_levels: vec![],
+            run_policy: RunPolicy::Repeated,
+            requires_config_validation: false,
+        };
+        let c = MissionRegistration {
+            kind: MissionKind::DeployHQ,
+            play_levels: vec![2],
+            run_policy: RunPolicy::Repeated,
+            requires_config_validation: false,
+        };
+        let cfg = MissionConfig {
+            missions: vec![a, b, c],
+            play_level: Some(1),
+        };
+        assert_eq!(
+            cfg.active_entries().map(|e| e.kind).collect::<Vec<_>>(),
+            vec![MissionKind::ObjectivesStatic, MissionKind::RepairBridge]
+        );
     }
 }

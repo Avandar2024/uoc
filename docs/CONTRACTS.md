@@ -10,11 +10,11 @@ The simulation's private `authorize → prepare → commit` chain checks revisio
 
 ## Authority → observation
 
-`SimulationSession::observe(faction)` returns `PlayerObservation`, **not** `&GameState`. The data model separates own-unit stats from minimal enemy contacts. Until the source-informed fog policy is implemented, observation fails closed. `uoc-planning` and `uoc-presentation` cannot name `GameState` because they lack its crate dependency.
+`SimulationSession::observe(faction)` returns `PlayerObservation`, **not** `&GameState`. The data model separates own-unit stats from minimal enemy contacts. Projection follows the source `VisibilityFaction` rules: own-faction entities are always visible, enemy entities only on non-fogged cells, and a faction with no explicit fog data sees no map hexes (fail closed). Fog *propagation* on movement/start turn is still unimplemented. `uoc-planning` and `uoc-presentation` cannot name `GameState` because they lack its crate dependency.
 
 ## StateDelta, reversibility and visibility
 
-Internal `StatePatch`, `Change`, `apply_delta`, `undo_delta` are `pub(crate)` or private. `Transition` fields are private with read-only accessors. Every changed authoritative field must be captured by StateDelta and round-trip tests, including presence vs null values, RNG, visibility and revision. `Transition` itself is privileged and must not be sent to UI. Only sanitized `ActionOutcome` codes may be reported to the interface.
+Internal `StatePatch`, `Change`, `apply_delta`, `undo_delta` are `pub(crate)` or private. `Transition` fields are private with read-only accessors. Every changed authoritative field must be captured by StateDelta and round-trip tests, including presence vs null values, RNG, visibility, action history and revision. Committed commands consume the pre-command `ar_ord`, append an `ActionRecord` inside the same delta, and actions whose source `apply` clears `ar_list` end with empty history while the ordinal still advances. `Transition` itself is privileged and must not be sent to UI. Only sanitized `ActionOutcome` codes may be reported to the interface.
 
 ## Source-specific open work
 

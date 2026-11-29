@@ -20,12 +20,21 @@ pub struct OwnUnitView {
 /// Enemy contact deliberately lacks hidden internals, e.g. supply, orders, action points.
 /// Future source evidence may justify explicit visible fields; never expose UnitState.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EnemyContact { pub id: UnitId, pub last_seen_at: HexId }
+pub struct EnemyContact {
+    pub id: UnitId,
+    pub last_seen_at: HexId,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VisibleHq { pub id: HqId, pub at: Option<HexId> }
+pub struct VisibleHq {
+    pub id: HqId,
+    pub at: Option<HexId>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VisibleObjective { pub id: ObjectiveId, pub at: Option<HexId> }
+pub struct VisibleObjective {
+    pub id: ObjectiveId,
+    pub at: Option<HexId>,
+}
 
 /// A sanitized, owned snapshot. No `&GameState`, mutable world handle, or hidden enemy fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +63,8 @@ pub struct VisibleParts {
 impl PlayerObservation {
     pub fn from_filtered_parts(viewer: FactionId, revision: u64, parts: VisibleParts) -> Self {
         Self {
-            viewer, state_revision: revision,
+            viewer,
+            state_revision: revision,
             visible_hexes: parts.visible_hexes,
             own_units: parts.own_units,
             enemy_contacts: parts.enemy_contacts,
@@ -63,14 +73,30 @@ impl PlayerObservation {
             intel_markers: parts.intel_markers,
         }
     }
-    pub fn viewer(&self) -> FactionId { self.viewer }
-    pub fn revision(&self) -> u64 { self.state_revision }
-    pub fn visible_hexes(&self) -> &BTreeSet<HexId> { &self.visible_hexes }
-    pub fn own_units(&self) -> &[OwnUnitView] { &self.own_units }
-    pub fn enemy_contacts(&self) -> &[EnemyContact] { &self.enemy_contacts }
-    pub fn visible_hqs(&self) -> &[VisibleHq] { &self.visible_hqs }
-    pub fn visible_objectives(&self) -> &[VisibleObjective] { &self.visible_objectives }
-    pub fn intel_markers(&self) -> &BTreeSet<HexId> { &self.intel_markers }
+    pub fn viewer(&self) -> FactionId {
+        self.viewer
+    }
+    pub fn revision(&self) -> u64 {
+        self.state_revision
+    }
+    pub fn visible_hexes(&self) -> &BTreeSet<HexId> {
+        &self.visible_hexes
+    }
+    pub fn own_units(&self) -> &[OwnUnitView] {
+        &self.own_units
+    }
+    pub fn enemy_contacts(&self) -> &[EnemyContact] {
+        &self.enemy_contacts
+    }
+    pub fn visible_hqs(&self) -> &[VisibleHq] {
+        &self.visible_hqs
+    }
+    pub fn visible_objectives(&self) -> &[VisibleObjective] {
+        &self.visible_objectives
+    }
+    pub fn intel_markers(&self) -> &BTreeSet<HexId> {
+        &self.intel_markers
+    }
 }
 
 /// Only a filtered view is accepted by the planning interface. A full `GameState`

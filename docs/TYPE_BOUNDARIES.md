@@ -71,7 +71,7 @@ The only executable chain is:
 
 - **Untrusted producers:** UI/AI submit `ActionRequest` messages with `ActionIntent`.
 - **Trusted consumer:** `uoc_runtime::commit_intents` calls `SimulationSession::player_seat(local_faction).submit(intent)`.
-- **Filtered projection:** `uoc_runtime::publish_view` calls `session.observe(viewer)`, which currently returns `VisibilityRulesNotImplemented`. This is intentionally non-playable until the fog policy is correctly ported.
+- **Filtered projection:** `uoc_runtime::publish_view` calls `session.observe(viewer)`, which projects the current authoritative fog mask using the verified `VisibilityFaction` rules and fails closed when the mask is absent. Fog propagation is not yet implemented.
 - **View:** `uoc_presentation::VisibleFrame` is an owned sanitized snapshot; rendering queries it, never simulation.
 - **Feedback:** `ActionOutcome` exposes only stable rejection codes. It does not expose privileged internal errors or transitions.
 

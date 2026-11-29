@@ -1,14 +1,15 @@
 //! Cards domain: source-informed API signatures; no game rule implementations.
-use crate::{GameState, SimulationError};
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
+use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_recoup_card(self, position)`, decompiled_game.py:1013.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_recoup_card(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_recoup_card"))
 }
@@ -17,16 +18,23 @@ pub(crate) fn action_recoup_card(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_change_card_position(
     _state: &GameState,
-    _command: &IssuedCommand, _from_position: &CardPosition, _to_position: &CardPosition,
+    _command: &IssuedCommand,
+    _from_position: &CardPosition,
+    _to_position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_change_card_position"))
+    Err(SimulationError::NotImplemented(
+        "action_change_card_position",
+    ))
 }
 
 /// `Game.action_add_pending_card(self, position, card_type, unit_id)`, decompiled_game.py:1019.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_add_pending_card(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _card_type: &CardTypeTag, _unit_id: &UnitId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _card_type: &CardTypeTag,
+    _unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_add_pending_card"))
 }
@@ -35,7 +43,8 @@ pub(crate) fn action_add_pending_card(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_play_card(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_play_card"))
 }
@@ -44,7 +53,9 @@ pub(crate) fn action_play_card(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_truck(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _hq_id: &HqId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _hq_id: &HqId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_card_truck"))
 }
@@ -53,7 +64,9 @@ pub(crate) fn action_card_truck(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_power_hq(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _hq_id: &HqId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _hq_id: &HqId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_power_hq"))
 }
@@ -62,7 +75,8 @@ pub(crate) fn action_power_hq(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_elite_store(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_card_elite_store"))
 }
@@ -71,7 +85,8 @@ pub(crate) fn action_card_elite_store(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_espionage(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_card_espionage"))
 }
@@ -80,7 +95,8 @@ pub(crate) fn action_card_espionage(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_arty_prep(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_card_arty_prep"))
 }
@@ -89,7 +105,10 @@ pub(crate) fn action_card_arty_prep(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_sabotage(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _uv: &Option<HexId>, _uvt: &Option<LegacyUvt>,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _uv: &Option<HexId>,
+    _uvt: &Option<LegacyUvt>,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_card_sabotage"))
 }
@@ -98,35 +117,48 @@ pub(crate) fn action_card_sabotage(
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_tactical_naval_landing(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _uv: &HexId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_tactical_naval_landing"))
+    Err(SimulationError::NotImplemented(
+        "action_tactical_naval_landing",
+    ))
 }
 
 /// `Game.action_tactical_naval_assault(self, position, dfe_id)`, decompiled_game.py:1046.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_tactical_naval_assault(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _dfe_id: &UnitId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_tactical_naval_assault"))
+    Err(SimulationError::NotImplemented(
+        "action_tactical_naval_assault",
+    ))
 }
 
 /// `Game.action_tactical_naval_in_fow(self, position, uv)`, decompiled_game.py:1049.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_tactical_naval_in_fow(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _uv: &HexId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_tactical_naval_in_fow"))
+    Err(SimulationError::NotImplemented(
+        "action_tactical_naval_in_fow",
+    ))
 }
 
 /// `Game.action_tactical_para_drop(self, position, uv)`, decompiled_game.py:1052.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_tactical_para_drop(
     _state: &GameState,
-    _command: &IssuedCommand, _position: &CardPosition, _uv: &HexId,
+    _command: &IssuedCommand,
+    _position: &CardPosition,
+    _uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("action_tactical_para_drop"))
 }
-

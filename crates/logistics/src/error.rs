@@ -7,6 +7,14 @@ pub enum LogisticsError {
     NotImplemented,
     #[error("invalid logistics input")]
     InvalidInput,
+    #[error("truck queue capacity or count overflow")]
+    TruckQueueOverflow,
+    #[error("supply route label overflow")]
+    SupplyLabelOverflow,
+    #[error("supply edge cost overflow")]
+    SupplyCostOverflow,
+    #[error("supply search exceeded its work limit")]
+    SupplySearchBudgetExceeded,
     #[error("supply network violates its invariants: {reason}")]
     InvalidNetwork { reason: &'static str },
     #[error("supply cost semantics are not verified")]

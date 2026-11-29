@@ -8,26 +8,30 @@
 //! Legacy flow: AI.tick -> GameData.tick_start -> Board.clear -> ordered Mission.find_future_state
 //! -> FutureStateActions.get_next_action -> action-record -> check result -> next tick.
 //! See docs/AI_BEHAVIOR_SOURCE_MAP.md before implementing any algorithm.
-pub mod error;
+pub mod actions;
+pub mod board;
 pub mod catalog;
 pub mod config;
-pub mod board;
+pub mod coordinator;
+pub mod error;
+pub mod evaluation;
 pub mod future;
-pub mod actions;
 pub mod missions;
 pub mod playbook;
 pub mod routers;
-pub mod evaluation;
-pub mod coordinator;
 pub mod strategy;
-pub use error::{PlanningError, PlanningResult, EvaluationError, EvaluationResult};
-pub use catalog::{MissionKind, MissionDescriptor};
-pub use config::{MissionConfig, MissionRegistration, RunPolicy};
+pub use actions::{
+    GuardProvenance, Plan, PlannedStep, PostconditionCheck, PreflightCheck, SearchBudget,
+};
 pub use board::{BoardQuery, ChangeSet, ChangeTag, ObservedBoard};
+pub use catalog::{MissionDescriptor, MissionKind};
+pub use config::{MissionConfig, MissionRegistration, RunPolicy};
+pub use coordinator::{
+    ActionCommitFeedback, ActionCommitStatus, AiCoordinator, AiPulse, ProposalId, ProposedAction,
+};
+pub use error::{EvaluationError, EvaluationResult, PlanningError, PlanningResult};
 pub use future::{FutureOverlay, Hypothesis};
-pub use actions::{Plan, PlannedStep, SearchBudget, PreflightCheck, PostconditionCheck, GuardProvenance};
 pub use missions::{Mission, MissionContext, MissionPipeline, MissionSearchOutcome};
-pub use coordinator::{AiCoordinator, AiPulse, ActionCommitFeedback, ActionCommitStatus, ProposalId, ProposedAction};
 
 /// The architecture forbids this import even if the implementation agent tries it:
 /// ```compile_fail

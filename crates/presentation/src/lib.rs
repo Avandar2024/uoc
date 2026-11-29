@@ -2,14 +2,14 @@
 //! Unprivileged ECS adapter: no dependency on simulation, no mutation of game rules.
 //! Public messages are NOT a security boundary against arbitrary in-process plugins.
 pub mod error;
-pub mod ports;
 pub mod frame;
+pub mod ports;
 pub mod projection;
-pub use error::*;
-pub use ports::*;
-pub use frame::*;
-pub use projection::{ProjectedObject, VisibleHex, ViewDetails, VisibleKey, PresentationCue};
 use bevy::prelude::*;
+pub use error::*;
+pub use frame::*;
+pub use ports::*;
+pub use projection::{PresentationCue, ProjectedObject, ViewDetails, VisibleHex, VisibleKey};
 
 /// The complete bridge pipeline. Cross-crate systems bind to these ordered sets,
 /// not to incidental insertion order or arbitrary `Update` systems.
@@ -29,13 +29,17 @@ impl Plugin for PresentationPlugin {
             .add_message::<ActionOutcome>()
             .add_message::<ViewAvailability>()
             .init_resource::<VisibleFrame>()
-            .configure_sets(Update, (
-                BridgeStage::CollectInput,
-                BridgeStage::Commit,
-                BridgeStage::PublishObservation,
-                BridgeStage::Project,
-                BridgeStage::Animate,
-            ).chain());
+            .configure_sets(
+                Update,
+                (
+                    BridgeStage::CollectInput,
+                    BridgeStage::Commit,
+                    BridgeStage::PublishObservation,
+                    BridgeStage::Project,
+                    BridgeStage::Animate,
+                )
+                    .chain(),
+            );
         projection::install(app);
     }
 }

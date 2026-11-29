@@ -1,9 +1,14 @@
 #![forbid(unsafe_code)]
 //! Scenario documents, variants and initial conditions (not runtime game state).
 pub mod error;
+pub mod fixtures;
+pub mod initial_control;
+pub mod map_metadata;
+pub mod supply_config;
+pub mod terrain_supply;
 pub use error::*;
 use std::collections::{BTreeMap, BTreeSet};
-use uoc_domain::{FactionId, HexId, ScenarioId, UnitId};
+use uoc_domain::{FactionId, HexId, ScenarioId, SupplyHubId, UnitId};
 use uoc_spatial::HexMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScenarioDefinition {
@@ -16,25 +21,419 @@ pub struct ScenarioDefinition {
     pub initial_fow: BTreeMap<FactionId, BTreeSet<HexId>>,
     pub deployment_enabled: BTreeMap<FactionId, bool>,
     pub initial_units: Vec<InitialUnit>,
+    /// None means not imported; Some(empty) explicitly describes no hubs.
+    pub initial_supply_hubs: Option<Vec<InitialSupplyHub>>,
+    /// Each absent faction has unknown truck data; an empty vector is known empty.
+    pub initial_truck_queues: BTreeMap<FactionId, Vec<u32>>,
     pub variants: Vec<ScenarioVariant>,
     pub balance: ScenarioParameters,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InitialUnit { pub legacy_id: UnitId, pub type_name: String, pub at: HexId }
+pub struct InitialSupplyHub {
+    pub id: SupplyHubId,
+    pub faction: FactionId,
+    pub at: HexId,
+    pub trucks: i32,
+    pub value: i32,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScenarioVariant { pub name: String, pub changes_ref: String }
+pub struct InitialUnit {
+    pub legacy_id: UnitId,
+    /// The initial faction is document data, not a guessed entity rule.
+    pub faction: FactionId,
+    pub type_name: String,
+    /// Placement is a logical `HexId`; legacy `uv` must be converted at import.
+    pub at: HexId,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScenarioVariant {
+    pub name: String,
+    pub changes_ref: String,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScenarioParameters {
     pub weather_hint: Option<String>,
     pub environment: Option<String>,
-    pub turn_limit: Option<u32>,
+    /// Legacy `base_num_turns`: the scenario's nominal turn count (`Gamelike.num_turns`).
+    pub base_num_turns: u32,
     pub raw_config_ref: Option<String>, // prevents inventing poorly understood constants
 }
 
+impl ScenarioDefinition {
+    /// Structural validation only: every referenced hex, faction and unit id must
+    /// resolve, and the definition must describe at least one playable turn.
+    /// Terrain meaning, deployment legality, supply and combat rules are NOT checked.
+    pub fn validate(&self) -> Result<(), ScenarioValidationError> {
+        if self.turn_sequence.is_empty() {
+            return Err(ScenarioValidationError::EmptyTurnSequence);
+        }
+        let mut factions = BTreeSet::new();
+        for faction in &self.turn_sequence {
+            if !factions.insert(*faction) {
+                return Err(ScenarioValidationError::DuplicateFaction(*faction));
+            }
+        }
+        // Source evidence: `nonphasing_faction` is `turn_seq[1 - phase]` and supply data is
+        // indexed by two phases, so any other length would violate a core game invariant.
+        if self.turn_sequence.len() != 2 {
+            return Err(ScenarioValidationError::UnsupportedFactionCount(
+                self.turn_sequence.len(),
+            ));
+        }
+        if self.playable_hexes.is_empty() {
+            return Err(ScenarioValidationError::NoPlayableHexes);
+        }
+        for hex in &self.playable_hexes {
+            if !self.map.has_hex(*hex) {
+                return Err(ScenarioValidationError::UnknownPlayableHex(*hex));
+            }
+        }
+        for hex in self.initial_ownership.keys() {
+            if !self.map.has_hex(*hex) {
+                return Err(ScenarioValidationError::UnknownOwnedHex(*hex));
+            }
+        }
+        for (faction, hexes) in &self.initial_fow {
+            if !factions.contains(faction) {
+                return Err(ScenarioValidationError::UnknownFaction(*faction));
+            }
+            for hex in hexes {
+                if !self.map.has_hex(*hex) {
+                    return Err(ScenarioValidationError::UnknownFowHex(*hex));
+                }
+            }
+        }
+        for faction in self.deployment_enabled.keys() {
+            if !factions.contains(faction) {
+                return Err(ScenarioValidationError::UnknownFaction(*faction));
+            }
+        }
+        for faction in self.initial_truck_queues.keys() {
+            if !factions.contains(faction) {
+                return Err(ScenarioValidationError::UnknownFaction(*faction));
+            }
+        }
+        let mut hub_ids = BTreeSet::new();
+        let mut hub_hexes = BTreeSet::new();
+        for hub in self.initial_supply_hubs.iter().flatten() {
+            // Legacy schema: positive ID, 1..=max_supply_hubs (5), value 0..=100.
+            // See state/entities/data_validation/decompiled_supply.py:12-15 and
+            // state/decompiled_constants.py:22.
+            if hub.id.0 == 0 {
+                return Err(ScenarioValidationError::InvalidSupplyHubId);
+            }
+            if !(1..=5).contains(&hub.trucks) {
+                return Err(ScenarioValidationError::InvalidSupplyHubTrucks(hub.id));
+            }
+            if !(0..=100).contains(&hub.value) {
+                return Err(ScenarioValidationError::InvalidSupplyHubValue(hub.id));
+            }
+            if !hub_ids.insert(hub.id) {
+                return Err(ScenarioValidationError::DuplicateSupplyHub(hub.id));
+            }
+            if !hub_hexes.insert(hub.at) {
+                return Err(ScenarioValidationError::DuplicateSupplyHubHex(hub.at));
+            }
+            if !factions.contains(&hub.faction) {
+                return Err(ScenarioValidationError::UnknownFaction(hub.faction));
+            }
+            if !self.map.has_hex(hub.at) {
+                return Err(ScenarioValidationError::UnknownSupplyHubHex(hub.id, hub.at));
+            }
+        }
+        let mut unit_ids = BTreeSet::new();
+        for unit in &self.initial_units {
+            if !unit_ids.insert(unit.legacy_id) {
+                return Err(ScenarioValidationError::DuplicateUnit(unit.legacy_id));
+            }
+            if unit.type_name.trim().is_empty() {
+                return Err(ScenarioValidationError::EmptyUnitType(unit.legacy_id));
+            }
+            if !factions.contains(&unit.faction) {
+                return Err(ScenarioValidationError::UnknownFaction(unit.faction));
+            }
+            if !self.map.has_hex(unit.at) {
+                return Err(ScenarioValidationError::UnknownUnitHex(
+                    unit.legacy_id,
+                    unit.at,
+                ));
+            }
+        }
+        if self.balance.base_num_turns == 0 {
+            return Err(ScenarioValidationError::ZeroBaseNumTurns);
+        }
+        Ok(())
+    }
+}
+
 /// TODO: main.yml, playable/own/fow npz, map vector data, variants, validation.
-pub fn import_legacy_scenario(_root: &std::path::Path) -> Result<ScenarioDefinition, ScenarioImportError> {
+/// Real legacy assets are not bundled, so only the synthetic fixture path exists.
+pub fn import_legacy_scenario(
+    _root: &std::path::Path,
+) -> Result<ScenarioDefinition, ScenarioImportError> {
     Err(ScenarioImportError::NotImplemented)
 }
 
 #[cfg(test)]
-mod error_tests;
+mod validation_tests {
+    use super::*;
+    use uoc_domain::{HexEdge, ScenarioId};
+    use uoc_spatial::{EdgeFeatures, HexCoord, TerrainCell};
+
+    fn cell(id: HexId) -> TerrainCell {
+        TerrainCell {
+            id,
+            coord: HexCoord {
+                u: id.0 as i32,
+                v: 0,
+            },
+            terrain_tag: "synthetic-plain".into(),
+            elevation: 0,
+        }
+    }
+
+    fn valid() -> ScenarioDefinition {
+        let map = HexMap::from_parts(
+            BTreeMap::from([(HexId(1), cell(HexId(1))), (HexId(2), cell(HexId(2)))]),
+            BTreeMap::from([(
+                HexEdge::new(HexId(1), HexId(2)).unwrap(),
+                EdgeFeatures::default(),
+            )]),
+        )
+        .unwrap();
+        ScenarioDefinition {
+            id: ScenarioId(1),
+            map_name: "synthetic".into(),
+            map,
+            turn_sequence: vec![FactionId(1), FactionId(2)],
+            playable_hexes: BTreeSet::from([HexId(1), HexId(2)]),
+            initial_ownership: BTreeMap::from([(HexId(1), Some(FactionId(1)))]),
+            initial_fow: BTreeMap::from([(FactionId(2), BTreeSet::from([HexId(1)]))]),
+            deployment_enabled: BTreeMap::new(),
+            initial_supply_hubs: None,
+            initial_truck_queues: BTreeMap::new(),
+            initial_units: vec![InitialUnit {
+                legacy_id: UnitId(1),
+                faction: FactionId(1),
+                type_name: "synthetic-infantry".into(),
+                at: HexId(1),
+            }],
+            variants: vec![],
+            balance: ScenarioParameters {
+                base_num_turns: 12,
+                ..ScenarioParameters::default()
+            },
+        }
+    }
+
+    #[test]
+    fn supply_inputs_reject_duplicate_and_unknown_references() {
+        let mut scenario = valid();
+        let hub = InitialSupplyHub {
+            id: SupplyHubId(1),
+            faction: FactionId(1),
+            at: HexId(1),
+            trucks: 1,
+            value: 100,
+        };
+        scenario.initial_supply_hubs = Some(vec![hub.clone(), hub.clone()]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::DuplicateSupplyHub(SupplyHubId(1)))
+        );
+        let mut other = hub.clone();
+        other.id = SupplyHubId(2);
+        scenario.initial_supply_hubs = Some(vec![hub.clone(), other]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::DuplicateSupplyHubHex(HexId(1)))
+        );
+        let mut bad = hub.clone();
+        bad.at = HexId(99);
+        scenario.initial_supply_hubs = Some(vec![bad]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownSupplyHubHex(
+                SupplyHubId(1),
+                HexId(99)
+            ))
+        );
+        scenario.initial_supply_hubs = Some(vec![hub]);
+        scenario.initial_truck_queues.insert(FactionId(99), vec![]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownFaction(FactionId(99)))
+        );
+    }
+
+    #[test]
+    fn initial_supply_hub_schema_enforces_source_boundaries() {
+        let mut scenario = valid();
+        let mut hub = InitialSupplyHub {
+            id: SupplyHubId(1),
+            faction: FactionId(1),
+            at: HexId(1),
+            trucks: 1,
+            value: 0,
+        };
+        scenario.initial_supply_hubs = Some(vec![hub.clone()]);
+        assert!(scenario.validate().is_ok());
+        hub.trucks = 5;
+        hub.value = 100;
+        scenario.initial_supply_hubs = Some(vec![hub.clone()]);
+        assert!(scenario.validate().is_ok());
+        for count in [0, 6] {
+            hub.trucks = count;
+            scenario.initial_supply_hubs = Some(vec![hub.clone()]);
+            assert_eq!(
+                scenario.validate(),
+                Err(ScenarioValidationError::InvalidSupplyHubTrucks(hub.id))
+            );
+        }
+        hub.trucks = 1;
+        for value in [-1, 101] {
+            hub.value = value;
+            scenario.initial_supply_hubs = Some(vec![hub.clone()]);
+            assert_eq!(
+                scenario.validate(),
+                Err(ScenarioValidationError::InvalidSupplyHubValue(hub.id))
+            );
+        }
+        hub.value = 100;
+        hub.id = SupplyHubId(0);
+        scenario.initial_supply_hubs = Some(vec![hub]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidSupplyHubId)
+        );
+    }
+
+    #[test]
+    fn synthetic_fixture_is_structurally_valid() {
+        assert_eq!(fixtures::synthetic_duel().validate(), Ok(()));
+    }
+    #[test]
+    fn empty_turn_sequence_is_rejected() {
+        let mut scenario = valid();
+        scenario.turn_sequence.clear();
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::EmptyTurnSequence)
+        );
+    }
+    #[test]
+    fn duplicate_faction_is_rejected() {
+        let mut scenario = valid();
+        scenario.turn_sequence.push(FactionId(1));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::DuplicateFaction(FactionId(1)))
+        );
+    }
+    #[test]
+    fn non_two_phase_sequences_are_rejected() {
+        let mut scenario = valid();
+        scenario.turn_sequence.pop();
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnsupportedFactionCount(1))
+        );
+
+        let mut scenario = valid();
+        scenario.turn_sequence.push(FactionId(3));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnsupportedFactionCount(3))
+        );
+    }
+    #[test]
+    fn no_playable_hexes_is_rejected() {
+        let mut scenario = valid();
+        scenario.playable_hexes.clear();
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::NoPlayableHexes)
+        );
+    }
+    #[test]
+    fn unknown_playable_hex_is_rejected() {
+        let mut scenario = valid();
+        scenario.playable_hexes.insert(HexId(9));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownPlayableHex(HexId(9)))
+        );
+    }
+    #[test]
+    fn unknown_fog_hex_and_faction_are_rejected() {
+        let mut scenario = valid();
+        scenario
+            .initial_fow
+            .get_mut(&FactionId(2))
+            .unwrap()
+            .insert(HexId(9));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownFowHex(HexId(9)))
+        );
+
+        let mut scenario = valid();
+        scenario.initial_fow.insert(FactionId(9), BTreeSet::new());
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownFaction(FactionId(9)))
+        );
+    }
+    #[test]
+    fn duplicate_units_and_unknown_placement_are_rejected() {
+        let mut scenario = valid();
+        let unit = scenario.initial_units[0].clone();
+        scenario.initial_units.push(unit);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::DuplicateUnit(UnitId(1)))
+        );
+
+        let mut scenario = valid();
+        scenario.initial_units[0].at = HexId(9);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownUnitHex(UnitId(1), HexId(9)))
+        );
+    }
+    #[test]
+    fn blank_unit_type_and_zero_turn_count_are_rejected() {
+        let mut scenario = valid();
+        scenario.initial_units[0].type_name = "  ".into();
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::EmptyUnitType(UnitId(1)))
+        );
+
+        let mut scenario = valid();
+        scenario.balance.base_num_turns = 0;
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::ZeroBaseNumTurns)
+        );
+    }
+    #[test]
+    fn unit_faction_must_be_in_turn_sequence() {
+        let mut scenario = valid();
+        scenario.initial_units[0].faction = FactionId(9);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownFaction(FactionId(9)))
+        );
+    }
+    #[test]
+    fn validation_error_keeps_typed_source_chain() {
+        use std::error::Error as _;
+        let error = ScenarioImportError::from(ScenarioValidationError::EmptyTurnSequence);
+        assert!(error.source().is_some());
+        assert!(matches!(
+            error,
+            ScenarioImportError::Validation(ScenarioValidationError::EmptyTurnSequence)
+        ));
+    }
+}

@@ -43,6 +43,8 @@
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           rustToolchain
+          clang
+          wild
           pkg-config
           vulkan-tools
           python3 # scripts/check_architecture.py
@@ -52,6 +54,10 @@
 
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath bevyLibs;
         RUST_BACKTRACE = "1";
+        # Use the compiler driver for system libraries and Wild for ELF linking.
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-A warnings -C link-arg=-fuse-ld=wild";
+        RUSTDOCFLAGS = "-A warnings";
       };
     };
 }
