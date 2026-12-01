@@ -9,6 +9,7 @@ use crate::topology::CsrTopology;
 use std::io::{Read, Seek};
 use uoc_domain::{HexEdge, HexId};
 use uoc_numerics::control_raster::ControlRaster;
+use uoc_numerics::legacy_hex_geometry::LegacyHexGeometry;
 use uoc_numerics::terrain_raster::TerrainRaster;
 use uoc_numerics::vector_raster::{RiverRaster, TrafficRaster, TrafficRasterKind, VectorSample};
 
@@ -33,6 +34,34 @@ pub struct LegacyGrid {
     count: usize,
 }
 
+/// A grid with the explicit radius from the same selected map metadata.
+#[derive(Clone, Copy, Debug)]
+pub struct LegacyMapGeometry {
+    grid: LegacyGrid,
+    geometry: LegacyHexGeometry,
+}
+impl LegacyMapGeometry {
+    pub fn new(grid: LegacyGrid, radius: f64) -> Result<Self, LegacyGridError> {
+        let (width, height) = grid.shape();
+        Ok(Self {
+            grid,
+            geometry: LegacyHexGeometry::new(width, height, radius)?,
+        })
+    }
+    pub fn cell(&self, point: [f64; 2]) -> Result<HexId, LegacyGridError> {
+        let (u, v) = self.geometry.cell(point)?;
+        self.grid.id(LegacyUv { u, v })
+    }
+    pub fn edge(&self, point: [f64; 2]) -> Result<HexEdge, LegacyGridError> {
+        let (u, v, side) = self.geometry.cell_and_side(point)?;
+        let from = self.grid.id(LegacyUv { u, v })?;
+        let to = self.grid.neighbors(from)?[side].ok_or(LegacyGridError::EdgeOutsideRaster)?;
+        // Reject boundary aliases rather than silently wrapping negative UVT indices.
+        self.grid.edge_uvt(from, to)?;
+        HexEdge::new(from, to).ok_or(LegacyGridError::NonAdjacent)
+    }
+}
+
 /// A grid and its matching terrain raster, kept together to prevent dimension
 /// mismatches. Undefined cells remain unknown and do not become water or land.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +83,18 @@ impl LegacyControlGrid {
         playable: impl Read + Seek,
         owner: impl Read + Seek,
     ) -> Result<Self, LegacyGridError> {
-        let raster = ControlRaster::read_npz(playable, owner)?;
+        Self::from_raster(grid, ControlRaster::read_npz(playable, owner)?)
+    }
+
+    pub fn read_parquet(
+        grid: LegacyGrid,
+        playable: std::fs::File,
+        owner: std::fs::File,
+    ) -> Result<Self, LegacyGridError> {
+        Self::from_raster(grid, ControlRaster::read_parquet(playable, owner)?)
+    }
+
+    fn from_raster(grid: LegacyGrid, raster: ControlRaster) -> Result<Self, LegacyGridError> {
         if raster.shape() != grid.shape() {
             return Err(LegacyGridError::RasterShapeMismatch);
         }
@@ -99,6 +139,30 @@ impl LegacyVectorGrid {
         let river = RiverRaster::read_npz(river)?;
         let road = TrafficRaster::read_npz(road, TrafficRasterKind::Road)?;
         let rail = TrafficRaster::read_npz(rail, TrafficRasterKind::Rail)?;
+        Self::from_rasters(grid, river, road, rail)
+    }
+
+    /// Read the three converted static hexside layers for a single map.
+    pub fn read_parquet(
+        grid: LegacyGrid,
+        river: std::fs::File,
+        road: std::fs::File,
+        rail: std::fs::File,
+    ) -> Result<Self, LegacyGridError> {
+        Self::from_rasters(
+            grid,
+            RiverRaster::read_parquet(river)?,
+            TrafficRaster::read_parquet(road, TrafficRasterKind::Road)?,
+            TrafficRaster::read_parquet(rail, TrafficRasterKind::Rail)?,
+        )
+    }
+
+    fn from_rasters(
+        grid: LegacyGrid,
+        river: RiverRaster,
+        road: TrafficRaster,
+        rail: TrafficRaster,
+    ) -> Result<Self, LegacyGridError> {
         if river.shape() != grid.shape()
             || road.shape() != grid.shape()
             || rail.shape() != grid.shape()
@@ -125,7 +189,15 @@ impl LegacyVectorGrid {
 
 impl LegacyTerrainGrid {
     pub fn read_npz(reader: impl Read + Seek, max_cells: usize) -> Result<Self, LegacyGridError> {
-        let raster = TerrainRaster::read_npz(reader)?;
+        Self::from_raster(TerrainRaster::read_npz(reader)?, max_cells)
+    }
+
+    /// Load the converted terrain and mask directly from the selected Parquet asset.
+    pub fn read_parquet(file: std::fs::File, max_cells: usize) -> Result<Self, LegacyGridError> {
+        Self::from_raster(TerrainRaster::read_parquet(file)?, max_cells)
+    }
+
+    fn from_raster(raster: TerrainRaster, max_cells: usize) -> Result<Self, LegacyGridError> {
         let (width, height) = raster.shape();
         let grid = LegacyGrid::new(width, height, max_cells)?;
         Ok(Self { grid, raster })
@@ -244,6 +316,25 @@ impl LegacyGrid {
         Ok(LegacyUvt { u, v, t })
     }
 
+    /// Inverse of `edge_uvt`, from decompiled_hexmap.py:124-132.
+    pub fn edge_from_uvt(self, side: LegacyUvt) -> Result<HexEdge, LegacyGridError> {
+        let origin = self.id(LegacyUv {
+            u: side.u,
+            v: side.v,
+        })?;
+        let neighbors = self.neighbors(origin)?;
+        let endpoints = match side.t {
+            0 => (neighbors[1], neighbors[2]),
+            1 => (Some(origin), neighbors[2]),
+            2 => (Some(origin), neighbors[1]),
+            _ => return Err(LegacyGridError::EdgeOutsideRaster),
+        };
+        match endpoints {
+            (Some(a), Some(b)) => HexEdge::new(a, b).ok_or(LegacyGridError::NonAdjacent),
+            _ => Err(LegacyGridError::EdgeOutsideRaster),
+        }
+    }
+
     /// Reads a matching raster without translating unknown/undefined cells.
     pub fn terrain_code(
         self,
@@ -335,9 +426,11 @@ mod tests {
             for v in 1..4 {
                 let from = grid.id(LegacyUv { u, v }).unwrap();
                 for to in grid.neighbors(from).unwrap().into_iter().flatten() {
+                    let side = grid.edge_uvt(from, to).unwrap();
+                    assert_eq!(side, grid.edge_uvt(to, from).unwrap());
                     assert_eq!(
-                        grid.edge_uvt(from, to).unwrap(),
-                        grid.edge_uvt(to, from).unwrap()
+                        grid.edge_from_uvt(side).unwrap(),
+                        HexEdge::new(from, to).unwrap()
                     );
                 }
             }

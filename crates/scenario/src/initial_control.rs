@@ -7,7 +7,7 @@
 //! initial arrays only; runtime changes remain simulation state.
 use crate::ScenarioImportError;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Seek};
+use std::path::Path;
 use uoc_domain::{FactionId, HexId};
 use uoc_spatial::legacy_grid::{LegacyControlGrid, LegacyGrid, LegacyUv};
 
@@ -20,19 +20,26 @@ pub struct InitialControl {
 impl InitialControl {
     /// `turn_sequence` is explicit; ownership bytes are phase indices, not
     /// faction IDs. All decoded cells are preserved, including unowned cells.
-    /// Input NPZ archives must be trusted local files (no predecode size cap).
-    pub fn read_npz(
+    /// Select the directory containing both trusted local Parquet derivatives.
+    pub fn load_parquet(
         grid: LegacyGrid,
         turn_sequence: &[FactionId],
-        playable: impl Read + Seek,
-        owner: impl Read + Seek,
+        directory: &Path,
     ) -> Result<Self, ScenarioImportError> {
         if turn_sequence.len() != 2 || turn_sequence[0] == turn_sequence[1] {
             return Err(ScenarioImportError::InvalidData {
                 reason: "invalid ownership turn sequence",
             });
         }
-        let arrays = LegacyControlGrid::read_npz(grid, playable, owner)?;
+        let open = |name: &str| {
+            let path = directory.join(name);
+            std::fs::File::open(&path).map_err(|source| ScenarioImportError::Io { path, source })
+        };
+        let arrays = LegacyControlGrid::read_parquet(
+            grid,
+            open("playable.npz.parquet")?,
+            open("own.npz.parquet")?,
+        )?;
         let (width, height) = grid.shape();
         let mut playable_hexes = BTreeSet::new();
         let mut ownership = BTreeMap::new();
@@ -126,20 +133,26 @@ mod tests {
         );
     }
     #[test]
-    #[ignore = "requires UOC_SCENARIO_DIR for installed tutorial_5"]
+    #[ignore = "requires UOC_SOURCE_ROOT and UOC_PARQUET_ROOT for tutorial_5"]
     fn installed_initial_control_loads_both_phase_owners() {
-        let dir =
-            PathBuf::from(std::env::var_os("UOC_SCENARIO_DIR").expect("set UOC_SCENARIO_DIR"));
-        let grid = LegacyGrid::new(80, 69, 1_000_000).unwrap();
-        let control = InitialControl::read_npz(
-            grid,
-            &[FactionId(11), FactionId(22)],
-            std::fs::File::open(dir.join("playable.npz")).unwrap(),
-            std::fs::File::open(dir.join("own.npz")).unwrap(),
+        let source =
+            PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").expect("set UOC_SOURCE_ROOT"));
+        let parquet =
+            PathBuf::from(std::env::var_os("UOC_PARQUET_ROOT").expect("set UOC_PARQUET_ROOT"));
+        let layers = crate::scenario_rasters::ScenarioRasters::load(
+            &source,
+            &parquet,
+            Path::new("_packages/base/data/scenarios/tutorial_5.usc/scenarios/tutorial_5"),
+            &BTreeMap::from([("axis", FactionId(22)), ("allies", FactionId(11))]),
+            1_000_000,
         )
         .unwrap();
+        assert_eq!(layers.turn_sequence, [FactionId(11), FactionId(22)]);
+        let grid = layers.terrain.grid();
+        let control = layers.control;
         assert!(!control.playable_hexes.is_empty());
-        assert_eq!(control.ownership.len(), 80 * 69);
+        let (width, height) = grid.shape();
+        assert_eq!(control.ownership.len(), width * height);
         assert!(
             control
                 .ownership

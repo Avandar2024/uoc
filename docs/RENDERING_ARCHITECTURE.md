@@ -28,7 +28,7 @@ Avoid `petgraph`, reintroducing `GameState`, and adding render-graph plugins wit
 - `ProjectedObject` has *ephemeral* Bevy entity IDs. Domain IDs are never replaced by ECS `Entity`.
 - `RenderSpatialLayout` is an explicitly supplied static map of `HexId → Vec3`. Accept only trusted, approved display coordinates. Unknown entries result in `RenderPose::Unresolved` and `Visibility::Hidden`.
 - `VisualAssetCatalog` contains shared Bevy asset handles. RenderingPlugin works without assets so headless tests need neither a window nor GPU.
-- DiagnosticRenderingPlugin is not production artwork; it requires `DefaultPlugins` with asset resources.
+- DiagnosticRenderingPlugin is not production artwork; it requires `DefaultPlugins` with input and asset resources. Arrow keys pan the fixed-angle camera, the wheel zooms around its focus, F centers it on the currently outlined marker without changing zoom, and Home restores the initial view. F is a one-time recenter, not a tracking mode. These are diagnostic controls, not a reproduction of the legacy camera. A white wireframe outlines the HUD's inspected object only when the projected marker is bound, visible, and has a resolved render pose. The outline is drawn each frame rather than caching its previous position.
 - `TerrainChunkManifest` labels which visible hex IDs belong to each render chunk; partial chunks must be masked by a future material, never shown unconditionally.
 - Animation cues describe only the difference between two authorized observations. An animation system cannot infer unseen intermediary locations.
 
@@ -38,7 +38,7 @@ Avoid `petgraph`, reintroducing `GameState`, and adding render-graph plugins wit
 2. Terrain mesh generation, normal/tangent calculation, tileset atlas, height-layer blending, vegetation and chunk paging.
 3. Material catalog loading from licensed assets, model pivots, silhouette and unit marker layout.
 4. GPU fog masking of partially visible chunks; currently hidden (safe but incomplete).
-5. Camera movement, picking, mouse-to-hex conversion, motion interpolation and overlay geometry.
+5. Production camera controls, mouse-to-hex conversion, motion interpolation and overlay geometry. Picking visible object meshes already works in the diagnostic view.
 6. GPU performance tuning; first establish budgets and reproducible profiles on representative maps.
 
 These are visible TODO contracts; current debug visuals are not a working game.

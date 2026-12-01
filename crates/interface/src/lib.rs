@@ -2,8 +2,11 @@
 //! UI creates only GameAction. Revision is taken from a sanitized visible frame;
 //! the runtime authenticates faction and binds actor at commit time.
 pub mod error;
+mod hud;
+mod inspector;
 use bevy::prelude::*;
 pub use error::*;
+pub use hud::{CommandHudPlugin, ReadOnlyHud};
 use std::collections::VecDeque;
 use uoc_domain::{ActionIntent, GameAction};
 use uoc_presentation::{ActionOutcome, ActionRequest, BridgeStage, RequestId, VisibleFrame};

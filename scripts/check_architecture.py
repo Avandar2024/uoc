@@ -8,7 +8,7 @@ from pathlib import Path
 import sys, tomllib
 root=Path(__file__).resolve().parents[1]
 allowed={
- 'domain':set(), 'observation':{'domain'}, 'numerics':{'ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
+ 'domain':set(), 'observation':{'domain'}, 'numerics':{'parquet','ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
  'spatial':{'domain','numerics'}, 'scenario':{'domain','spatial','serde','serde_yaml_ng'},
  'logistics':{'domain','spatial','numerics'},
  'simulation':{'domain','observation','spatial','scenario','logistics'},

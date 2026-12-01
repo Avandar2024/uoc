@@ -12,11 +12,18 @@ pub struct HexCoord {
     pub u: i32,
     pub v: i32,
 } // Legacy uses `uv`; coordinate transform unverified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LandSea {
+    Land,
+    Sea,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerrainCell {
     pub id: HexId,
     pub coord: HexCoord,
     pub terrain_tag: String, // TODO: resolve terrain catalog from data assets
+    /// None means unclassified; neither playability nor the tag implies land.
+    pub land_sea: Option<LandSea>,
     pub elevation: i32,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +76,10 @@ impl HexMap {
     pub fn edges(&self) -> &BTreeMap<HexEdge, EdgeFeatures> {
         &self.edges
     }
+    /// Missing cells and cells without confirmed terrain both return None.
+    pub fn land_sea(&self, id: HexId) -> Option<LandSea> {
+        self.cells.get(&id)?.land_sea
+    }
     pub fn has_hex(&self, id: HexId) -> bool {
         self.cells.contains_key(&id)
     }
@@ -104,6 +115,7 @@ mod tests {
             id,
             coord: HexCoord { u, v },
             terrain_tag: "synthetic-plain".into(),
+            land_sea: None,
             elevation: 0,
         }
     }

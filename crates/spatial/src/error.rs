@@ -50,6 +50,8 @@ pub enum LegacyGridError {
     VectorRaster(#[from] uoc_numerics::vector_raster::VectorRasterError),
     #[error("control raster error: {0}")]
     ControlRaster(#[from] uoc_numerics::control_raster::ControlRasterError),
+    #[error("legacy map geometry error: {0}")]
+    Geometry(#[from] uoc_numerics::legacy_hex_geometry::LegacyGeometryError),
     #[error("generated topology is invalid: {0}")]
     Topology(#[from] TopologyError),
 }

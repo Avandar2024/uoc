@@ -79,7 +79,7 @@ cargo check --workspace
 cargo test --workspace
 ```
 
-Cargo `1.99.1` was used to verify the workspace in this environment. Source evidence is from the user-uploaded archive; the archive is NOT redistributed as part of this scaffold's license. See `CHANGELOG_SCENARIO.md` for the v1.2 structural slice.
+Cargo `1.99.1` was used to verify the workspace in this environment. Source evidence is from the user-uploaded archive; the archive is NOT redistributed as part of this scaffold's license.
 
 ## Target principle
 
@@ -118,7 +118,7 @@ See [`docs/AI_BEHAVIOR_SOURCE_MAP.md`](docs/AI_BEHAVIOR_SOURCE_MAP.md), [`agent/
 
 ## v1.1 advanced AI strategy (scaffold)
 
-Original Mission implementations remain a source-informed baseline. New `crates/planning/src/strategy/` provides replaceable candidate/resource attribution, multi-mission scoring, bounded combination search and receding-horizon selection. See `docs/AI_STRATEGY_ARCHITECTURE.md`, `agent/AI_STRATEGY_TASK.md` and `CHANGELOG_STRATEGY.md`. No tactical scoring or gameplay forward model is provided yet.
+Original Mission implementations remain a source-informed baseline. New `crates/planning/src/strategy/` provides replaceable candidate/resource attribution, multi-mission scoring, bounded combination search and receding-horizon selection. See `docs/AI_STRATEGY_ARCHITECTURE.md` and `agent/AI_STRATEGY_TASK.md`. No tactical scoring or gameplay forward model is provided yet.
 
 ```sh
 python3 -u scripts/test_progress.py --mode static
@@ -137,8 +137,7 @@ edges, converted to the typed CSR topology, and round-tripped between `HexId` an
 declared `(u, v)` coordinate.
 
 Still missing: legacy asset import, start-of-game side effects (weather/supply/HQ/objective
-initialization, fog refresh), fog propagation, and every gameplay rule. See
-[`CHANGELOG_SCENARIO.md`](CHANGELOG_SCENARIO.md).
+initialization, fog refresh), fog propagation, and every gameplay rule.
 
 ```sh
 cargo run -p uoc-sim-cli -- --fixture synthetic-duel
@@ -149,5 +148,4 @@ cargo run -p uoc-sim-cli -- --fixture synthetic-duel
 Committed commands now carry the source `ar_ord`/`ar_list` bookkeeping inside one atomic
 `StateDelta`, with undo restoring revision, RNG, history and all other fields. `EndTurn` and
 `DeploymentEnd` implement the verified phase transitions; `StartTurn`/`StartDeployment`
-remain explicit because their recomputation is still unported. See
-[`CHANGELOG_LIFECYCLE.md`](CHANGELOG_LIFECYCLE.md).
+remain explicit because their recomputation is still unported.

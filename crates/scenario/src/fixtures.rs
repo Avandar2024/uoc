@@ -15,6 +15,7 @@ fn cell(id: u32, u: i32, v: i32) -> TerrainCell {
         id: HexId(id),
         coord: HexCoord { u, v },
         terrain_tag: "synthetic-plain".into(),
+        land_sea: None,
         elevation: 0,
     }
 }
@@ -88,6 +89,7 @@ pub fn synthetic_duel() -> ScenarioDefinition {
         ],
         initial_supply_hubs: None,
         initial_truck_queues: BTreeMap::new(),
+        initial_map_objects: None,
         variants: Vec::new(),
         balance: ScenarioParameters {
             weather_hint: None,

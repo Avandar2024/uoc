@@ -47,7 +47,7 @@
           wild
           pkg-config
           vulkan-tools
-          python3 # scripts/check_architecture.py
+          (python3.withPackages (ps: [ ps.numpy ps.polars ])) # asset conversion and checks
         ];
 
         buildInputs = bevyLibs;

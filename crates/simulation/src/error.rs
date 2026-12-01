@@ -16,6 +16,14 @@ pub enum RuleRejection {
     DuplicateTruckPosition,
     #[error("truck allocation position is not owned by the active faction")]
     TruckPositionNotOwned,
+    #[error("cannot add a truck at a non-positionable hex")]
+    TruckPositionNotPositionable,
+    #[error("cannot add a truck at a position with stragglers")]
+    TruckPositionHasStragglers,
+    #[error("supply hub has no space for another truck")]
+    SupplyHubFull,
+    #[error("position is not eligible for truck supply deployment")]
+    TruckPositionNotSupplied,
     #[error("no supply hub exists at the requested position")]
     NoSupplyHub,
     #[error("requested unit does not exist: {0:?}")]

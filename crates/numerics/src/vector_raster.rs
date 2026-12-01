@@ -3,6 +3,7 @@
 //! Undefined arrays contain line IDs, not boolean masks: see
 //! `tools/map/processing/decompiled_calculate_traffic.py:8-25` and
 //! `tools/map/processing/decompiled_calculate_rivers.py:49-70`.
+use crate::parquet_members::{Members, ParquetMemberError};
 use ndarray::{Array2, Array3};
 use ndarray_npy::{NpzReader, ReadNpzError};
 use std::io::{Read, Seek};
@@ -12,6 +13,8 @@ use thiserror::Error;
 pub enum VectorRasterError {
     #[error("vector archive is invalid: {0}")]
     Archive(#[from] ReadNpzError),
+    #[error("invalid vector Parquet archive: {0}")]
+    Parquet(#[from] ParquetMemberError),
     #[error("required vector array is absent or duplicated")]
     MissingOrDuplicateArray,
     #[error("vector arrays have incompatible or empty dimensions")]
@@ -80,6 +83,23 @@ impl RiverRaster {
         let lines: Array3<u32> = archive.by_name("rivers")?;
         let kinds: Array3<u8> = archive.by_name("river_types")?;
         let undefined: Array2<u32> = archive.by_name("undef_rivers")?;
+        Self::from_arrays(lines, kinds, undefined)
+    }
+
+    pub fn read_parquet(file: std::fs::File) -> Result<Self, VectorRasterError> {
+        let mut m = Members::read(file)?;
+        Self::from_arrays(
+            m.array("rivers")?,
+            m.array("river_types")?,
+            m.array("undef_rivers")?,
+        )
+    }
+
+    fn from_arrays(
+        lines: Array3<u32>,
+        kinds: Array3<u8>,
+        undefined: Array2<u32>,
+    ) -> Result<Self, VectorRasterError> {
         let shape = lines.dim();
         check_shape(shape)?;
         if kinds.dim() != shape || undefined.dim() != (shape.0, shape.1) {
@@ -108,6 +128,15 @@ impl RiverRaster {
     }
 }
 
+impl TrafficRasterKind {
+    fn names(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Road => ("roads", "roads_type", "undef_roads"),
+            Self::Rail => ("rail", "rail_type", "undef_rail"),
+        }
+    }
+}
+
 impl TrafficRaster {
     /// Trusted local archives only: decompression and allocation are not capped.
     pub fn read_npz(
@@ -115,14 +144,28 @@ impl TrafficRaster {
         kind: TrafficRasterKind,
     ) -> Result<Self, VectorRasterError> {
         let mut archive = NpzReader::new(reader)?;
-        let (line_name, type_name, undefined_name) = match kind {
-            TrafficRasterKind::Road => ("roads", "roads_type", "undef_roads"),
-            TrafficRasterKind::Rail => ("rail", "rail_type", "undef_rail"),
-        };
+        let (line_name, type_name, undefined_name) = kind.names();
         check_names(&mut archive, &[line_name, type_name, undefined_name])?;
         let lines: Array3<u32> = archive.by_name(line_name)?;
         let kinds: Array3<u8> = archive.by_name(type_name)?;
         let undefined: Array3<u32> = archive.by_name(undefined_name)?;
+        Self::from_arrays(lines, kinds, undefined)
+    }
+
+    pub fn read_parquet(
+        file: std::fs::File,
+        kind: TrafficRasterKind,
+    ) -> Result<Self, VectorRasterError> {
+        let mut m = Members::read(file)?;
+        let (lines, kinds, undefined) = kind.names();
+        Self::from_arrays(m.array(lines)?, m.array(kinds)?, m.array(undefined)?)
+    }
+
+    fn from_arrays(
+        lines: Array3<u32>,
+        kinds: Array3<u8>,
+        undefined: Array3<u32>,
+    ) -> Result<Self, VectorRasterError> {
         let shape = lines.dim();
         check_shape(shape)?;
         if kinds.dim() != shape || undefined.dim() != shape {

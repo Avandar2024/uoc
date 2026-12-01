@@ -17,6 +17,17 @@ use uoc_scenario::{
 };
 use uoc_spatial::legacy_grid::{LegacyTerrainGrid, LegacyUv, LegacyVectorGrid};
 
+/// Test-only assumptions, not imported bridge or city state.
+pub(super) struct SyntheticInfrastructure;
+impl crate::supply_search::SupplyInfrastructure for SyntheticInfrastructure {
+    fn bridge(&self, _edge: HexEdge) -> Result<Bridge, LogisticsError> {
+        Ok(Bridge::None)
+    }
+    fn ruined_city(&self, _hex: HexId) -> Result<bool, LogisticsError> {
+        Ok(false)
+    }
+}
+
 struct TerrainOnly<'a> {
     terrain: &'a LegacyTerrainGrid,
     table: &'a TerrainSupplyTable,
@@ -83,14 +94,15 @@ impl SupplyEdgeSource for TerrainOnly<'_> {
 /// Demonstrates wiring only: zero disruption and unrestricted ownership are
 /// synthetic inputs, not game rules or authoritative simulation results.
 #[test]
-#[ignore = "requires UOC_MAP_YML, UOC_TERRAIN_DIR, UOC_TERRAIN_NPZ, UOC_GAME_CONFIG and UOC_VECTOR_DIR"]
+#[ignore = "requires UOC_MAP_YML, UOC_TERRAIN_DIR, UOC_MAP_PARQUET_DIR and UOC_GAME_CONFIG"]
 fn installed_map_runs_terrain_only_search() {
     let map_path = std::env::var_os("UOC_MAP_YML").expect("set UOC_MAP_YML");
-    let terrain_path = std::env::var_os("UOC_TERRAIN_NPZ").expect("set UOC_TERRAIN_NPZ");
+    let assets = std::path::PathBuf::from(
+        std::env::var_os("UOC_MAP_PARQUET_DIR").expect("set UOC_MAP_PARQUET_DIR"),
+    );
+    let terrain_path = assets.join("terrain.npz.parquet");
     let table_path = std::env::var_os("UOC_TERRAIN_DIR").expect("set UOC_TERRAIN_DIR");
     let config_path = std::env::var_os("UOC_GAME_CONFIG").expect("set UOC_GAME_CONFIG");
-    let vector_dir =
-        std::path::PathBuf::from(std::env::var_os("UOC_VECTOR_DIR").expect("set UOC_VECTOR_DIR"));
     let config = SupplyConfig::load(Path::new(&config_path)).unwrap();
     let parameters = SupplyCostParameters {
         ridge: config.supply_cost_ridge,
@@ -109,13 +121,14 @@ fn installed_map_runs_terrain_only_search() {
         .grid(1_000_000)
         .unwrap();
     let terrain =
-        LegacyTerrainGrid::read_npz(std::fs::File::open(terrain_path).unwrap(), 1_000_000).unwrap();
+        LegacyTerrainGrid::read_parquet(std::fs::File::open(terrain_path).unwrap(), 1_000_000)
+            .unwrap();
     let table = TerrainSupplyTable::load(Path::new(&table_path)).unwrap();
-    let vectors = LegacyVectorGrid::read_npz(
+    let vectors = LegacyVectorGrid::read_parquet(
         grid,
-        std::fs::File::open(vector_dir.join("rivers.npz")).unwrap(),
-        std::fs::File::open(vector_dir.join("roads.npz")).unwrap(),
-        std::fs::File::open(vector_dir.join("rail.npz")).unwrap(),
+        std::fs::File::open(assets.join("rivers.npz.parquet")).unwrap(),
+        std::fs::File::open(assets.join("roads.npz.parquet")).unwrap(),
+        std::fs::File::open(assets.join("rail.npz.parquet")).unwrap(),
     )
     .unwrap();
     let source = TerrainOnly {
@@ -171,4 +184,53 @@ fn installed_map_runs_terrain_only_search() {
     let field =
         search_supply_field(&graph, &[(seed, SupplyLabel::start(1, 0))], &policy, 32).unwrap();
     assert!(field.len() > 1);
+
+    // The same real static map and config feed the battle-state adapter. The
+    // weather, straggler completeness and infrastructure below are synthetic.
+    let mut state =
+        crate::bootstrap::state_from_scenario(&uoc_scenario::fixtures::synthetic_duel()).unwrap();
+    state.stragglers_complete = true;
+    for next in grid.neighbors(seed).unwrap().into_iter().flatten() {
+        state.weather.per_hex.insert(next, crate::WeatherKind::Dry);
+    }
+    let infrastructure = SyntheticInfrastructure;
+    let battle_policy = crate::supply_search::BattleEdgePolicy {
+        state: &state,
+        terrain: &terrain,
+        vectors: &vectors,
+        table: &table,
+        config: &config,
+        infrastructure: &infrastructure,
+    };
+    for next in grid.neighbors(seed).unwrap().into_iter().flatten() {
+        let edge = HexEdge::new(seed, next).unwrap();
+        assert_eq!(
+            battle_policy.step(seed, next, edge).unwrap(),
+            policy.step(seed, next, edge).unwrap()
+        );
+    }
+    let battle_field = search_supply_field(
+        &graph,
+        &[(seed, SupplyLabel::start(1, 0))],
+        &battle_policy,
+        32,
+    )
+    .unwrap();
+    assert_eq!(battle_field, field);
+    let reachable = field.keys().copied().find(|hex| *hex != seed).unwrap();
+    state.weather.per_hex.remove(&reachable);
+    let missing = crate::supply_search::BattleEdgePolicy {
+        state: &state,
+        terrain: &terrain,
+        vectors: &vectors,
+        table: &table,
+        config: &config,
+        infrastructure: &infrastructure,
+    };
+    assert!(matches!(
+        missing.step(seed, reachable, HexEdge::new(seed, reachable).unwrap()),
+        Err(LogisticsError::InvalidNetwork {
+            reason: "supply weather is unknown"
+        })
+    ));
 }

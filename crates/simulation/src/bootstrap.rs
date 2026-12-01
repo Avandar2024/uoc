@@ -74,6 +74,12 @@ pub(crate) fn state_from_scenario(
     Ok(GameState {
         static_map: Arc::new(scenario.map.clone()),
         playable_hexes: scenario.playable_hexes.clone(),
+        map_object_baseline: scenario.initial_map_objects.as_ref().map(|objects| {
+            MapObjectBaseline {
+                permanent_bridges: objects.permanent_bridges.clone(),
+                cities: objects.cities.clone(),
+            }
+        }),
         units,
         factions: scenario
             .turn_sequence
@@ -116,6 +122,7 @@ pub(crate) fn state_from_scenario(
         supply_hubs_complete: scenario.initial_supply_hubs.is_some(),
         supply_sources: BTreeMap::new(),
         stragglers: BTreeMap::new(),
+        stragglers_complete: false,
         prepositioned_assets: BTreeMap::new(),
         ownership: OwnershipState {
             hex_owner: scenario.initial_ownership.clone(),
@@ -141,7 +148,16 @@ pub(crate) fn state_from_scenario(
             hidden_hexes: scenario.initial_fow.clone(),
             intel_markers: BTreeMap::new(),
         },
-        infrastructure: InfrastructureState::default(),
+        infrastructure: scenario
+            .initial_map_objects
+            .as_ref()
+            .map(|objects| InfrastructureState {
+                destroyed_bridges: objects.destroyed_bridges.clone(),
+                destroyed_hexes: Default::default(),
+                pontoon_bridges: objects.pontoon_bridges.clone(),
+                ruined_cities: objects.ruined_cities.clone(),
+            })
+            .unwrap_or_default(),
         turn: TurnState {
             turn: 1,
             phase_index: 0,

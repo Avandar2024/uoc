@@ -6,14 +6,77 @@ use crate::{GameState, RuleRejection, SimulationError};
 use std::collections::BTreeSet;
 use uoc_domain::*;
 
+// decompiled_constants.py:22 (max_supply_hubs).
+const MAX_HUB_TRUCKS: i32 = 5;
+
+// is_uv_positionable = playable && !sea (decompiled_gamelike.py:900–901).
+// Returns true only if positionability AND absence of stragglers are known.
+fn check_truck_site(state: &GameState, hex: HexId) -> Result<bool, RuleRejection> {
+    let terrain = state.map().land_sea(hex);
+    let playable = state.playable_hexes.contains(&hex);
+    if terrain == Some(uoc_spatial::LandSea::Sea)
+        || (state.map().has_hex(hex) && !state.playable_hexes.is_empty() && !playable)
+    {
+        return Err(RuleRejection::TruckPositionNotPositionable);
+    }
+    if !playable || terrain != Some(uoc_spatial::LandSea::Land) {
+        return Ok(false);
+    }
+    // gamelike.py:373–374: membership, independent of faction or step count.
+    if state.stragglers().contains_key(&hex) {
+        return Err(RuleRejection::TruckPositionHasStragglers);
+    }
+    Ok(state.stragglers_complete)
+}
+
 /// `Game.action_deploy_truck(self, uv)`, decompiled_game.py:896.
-/// The signature is confirmed; rule semantics remain unverified.
+/// Check current availability first (decompiled_supply_hubs.py:11–15;
+/// decompiled_gamelike.py:592–599). Later eligibility and effects are unported.
 pub(crate) fn action_deploy_truck(
-    _state: &GameState,
+    state: &GameState,
     _command: &IssuedCommand,
-    _uv: &HexId,
+    uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
+    let queue = state
+        .battle_resources()
+        .truck_queues
+        .get(&state.turn().active_faction)
+        .ok_or(SimulationError::NotImplemented("action_deploy_truck"))?;
+    if queue.available(0) == 0 {
+        return Err(RuleRejection::InsufficientResources.into());
+    }
+    if check_truck_site(state, *uv)? {
+        match state.ownership().hex_owner.get(uv) {
+            Some(Some(owner)) if *owner == state.turn().active_faction => {
+                // Deploy checks capacity before supply eligibility (supply_hubs.py:24–30).
+                if let Some(hub) = unique_hub_at(state, *uv)? {
+                    if hub.trucks >= MAX_HUB_TRUCKS {
+                        return Err(RuleRejection::SupplyHubFull.into());
+                    }
+                    if hub.faction != *owner {
+                        return Err(RuleRejection::TruckPositionNotSupplied.into());
+                    }
+                }
+            }
+            Some(_) => return Err(RuleRejection::TruckPositionNotOwned.into()),
+            None => {}
+        }
+    }
     Err(SimulationError::NotImplemented("action_deploy_truck"))
+}
+
+fn unique_hub_at(
+    state: &GameState,
+    hex: HexId,
+) -> Result<Option<&crate::SupplyHubState>, SimulationError> {
+    let mut hubs = state.supply_hubs().values().filter(|hub| hub.at == hex);
+    let hub = hubs.next();
+    if hubs.next().is_some() {
+        return Err(SimulationError::InvariantViolation {
+            reason: "multiple supply hubs at one hex",
+        });
+    }
+    Ok(hub)
 }
 
 /// `Game.action_reorg_truck(self, uv)`, decompiled_game.py:899.
@@ -25,17 +88,11 @@ pub(crate) fn action_reorg_truck(
     _command: &IssuedCommand,
     uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    let mut hubs = state.supply_hubs().values().filter(|hub| hub.at == *uv);
-    let hub = match hubs.next() {
+    let hub = match unique_hub_at(state, *uv)? {
         Some(hub) => hub,
         None if state.supply_hubs_complete => return Err(RuleRejection::NoSupplyHub.into()),
         None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
     };
-    if hubs.next().is_some() {
-        return Err(SimulationError::InvariantViolation {
-            reason: "multiple supply hubs at one hex",
-        });
-    }
     match state.ownership().hex_owner.get(uv) {
         Some(Some(owner)) if *owner == state.turn().active_faction => {}
         Some(_) => return Err(RuleRejection::TruckPositionNotOwned.into()),
@@ -50,7 +107,7 @@ pub(crate) fn action_reorg_truck(
         },
         _ => return Err(SimulationError::InvalidPhase),
     };
-    if !(1..=5).contains(&hub.trucks) {
+    if !(1..=MAX_HUB_TRUCKS).contains(&hub.trucks) {
         return Err(SimulationError::InvariantViolation {
             reason: "invalid supply hub truck count",
         });
@@ -108,15 +165,38 @@ pub(crate) fn action_set_trucks(
     {
         return Err(RuleRejection::DuplicateTruckPosition.into());
     }
-    // Each nonzero entry is followed by further, currently unavailable checks.
-    // Stop at the first such entry so later ownership errors cannot overtake
-    // an unresolved earlier validation (source lines 121–145).
-    if let Some(allocation) = trucks.iter().find(|allocation| allocation.change != 0) {
+    // Source lines 121–145 check entries in order. Only advance past an entry
+    // whose per-position checks are known; batch effects remain unimplemented.
+    for allocation in trucks.iter().filter(|allocation| allocation.change != 0) {
         match state.ownership().hex_owner.get(&allocation.hex) {
             Some(owner) if *owner != Some(state.turn().active_faction) => {
                 return Err(RuleRejection::TruckPositionNotOwned.into());
             }
-            Some(_) | None => {}
+            // Negative allocations require an existing hub (source lines 125–128).
+            // Missing data cannot establish absence, or even ownership.
+            Some(_) if allocation.change < 0 => {
+                if unique_hub_at(state, allocation.hex)?.is_some() {
+                    continue;
+                }
+                if state.supply_hubs_complete {
+                    return Err(RuleRejection::NoSupplyHub.into());
+                }
+                break;
+            }
+            Some(_) => {
+                if check_truck_site(state, allocation.hex)?
+                    && unique_hub_at(state, allocation.hex)?.is_some_and(|hub| {
+                        hub.trucks >= MAX_HUB_TRUCKS || hub.faction != state.turn().active_faction
+                    })
+                {
+                    // router_supply.py:238,244: traffic excludes every existing hub;
+                    // the eligible hubs set excludes full and other-faction hubs.
+                    return Err(RuleRejection::TruckPositionNotSupplied.into());
+                }
+                // A non-full hub alone is not proof of current router eligibility.
+                break;
+            }
+            None => break,
         }
     }
     Err(SimulationError::NotImplemented("action_set_trucks"))

@@ -12,6 +12,7 @@ dense-linalg = ["dep:faer"]
 incremental-dataflow = ["dep:differential-dataflow", "dep:timely"]
 
 [dependencies]
+parquet = { version = "60.2", default-features = false, features = ["zstd"] }
 ndarray.workspace = true
 ndarray-npy.workspace = true
 nalgebra.workspace = true

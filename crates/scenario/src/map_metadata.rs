@@ -11,12 +11,14 @@ struct RawMap {
 #[derive(Deserialize)]
 struct RawHexMap {
     size: [usize; 2],
+    radius: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapMetadata {
     pub width: usize,
     pub height: usize,
+    pub radius: f64,
 }
 
 impl MapMetadata {
@@ -26,6 +28,7 @@ impl MapMetadata {
         Ok(Self {
             width: raw.hexmap.size[0],
             height: raw.hexmap.size[1],
+            radius: raw.hexmap.radius,
         })
     }
 
@@ -39,6 +42,13 @@ impl MapMetadata {
 
     pub fn grid(self, max_cells: usize) -> Result<LegacyGrid, LegacyGridError> {
         LegacyGrid::new(self.width, self.height, max_cells)
+    }
+
+    pub fn geometry(
+        self,
+        max_cells: usize,
+    ) -> Result<uoc_spatial::legacy_grid::LegacyMapGeometry, LegacyGridError> {
+        uoc_spatial::legacy_grid::LegacyMapGeometry::new(self.grid(max_cells)?, self.radius)
     }
 }
 

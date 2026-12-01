@@ -512,6 +512,74 @@ mod action_tests {
         assert_eq!(state, before);
     }
     #[test]
+    fn deploy_truck_requires_known_current_faction_inventory() {
+        use uoc_logistics::trucks::TruckQueue;
+        for (slots, insufficient) in [
+            (None, false),
+            (Some(vec![]), true),
+            (Some(vec![0, 3]), true),
+            (Some(vec![1]), false),
+        ] {
+            let mut state = state(PhaseKind::Playing);
+            let actor = state.turn().active_faction;
+            state
+                .battle_resources
+                .truck_queues
+                .insert(FactionId(2), TruckQueue::from_slots(vec![5]));
+            if let Some(slots) = slots {
+                state
+                    .battle_resources
+                    .truck_queues
+                    .insert(actor, TruckQueue::from_slots(slots));
+            }
+            let before = state.clone();
+            let cmd = command(&state, actor, GameAction::DeployTruck { uv: HexId(7) });
+            let expected = if insufficient {
+                SimulationError::Rejected(crate::RuleRejection::InsufficientResources)
+            } else {
+                SimulationError::NotImplemented("action_deploy_truck")
+            };
+            assert_eq!(
+                execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                Err(expected)
+            );
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn deploy_truck_checks_inventory_before_unplayable_position() {
+        let hex = HexId(2);
+        for (available, expected) in [
+            (None, SimulationError::NotImplemented("action_deploy_truck")),
+            (Some(0), crate::RuleRejection::InsufficientResources.into()),
+            (
+                Some(1),
+                crate::RuleRejection::TruckPositionNotPositionable.into(),
+            ),
+        ] {
+            let mut state = bootstrapped();
+            let actor = state.turn().active_faction;
+            state.turn.phase_kind = PhaseKind::Playing;
+            assert!(state.playable_hexes.remove(&hex));
+            state.battle_resources.truck_queues.remove(&actor);
+            if let Some(n) = available {
+                state.battle_resources.truck_queues.insert(
+                    actor,
+                    uoc_logistics::trucks::TruckQueue::from_slots(vec![n]),
+                );
+            }
+            let before = state.clone();
+            let cmd = command(&state, actor, GameAction::DeployTruck { uv: hex });
+            assert_eq!(
+                execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                Err(expected)
+            );
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
     fn set_trucks_rejects_duplicate_positions_without_mutation() {
         use uoc_domain::TruckAllocation;
         for phase in [PhaseKind::Playing, PhaseKind::Deployment] {
@@ -831,6 +899,292 @@ mod action_tests {
                     assert_eq!(state, before);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn set_trucks_distinguishes_missing_hub_from_missing_data() {
+        for (known_owned, complete, expected) in [
+            (
+                true,
+                true,
+                SimulationError::Rejected(crate::RuleRejection::NoSupplyHub),
+            ),
+            (
+                true,
+                false,
+                SimulationError::NotImplemented("action_set_trucks"),
+            ),
+            (
+                false,
+                true,
+                SimulationError::NotImplemented("action_set_trucks"),
+            ),
+        ] {
+            let mut state = state(PhaseKind::Playing);
+            if known_owned {
+                state
+                    .ownership
+                    .hex_owner
+                    .insert(HexId(7), Some(FactionId(1)));
+            }
+            state.supply_hubs_complete = complete;
+            let before = state.clone();
+            let cmd = command(
+                &state,
+                FactionId(1),
+                GameAction::SetTrucks {
+                    trucks: vec![uoc_domain::TruckAllocation {
+                        hex: HexId(7),
+                        change: -1,
+                    }],
+                },
+            );
+            assert_eq!(
+                execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                Err(expected)
+            );
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn set_trucks_validates_next_entry_only_after_confirmed_removal_position() {
+        use uoc_domain::{SupplyHubId, TruckAllocation};
+        for hub_count in 0..=2 {
+            let mut state = state(PhaseKind::Playing);
+            state.supply_hubs_complete = false;
+            state
+                .ownership
+                .hex_owner
+                .insert(HexId(7), Some(FactionId(1)));
+            state
+                .ownership
+                .hex_owner
+                .insert(HexId(8), Some(FactionId(2)));
+            for raw_id in 0..hub_count {
+                let id = SupplyHubId(raw_id);
+                state.supply_hubs.insert(
+                    id,
+                    crate::SupplyHubState {
+                        id,
+                        at: HexId(7),
+                        faction: FactionId(1),
+                        trucks: 1,
+                        value: 100,
+                        in_supply: None,
+                    },
+                );
+            }
+            let before = state.clone();
+            let cmd = command(
+                &state,
+                FactionId(1),
+                GameAction::SetTrucks {
+                    trucks: vec![
+                        TruckAllocation {
+                            hex: HexId(7),
+                            change: -1,
+                        },
+                        TruckAllocation {
+                            hex: HexId(8),
+                            change: -1,
+                        },
+                    ],
+                },
+            );
+            let expected = match hub_count {
+                0 => SimulationError::NotImplemented("action_set_trucks"),
+                1 => SimulationError::Rejected(crate::RuleRejection::TruckPositionNotOwned),
+                _ => SimulationError::InvariantViolation {
+                    reason: "multiple supply hubs at one hex",
+                },
+            };
+            assert_eq!(
+                execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                Err(expected)
+            );
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn truck_additions_check_terrain_before_stragglers_then_deploy_ownership() {
+        use uoc_spatial::{HexMap, LandSea};
+        let hex = HexId(2);
+        for classification in [Some(LandSea::Sea), Some(LandSea::Land), None] {
+            let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+            let mut cells = scenario.map.cells().clone();
+            cells.get_mut(&hex).unwrap().land_sea = classification;
+            scenario.map = HexMap::from_parts(cells, scenario.map.edges().clone()).unwrap();
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            assert!(state.playable_hexes.contains(&hex));
+            state.turn.phase_kind = PhaseKind::Playing;
+            let actor = state.turn().active_faction;
+            state.ownership.hex_owner.insert(hex, Some(actor));
+            state.battle_resources.truck_queues.insert(
+                actor,
+                uoc_logistics::trucks::TruckQueue::from_slots(vec![1]),
+            );
+            for (present, complete, owned) in [
+                (true, false, true),
+                (true, true, false),
+                (false, false, false),
+                (false, true, false),
+                (false, true, true),
+            ] {
+                state.stragglers_complete = complete;
+                state.stragglers.remove(&hex);
+                if present {
+                    state.stragglers.insert(
+                        hex,
+                        crate::StragglersState {
+                            at: hex,
+                            faction: actor,
+                            steps: 1,
+                        },
+                    );
+                }
+                state
+                    .ownership
+                    .hex_owner
+                    .insert(hex, owned.then_some(actor));
+                for (action, label) in [
+                    (GameAction::DeployTruck { uv: hex }, "action_deploy_truck"),
+                    (
+                        GameAction::SetTrucks {
+                            trucks: vec![uoc_domain::TruckAllocation { hex, change: 1 }],
+                        },
+                        "action_set_trucks",
+                    ),
+                ] {
+                    let before = state.clone();
+                    let expected = if !owned && matches!(action, GameAction::SetTrucks { .. }) {
+                        crate::RuleRejection::TruckPositionNotOwned.into()
+                    } else if classification == Some(LandSea::Sea) {
+                        crate::RuleRejection::TruckPositionNotPositionable.into()
+                    } else if classification == Some(LandSea::Land) && present {
+                        crate::RuleRejection::TruckPositionHasStragglers.into()
+                    } else if classification == Some(LandSea::Land) && complete && !owned {
+                        crate::RuleRejection::TruckPositionNotOwned.into()
+                    } else {
+                        SimulationError::NotImplemented(label)
+                    };
+                    let cmd = command(&state, actor, action);
+                    assert_eq!(
+                        execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                        Err(expected)
+                    );
+                    assert_eq!(state, before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_deploy_checks_capacity_before_supply_eligibility() {
+        use uoc_spatial::{HexMap, LandSea};
+        let hex = HexId(2);
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let mut cells = scenario.map.cells().clone();
+        cells.get_mut(&hex).unwrap().land_sea = Some(LandSea::Land);
+        scenario.map = HexMap::from_parts(cells, scenario.map.edges().clone()).unwrap();
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        state.turn.phase_kind = PhaseKind::Playing;
+        let actor = state.turn().active_faction;
+        state.stragglers_complete = true;
+        state.supply_hubs_complete = false;
+        state.battle_resources.truck_queues.insert(
+            actor,
+            uoc_logistics::trucks::TruckQueue::from_slots(vec![1]),
+        );
+        let id = uoc_domain::SupplyHubId(1);
+        let other = FactionId(2);
+        assert_ne!(actor, other);
+        for (trucks, owner_known, hub_faction, snapshot) in [
+            (4, true, actor, None),
+            (4, true, actor, Some(true)),
+            (4, true, actor, Some(false)),
+            (5, true, actor, None),
+            (5, false, actor, None),
+            (4, true, other, Some(true)),
+            (5, true, other, None),
+            (4, false, other, None),
+        ] {
+            state.ownership.hex_owner.remove(&hex);
+            if owner_known {
+                state.ownership.hex_owner.insert(hex, Some(actor));
+            }
+            state.supply_hubs.insert(
+                id,
+                crate::SupplyHubState {
+                    id,
+                    at: hex,
+                    faction: hub_faction,
+                    trucks,
+                    value: 0,
+                    in_supply: snapshot,
+                },
+            );
+            for (action, label) in [
+                (GameAction::DeployTruck { uv: hex }, "action_deploy_truck"),
+                (
+                    GameAction::SetTrucks {
+                        trucks: vec![uoc_domain::TruckAllocation { hex, change: 1 }],
+                    },
+                    "action_set_trucks",
+                ),
+            ] {
+                let before = state.clone();
+                let expected = if owner_known && (trucks == 5 || hub_faction != actor) {
+                    if trucks == 5 && matches!(action, GameAction::DeployTruck { .. }) {
+                        crate::RuleRejection::SupplyHubFull.into()
+                    } else {
+                        crate::RuleRejection::TruckPositionNotSupplied.into()
+                    }
+                } else {
+                    SimulationError::NotImplemented(label)
+                };
+                let cmd = command(&state, actor, action);
+                assert_eq!(
+                    execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                    Err(expected)
+                );
+                assert_eq!(state, before);
+            }
+        }
+    }
+
+    #[test]
+    fn set_trucks_playable_mask_can_disprove_but_not_prove_positionability() {
+        let hex = HexId(2);
+        for playable in [true, false] {
+            let mut state = bootstrapped();
+            let actor = state.turn().active_faction;
+            state.turn.phase_kind = PhaseKind::Playing;
+            state.ownership.hex_owner.insert(hex, Some(actor));
+            assert!(state.playable_hexes.contains(&hex));
+            if !playable {
+                state.playable_hexes.remove(&hex);
+            }
+            let before = state.clone();
+            let cmd = command(
+                &state,
+                actor,
+                GameAction::SetTrucks {
+                    trucks: vec![uoc_domain::TruckAllocation { hex, change: 1 }],
+                },
+            );
+            let expected = if playable {
+                SimulationError::NotImplemented("action_set_trucks")
+            } else {
+                SimulationError::Rejected(crate::RuleRejection::TruckPositionNotPositionable)
+            };
+            assert_eq!(
+                execute_with(&mut state, cmd, &LegacyRulesUnderReconstruction),
+                Err(expected)
+            );
+            assert_eq!(state, before);
         }
     }
 

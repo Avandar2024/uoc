@@ -9,7 +9,9 @@ use bevy::prelude::*;
 pub use error::*;
 pub use frame::*;
 pub use ports::*;
-pub use projection::{PresentationCue, ProjectedObject, ViewDetails, VisibleHex, VisibleKey};
+pub use projection::{
+    InspectedObject, PresentationCue, ProjectedObject, ViewDetails, VisibleHex, VisibleKey,
+};
 
 /// The complete bridge pipeline. Cross-crate systems bind to these ordered sets,
 /// not to incidental insertion order or arbitrary `Update` systems.

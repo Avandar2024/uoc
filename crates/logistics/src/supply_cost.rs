@@ -52,19 +52,14 @@ pub enum Traffic {
 }
 
 /// Interpret static edge rasters for supply. Live bridge state is supplied
-/// separately. Ambiguous rasterization and unrecognized codes fail closed.
+/// separately. Supply reads the resolved edge arrays, not the `undef_*` line
+/// markers (router_supply.py:29-30,61-83). Unrecognized costs still fail closed.
 /// Sources: `tools/map/decompiled_vector_map_base.py:461-466,486-496` and
 /// `tools/map/processing/decompiled_calculate_rivers.py:94`,
 /// `tools/map/processing/decompiled_calculate_traffic.py:17-25`.
 pub fn static_edge_features(
     samples: LegacyEdgeSamples,
 ) -> Result<(Barrier, Traffic), LogisticsError> {
-    if samples.river.undefined_line_id != 0
-        || samples.road.undefined_line_id != 0
-        || samples.rail.undefined_line_id != 0
-    {
-        return Err(LogisticsError::UnverifiedCostPolicy);
-    }
     let barrier = match samples.river.kind {
         0 | 3 => Barrier::None,
         1 => Barrier::MinorRiver,
@@ -264,11 +259,23 @@ mod tests {
         edge.rail.line_id = 15;
         assert_eq!(static_edge_features(edge).unwrap().1, Traffic::Rail);
         edge.river.undefined_line_id = 42;
+        edge.road.undefined_line_id = 43;
+        edge.rail.undefined_line_id = 44;
+        assert_eq!(
+            static_edge_features(edge).unwrap(),
+            (Barrier::None, Traffic::Rail)
+        );
+        edge.rail.line_id = 0;
+        assert_eq!(
+            static_edge_features(edge).unwrap(),
+            (Barrier::None, Traffic::DirtRoad)
+        );
+        edge.road.kind = 255;
         assert!(matches!(
             static_edge_features(edge),
             Err(LogisticsError::UnverifiedCostPolicy)
         ));
-        edge.river.undefined_line_id = 0;
+        edge.road.kind = 0;
         edge.river.kind = 7;
         assert!(matches!(
             static_edge_features(edge),

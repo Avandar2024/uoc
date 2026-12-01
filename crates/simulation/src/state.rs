@@ -115,6 +115,9 @@ pub struct VisibilityState {
 pub struct InfrastructureState {
     pub destroyed_bridges: BTreeSet<HexEdge>,
     pub destroyed_hexes: BTreeSet<HexId>,
+    /// A value of true means the pontoon is still being built.
+    pub(crate) pontoon_bridges: BTreeMap<HexEdge, bool>,
+    pub(crate) ruined_cities: BTreeSet<HexId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeterministicRandomState {
@@ -124,7 +127,15 @@ pub struct DeterministicRandomState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WeatherState {
-    pub per_hex: BTreeMap<HexId, String>,
+    /// An absent entry means unknown, not dry weather.
+    pub per_hex: BTreeMap<HexId, WeatherKind>,
+}
+/// Weather values, independent of the selected game's numeric codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeatherKind {
+    Dry,
+    Snow,
+    Mud,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardState {
@@ -179,6 +190,8 @@ pub struct GameState {
     pub(crate) static_map: Arc<HexMap>,
     /// Immutable scenario playable mask; does not itself imply land or ownership.
     pub(crate) playable_hexes: BTreeSet<HexId>,
+    /// None means the map-object baseline is not known to be complete.
+    pub(crate) map_object_baseline: Option<MapObjectBaseline>,
     pub(crate) units: BTreeMap<UnitId, UnitState>,
     pub(crate) factions: BTreeMap<FactionId, FactionState>,
     /// Immutable phase order (`turn_seq`); index = phase.
@@ -196,6 +209,8 @@ pub struct GameState {
     pub(crate) supply_hubs_complete: bool,
     pub(crate) supply_sources: BTreeMap<SupplySourceId, SupplySourceState>,
     pub(crate) stragglers: BTreeMap<HexId, StragglersState>,
+    /// Only a complete imported list can establish that a cell has no stragglers.
+    pub(crate) stragglers_complete: bool,
     pub(crate) prepositioned_assets: BTreeMap<AssetId, PrepositionedAssetState>,
     pub(crate) ownership: OwnershipState,
     pub(crate) weather: WeatherState,
@@ -206,6 +221,11 @@ pub struct GameState {
     pub(crate) rng: DeterministicRandomState,
     pub(crate) revision: u64,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MapObjectBaseline {
+    pub permanent_bridges: BTreeSet<HexEdge>,
+    pub cities: BTreeSet<HexId>,
+}
 impl GameState {
     /// For test fixtures; NOT a valid playable scenario without additional setup.
     #[cfg(test)]
@@ -213,6 +233,7 @@ impl GameState {
         Self {
             static_map: map,
             playable_hexes: BTreeSet::new(),
+            map_object_baseline: None,
             units: BTreeMap::new(),
             factions: BTreeMap::from([(turn.active_faction, FactionState { deployed: false })]),
             turn_sequence: vec![turn.active_faction],
@@ -225,6 +246,7 @@ impl GameState {
             supply_hubs_complete: false,
             supply_sources: BTreeMap::new(),
             stragglers: BTreeMap::new(),
+            stragglers_complete: false,
             prepositioned_assets: BTreeMap::new(),
             ownership: OwnershipState::default(),
             weather: WeatherState::default(),

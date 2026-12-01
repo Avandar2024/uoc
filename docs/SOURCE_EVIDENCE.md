@@ -7,9 +7,36 @@ UV positions consistently. The mapping itself is **UNVERIFIED**. The action's
 `apply` contains a decompilation failure marker (lines 155–157), so unique inputs
 still return `NotImplemented` and no truck effects are committed.
 The same source checks ownership for nonzero adjustments at lines 121–123.
-The scaffold rejects an explicitly recorded enemy or neutral owner only for
-the first nonzero entry; missing ownership and earlier unresolved checks fail
+The scaffold rejects an explicitly recorded enemy or neutral owner in input order,
+continuing past confirmed owned withdrawal positions with a hub (lines 125–128);
+missing ownership and earlier unresolved checks fail
 closed. Whether legacy UV-to-HexId identity is preserved remains UNVERIFIED.
+**Current hub connectivity (bytecode cross-check).** Do not port the indentation at
+`decompiled/uoc2/state/game/decompiled_router_supply.py:182–203`: the enclosing
+`_find_connected_supplies` has a control-flow failure marker. In the local
+`lib/uoc2/state/game/router_supply.pyc` (SHA-256
+`04b8925b566b75ad3bf4372afe3f9bcec8d207ca7fd0efef80624027fd85270d`),
+CPython 3.11 `dis.get_instructions` on `RouterSupply._find_connected_supplies`
+shows the membership test at offset 1714. A direct road connection stores the
+hub at 1830 and jumps to the next hub at 1834. The **false** branch at 1716
+jumps to `shortest_paths` at 1836; an empty result skips the store (2040 →
+2888), while a nonempty result leads to the hub store at 2884. These are
+alternative paths, not nested tests. This verifies branch structure, not route
+costs or connected cells in any scenario. Bootstrap currently creates an empty
+`supply_sources` map without evidence of completeness; absence there must not
+be used to reject a friendly non-full hub. One direct-branch input is verified in original base assets under
+`data/campaigns/france.usc/scenarios/advance_on_antwerp/` (no variant):
+`supply_hubs.yml` hub 5 (Axis, 2 trucks) and `supply_sources.yml` source 19
+(Axis, truck) both specify UV `[133,174]`. `main.yml:40` orders `[allies, axis]`;
+indexing the original `own.npz:own` and `playable.npz:playable` at `[133,174]`
+gives phase 1 and true. Thus at the unmodified initial snapshot this pair passes
+the Axis source/hub filters, and the truck source itself supplies the road
+connection key (no railway or shortest-path assumption). This is an input-based
+prediction for an Axis router query, not a recorded result from a running game,
+a first-turn player action, or proof of successful deployment. Still needed:
+reference results, and road-linked/disconnected cases where mere distance from
+a listed source cannot establish connectivity.
+
 `SuppyHubReorg.check_action` requires a hub before checking ownership
 (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:62-71`). The
 Rust handler rejects a known non-owned location only when exactly one hub
@@ -165,7 +192,9 @@ The line numbers below refer to `.py` files INSIDE the archive. Do not silently 
 4. Compare observable results between baseline reference and Rust for action eligibility, action record, state delta, visibility, turn progress, save/load.
 5. Only promote a rule after a fixture; changes must include negative/edge cases and a reversible transition test.
 
-No third-party proprietary code/assets are bundled in this scaffold. See `docs/source_audit.csv` and `docs/action_inventory.csv` for file-level failure counts.
+Original game assets under `local-game-assets/` are tracked separately through
+Git LFS and retain their original licensing status. See `docs/source_audit.csv`
+and `docs/action_inventory.csv` for file-level failure counts.
 # Legacy hexside raster indices
 
 `decompiled/tools/map/decompiled_hexmap.py:108-123` supplies parity-dependent
@@ -209,3 +238,30 @@ sea/coast and mountain/alpine terrain, and
 from positionable cells. The selected terrain configuration's `sea_types`,
 `MTN`, and `ALP` are read explicitly; absent or unknown classification fails.
 The classification and map smoke test do not supply dynamic bridge or weather.
+
+`decompiled/uoc2/state/gamelike/decompiled_gamelike.py:374-379` defines
+blocking stragglers using the total step count, and
+`decompiled/uoc2/state/decompiled_constants.py:23` gives the limit as three.
+The simulation reads the typed current weather and straggler aggregate only
+when their data is explicitly available; bootstrap still lacks both imports.
+
+The internal `BattleEdgePolicy` composes selected terrain, vector arrays,
+configuration and the current simulation weather and stragglers. It requires
+an explicit bridge/city provider: source evidence for bridge precedence and
+ruined cities is `decompiled/uoc2/state/gamelike/decompiled_map_objects.py:108-125,185-186`.
+Automatic map-object import and lifecycle integration are not implemented, so
+this is not yet connected to a production turn or a complete game router.
+
+The state-backed provider now distinguishes complete map-object baselines from
+unknown input and reads permanent bridge destruction, pontoon build state and
+ruined cities from simulation state. The optional scenario input must already
+contain a complete, validated baseline; conversion from original map object
+coordinates and gameplay actions to mutate these objects remain unimplemented.
+
+Map feature locations use YAML tiles (`decompiled/tools/map/decompiled_map_features.py:27-29,53-75,99-105`).
+`decompiled/uoc2/state/gamelike/decompiled_map_objects.py:43-62` maps city
+positions to cells and bridge positions to the nearest side. The explicit legacy
+geometry follows `decompiled/tools/map/decompiled_hexmap.py:17-25,135-163,190-205,345-361`;
+ambiguous or out-of-grid indices fail instead of applying negative-index wrapping.
+The imported locations alone do not represent complete scene objects: playable
+and sea filtering and scenario bridge/city overrides still need to be applied.

@@ -30,6 +30,7 @@ STATIC = [
     [sys.executable, "scripts/check_error_contracts.py"],
     [sys.executable, "scripts/check_bridge_contracts.py"],
     [sys.executable, "scripts/check_action_inventory.py"],
+    [sys.executable, "scripts/test_action_inventory.py", "-v"],
     [sys.executable, "scripts/check_rendering_contracts.py"],
     [sys.executable, "scripts/check_persistence_contracts.py"],
     [sys.executable, "scripts/check_ai_contracts.py"],
@@ -118,7 +119,7 @@ def terminate(process: subprocess.Popen[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "verus", "full"), default="quick")
+    parser.add_argument("--mode", choices=("static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "features", "parquet", "verus", "full"), default="quick")
     parser.add_argument("--heartbeat", type=int, default=10, help="seconds between activity messages")
     parser.add_argument("--show-test-output", action="store_true", help="show successful test output and detailed test status")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per command; zero disables")
@@ -132,6 +133,8 @@ def main() -> int:
             print("[ERROR] Verus not found; install it or set VERUS to its executable", file=sys.stderr)
             return 127
         steps.append([verus, "verification/hex_edge_model.rs"])
+    elif args.mode == "parquet":
+        steps.append([sys.executable, "scripts/test_npz_parquet.py"])
     elif args.mode != "static":
         if shutil.which("cargo") is None:
             print("[ERROR] cargo not found; run --mode static or install Rust toolchain", file=sys.stderr)
@@ -148,6 +151,11 @@ def main() -> int:
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "control_raster::tests"])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-scenario", "installed_initial_control_loads_both_phase_owners", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-simulation", "installed_initial_control_drives_owned_search", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+            for package, test in [("uoc-scenario", "installed_st_vith_declared_sources"), ("uoc-scenario", "installed_nordwind_imports_playable_objects"), ("uoc-scenario", "installed_st_vith_imports_pontoon_and_destroyed_bridges"), ("uoc-scenario", "installed_bridge_override_marks_matching_map_bridge_destroyed"), ("uoc-simulation", "installed_destroyed_bridge_drives_owned_search"), ("uoc-simulation", "installed_st_vith_pontoon_reaches_supply")]:
+                steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", package, test, "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
+            steps.append([sys.executable, "scripts/test_city_overlay.py"])
+        elif args.mode == "features":
+            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-scenario", "installed_map_feature_tiles_load", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
         else:
             steps.append(test_command(args.mode, args.show_test_output))
         if args.mode == "ai":

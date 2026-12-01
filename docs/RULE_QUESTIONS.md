@@ -43,8 +43,7 @@
 - `SetTrucks` duplicate-position rejection follows
   `decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:113-116`;
   UV-to-HexId identity and the failed `apply` at lines 155–157 remain UNVERIFIED.
-  Explicit non-owned positions on the first nonzero entry are rejected based on
-  lines 121–123; other checks and sparse ownership interpretation remain open.
+  Lines 121–128 support ordered ownership and withdrawal-position checks. A confirmed owned hub permits checking the next entry; an unresolved entry stops validation. Additions and batch effects remain unported.
 - Truck reorganization requires a hub and owned location
   (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:62-71`).
   Deployment return at delay zero and playing return at delay one/two for

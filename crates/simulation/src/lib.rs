@@ -12,7 +12,8 @@ mod transition;
 pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
 pub use state::{
     BattleResources, DeterministicRandomState, FactionState, GameState, HqState, ObjectiveState,
-    StragglersState, SupplyHubState, SupplySourceState, TurnState, UnitState, WeatherState,
+    StragglersState, SupplyHubState, SupplySourceState, TurnState, UnitState, WeatherKind,
+    WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 

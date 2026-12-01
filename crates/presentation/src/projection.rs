@@ -17,6 +17,10 @@ pub enum VisibleKey {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectedObject(pub VisibleKey);
 
+/// Ephemeral HUD focus on a projected entity. Contains no cached map position.
+#[derive(Component)]
+pub struct InspectedObject;
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisibleHex(pub HexId);
 

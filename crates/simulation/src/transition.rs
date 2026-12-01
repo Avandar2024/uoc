@@ -59,6 +59,14 @@ pub(crate) enum StatePatch {
         hex: HexId,
         value: Change<bool>,
     },
+    PontoonBridge {
+        edge: HexEdge,
+        value: Change<Option<bool>>,
+    },
+    RuinedCity {
+        hex: HexId,
+        value: Change<bool>,
+    },
     Owner {
         hex: HexId,
         value: Change<Option<Option<uoc_domain::FactionId>>>,
@@ -241,6 +249,22 @@ fn change_one(
             };
             patch_set(&mut state.infrastructure.destroyed_hexes, *hex, *a, *b)
         }
+        StatePatch::PontoonBridge { edge, value } => {
+            let (a, b) = if forward {
+                (&value.before, &value.after)
+            } else {
+                (&value.after, &value.before)
+            };
+            patch_option(&mut state.infrastructure.pontoon_bridges, *edge, a, b)
+        }
+        StatePatch::RuinedCity { hex, value } => {
+            let (a, b) = if forward {
+                (&value.before, &value.after)
+            } else {
+                (&value.after, &value.before)
+            };
+            patch_set(&mut state.infrastructure.ruined_cities, *hex, *a, *b)
+        }
         StatePatch::Owner { hex, value } => {
             let (a, b) = if forward {
                 (&value.before, &value.after)
@@ -378,6 +402,40 @@ mod tests {
                 action_ordinal: 0,
             },
         )
+    }
+    #[test]
+    fn bridge_and_city_patches_round_trip_with_revision() {
+        let mut state = sample();
+        let before = state.clone();
+        let edge = HexEdge::new(HexId(1), HexId(2)).unwrap();
+        let delta = StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                StatePatch::PontoonBridge {
+                    edge,
+                    value: Change {
+                        before: None,
+                        after: Some(false),
+                    },
+                },
+                StatePatch::RuinedCity {
+                    hex: HexId(2),
+                    value: Change {
+                        before: false,
+                        after: true,
+                    },
+                },
+            ],
+        };
+        apply_delta(&mut state, &delta).unwrap();
+        assert_eq!(
+            state.infrastructure.pontoon_bridges.get(&edge),
+            Some(&false)
+        );
+        assert!(state.infrastructure.ruined_cities.contains(&HexId(2)));
+        undo_delta(&mut state, &delta).unwrap();
+        assert_eq!(state, before);
     }
     #[test]
     fn apply_undo_roundtrip() {

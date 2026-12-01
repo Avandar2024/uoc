@@ -2,5 +2,7 @@
 .DS_Store
 *.swp
 *.swo
-# Local copy of the user's installed game packages; rights are not established.
+# Original game assets and generated derivatives stay local.
 /local-game-assets/
+/generated-game-assets/
+/generated-parquet-assets/

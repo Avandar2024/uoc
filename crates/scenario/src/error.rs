@@ -38,6 +38,8 @@ pub enum ScenarioValidationError {
     InvalidSupplyHubTrucks(SupplyHubId),
     #[error("initial supply hub {0:?} has an invalid value")]
     InvalidSupplyHubValue(SupplyHubId),
+    #[error("initial map objects do not match the scenario map or each other")]
+    InvalidMapObjects,
     #[error("initial unit {0:?} is placed on unknown hex {1:?}")]
     UnknownUnitHex(UnitId, HexId),
     #[error("initial unit {0:?} has no type name")]

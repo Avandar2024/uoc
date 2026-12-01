@@ -4,6 +4,7 @@
 //! `tools/map/decompiled_vector_map_base.py:389-400`. Array axes remain array
 //! indices; this module does not infer `HexId`, world coordinates or neighbors.
 
+use crate::parquet_members::{Members, ParquetMemberError};
 use ndarray::Array2;
 use ndarray_npy::{NpzReader, ReadNpzError};
 use std::io::{Read, Seek};
@@ -13,6 +14,8 @@ use thiserror::Error;
 pub enum TerrainRasterError {
     #[error("terrain archive is invalid: {0}")]
     Archive(#[from] ReadNpzError),
+    #[error("invalid Parquet terrain archive: {0}")]
+    Parquet(#[from] ParquetMemberError),
     #[error("terrain archive must contain exactly one array for each required name")]
     MissingOrDuplicateArray,
     #[error("terrain and undefined-mask dimensions do not match or are empty")]
@@ -46,6 +49,19 @@ impl TerrainRaster {
         }
         let terrain: Array2<u8> = archive.by_name("terrain")?;
         let undefined: Array2<bool> = archive.by_name("undef_terrain")?;
+        Self::from_arrays(terrain, undefined)
+    }
+
+    /// Load a trusted local Parquet derivative (one NPY payload per named row).
+    pub fn read_parquet(file: std::fs::File) -> Result<Self, TerrainRasterError> {
+        let mut members = Members::read(file)?;
+        Self::from_arrays(members.array("terrain")?, members.array("undef_terrain")?)
+    }
+
+    fn from_arrays(
+        terrain: Array2<u8>,
+        undefined: Array2<bool>,
+    ) -> Result<Self, TerrainRasterError> {
         if terrain.dim() != undefined.dim() || terrain.is_empty() {
             return Err(TerrainRasterError::InvalidShape);
         }

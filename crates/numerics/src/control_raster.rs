@@ -1,5 +1,6 @@
 //! Raw, explicitly selected scenario control arrays.
 //! Sources: `state/gamelike/decompiled_gamelike.py:72-93,181-184`.
+use crate::parquet_members::{Members, ParquetMemberError};
 use ndarray::Array2;
 use ndarray_npy::{NpzReader, ReadNpzError};
 use std::io::{Read, Seek};
@@ -9,6 +10,8 @@ use thiserror::Error;
 pub enum ControlRasterError {
     #[error("control archive is invalid: {0}")]
     Archive(#[from] ReadNpzError),
+    #[error("invalid control Parquet archive: {0}")]
+    Parquet(#[from] ParquetMemberError),
     #[error("required control array is missing or duplicated")]
     MissingOrDuplicateArray,
     #[error("control arrays have incompatible or empty dimensions")]
@@ -48,6 +51,21 @@ impl ControlRaster {
     ) -> Result<Self, ControlRasterError> {
         let playable: Array2<bool> = read_array(playable, "playable")?;
         let owner: Array2<u8> = read_array(owner, "own")?;
+        Self::from_arrays(playable, owner)
+    }
+
+    /// Read trusted converted scenario arrays without interpreting ownership codes.
+    pub fn read_parquet(
+        playable: std::fs::File,
+        owner: std::fs::File,
+    ) -> Result<Self, ControlRasterError> {
+        Self::from_arrays(
+            Members::read(playable)?.array("playable")?,
+            Members::read(owner)?.array("own")?,
+        )
+    }
+
+    fn from_arrays(playable: Array2<bool>, owner: Array2<u8>) -> Result<Self, ControlRasterError> {
         if playable.is_empty() || playable.dim() != owner.dim() {
             return Err(ControlRasterError::InvalidShape);
         }

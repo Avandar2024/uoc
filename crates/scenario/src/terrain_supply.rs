@@ -169,11 +169,21 @@ impl TerrainSupplyTable {
         self.costs.get(&code).copied()
     }
 
+    /// Only catalogued terrain and an explicit `special.sea_types` list are evidence.
+    pub fn land_sea(&self, code: u8) -> Option<uoc_spatial::LandSea> {
+        self.costs.get(&code)?;
+        Some(if self.sea_codes.as_ref()?.contains(&code) {
+            uoc_spatial::LandSea::Sea
+        } else {
+            uoc_spatial::LandSea::Land
+        })
+    }
+
     /// Requires an explicit sea classification and both relief symbols; absent
     /// metadata or unknown codes are not assumed to describe ordinary land.
     /// `vector_map_base.py:69-70,358-366` defines sea and mountain classifications.
     pub fn properties(&self, code: u8) -> Option<TerrainSupplyProperties> {
-        let sea = self.sea_codes.as_ref()?.contains(&code);
+        let sea = self.land_sea(code)? == uoc_spatial::LandSea::Sea;
         let mountain = *self.symbols.get("MTN")?;
         let alpine = *self.symbols.get("ALP")?;
         let movement = *self.costs.get(&code)?;
@@ -254,6 +264,7 @@ mod tests {
         assert_eq!(table.cost(4), Some(TerrainSupplyCost::Blocked));
         assert_eq!(table.cost(99), None);
         assert_eq!(table.properties(2), None);
+        assert_eq!(table.land_sea(2), None);
     }
 
     #[test]
@@ -285,6 +296,9 @@ mod tests {
         );
         assert_eq!(table.properties(4).unwrap().relief, TerrainRelief::Alpine);
         assert_eq!(table.properties(99), None);
+        assert_eq!(table.land_sea(99), None);
+        assert_eq!(table.land_sea(1), Some(uoc_spatial::LandSea::Sea));
+        assert_eq!(table.land_sea(4), Some(uoc_spatial::LandSea::Land));
         let invalid = index.replace("sea_types: [SEA]", "sea_types: [MISSING]");
         assert!(
             parse(

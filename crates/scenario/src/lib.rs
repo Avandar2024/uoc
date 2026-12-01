@@ -1,14 +1,17 @@
 #![forbid(unsafe_code)]
 //! Scenario documents, variants and initial conditions (not runtime game state).
 pub mod error;
+pub mod feature_locations;
 pub mod fixtures;
 pub mod initial_control;
 pub mod map_metadata;
+pub mod scenario_rasters;
 pub mod supply_config;
+pub mod supply_sources;
 pub mod terrain_supply;
 pub use error::*;
 use std::collections::{BTreeMap, BTreeSet};
-use uoc_domain::{FactionId, HexId, ScenarioId, SupplyHubId, UnitId};
+use uoc_domain::{FactionId, HexEdge, HexId, ScenarioId, SupplyHubId, UnitId};
 use uoc_spatial::HexMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScenarioDefinition {
@@ -25,8 +28,20 @@ pub struct ScenarioDefinition {
     pub initial_supply_hubs: Option<Vec<InitialSupplyHub>>,
     /// Each absent faction has unknown truck data; an empty vector is known empty.
     pub initial_truck_queues: BTreeMap<FactionId, Vec<u32>>,
+    /// None means map-object data was not imported; Some contains complete lists.
+    pub initial_map_objects: Option<InitialMapObjects>,
     pub variants: Vec<ScenarioVariant>,
     pub balance: ScenarioParameters,
+}
+/// Complete static map objects and their explicitly imported initial state.
+/// A pontoon value is true while it is under construction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InitialMapObjects {
+    pub permanent_bridges: BTreeSet<HexEdge>,
+    pub destroyed_bridges: BTreeSet<HexEdge>,
+    pub pontoon_bridges: BTreeMap<HexEdge, bool>,
+    pub cities: BTreeSet<HexId>,
+    pub ruined_cities: BTreeSet<HexId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialSupplyHub {
@@ -113,6 +128,25 @@ impl ScenarioDefinition {
                 return Err(ScenarioValidationError::UnknownFaction(*faction));
             }
         }
+        if let Some(objects) = &self.initial_map_objects {
+            if !objects
+                .destroyed_bridges
+                .is_subset(&objects.permanent_bridges)
+                || !objects.ruined_cities.is_subset(&objects.cities)
+                || objects
+                    .pontoon_bridges
+                    .keys()
+                    .any(|edge| objects.permanent_bridges.contains(edge))
+                || objects
+                    .permanent_bridges
+                    .iter()
+                    .chain(objects.pontoon_bridges.keys())
+                    .any(|edge| !self.map.edges().contains_key(edge))
+                || objects.cities.iter().any(|hex| !self.map.has_hex(*hex))
+            {
+                return Err(ScenarioValidationError::InvalidMapObjects);
+            }
+        }
         let mut hub_ids = BTreeSet::new();
         let mut hub_hexes = BTreeSet::new();
         for hub in self.initial_supply_hubs.iter().flatten() {
@@ -188,6 +222,7 @@ mod validation_tests {
                 v: 0,
             },
             terrain_tag: "synthetic-plain".into(),
+            land_sea: None,
             elevation: 0,
         }
     }
@@ -212,6 +247,7 @@ mod validation_tests {
             deployment_enabled: BTreeMap::new(),
             initial_supply_hubs: None,
             initial_truck_queues: BTreeMap::new(),
+            initial_map_objects: None,
             initial_units: vec![InitialUnit {
                 legacy_id: UnitId(1),
                 faction: FactionId(1),
@@ -263,6 +299,30 @@ mod validation_tests {
         assert_eq!(
             scenario.validate(),
             Err(ScenarioValidationError::UnknownFaction(FactionId(99)))
+        );
+    }
+
+    #[test]
+    fn map_objects_validate_static_and_dynamic_references() {
+        let mut scenario = valid();
+        let edge = HexEdge::new(HexId(1), HexId(2)).unwrap();
+        let mut objects = InitialMapObjects::default();
+        objects.destroyed_bridges.insert(edge);
+        scenario.initial_map_objects = Some(objects.clone());
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidMapObjects)
+        );
+        objects.permanent_bridges.insert(edge);
+        objects.cities.insert(HexId(1));
+        objects.ruined_cities.insert(HexId(1));
+        scenario.initial_map_objects = Some(objects.clone());
+        assert!(scenario.validate().is_ok());
+        objects.pontoon_bridges.insert(edge, false);
+        scenario.initial_map_objects = Some(objects);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidMapObjects)
         );
     }
 
