@@ -88,7 +88,9 @@ pub fn synthetic_duel() -> ScenarioDefinition {
             },
         ],
         initial_supply_hubs: None,
+        initial_supply_sources: None,
         initial_truck_queues: BTreeMap::new(),
+        initial_supply_values: BTreeMap::new(),
         initial_map_objects: None,
         variants: Vec::new(),
         balance: ScenarioParameters {

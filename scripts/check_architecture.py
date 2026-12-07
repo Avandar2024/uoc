@@ -9,7 +9,7 @@ import sys, tomllib
 root=Path(__file__).resolve().parents[1]
 allowed={
  'kernel':{'vstd'}, 'domain':{'kernel'}, 'observation':{'domain'}, 'numerics':{'parquet','ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
- 'spatial':{'domain','kernel','numerics'}, 'scenario':{'domain','spatial','serde','serde_yaml_ng'},
+ 'spatial':{'domain','kernel','numerics','rayon'}, 'scenario':{'domain','kernel','spatial','serde','serde_yaml_ng'},
  'logistics':{'domain','kernel','spatial','numerics'},
  'simulation':{'domain','observation','spatial','scenario','logistics'},
  'campaign':{'domain','scenario'},

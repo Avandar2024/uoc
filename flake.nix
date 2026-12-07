@@ -38,6 +38,10 @@
       ];
     };
     proofRust = proofPkgs.rust-bin.stable."1.100.0".minimal;
+    craneliftRust = proofPkgs.rust-bin.selectLatestNightlyWith (toolchain:
+      toolchain.default.override {
+        extensions = ["rustfmt" "rustc-codegen-cranelift-preview"];
+      });
     verus = pkgs.stdenv.mkDerivation rec {
       pname = "verus";
       version = "0.2026.11.29.f823b28";
@@ -69,6 +73,28 @@
       libxkbcommon
       wayland
     ];
+
+    devShell = toolchain: extra:
+      pkgs.mkShell ({
+          packages = with pkgs; [
+            toolchain
+            clang
+            wild
+            pkg-config
+            vulkan-tools
+            (python3.withPackages (ps: [ps.numpy ps.polars])) # asset conversion and checks
+          ];
+
+          buildInputs = bevyLibs;
+
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath bevyLibs;
+          RUST_BACKTRACE = "1";
+          # Use the compiler driver for system libraries and Wild for ELF linking.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-A warnings -C link-arg=-fuse-ld=wild";
+          RUSTDOCFLAGS = "-A warnings";
+        }
+        // extra);
   in {
     formatter.${system} = pkgs.alejandra;
 
@@ -78,24 +104,11 @@
         VERUS_USE_RUSTUP = "0";
       };
 
-      default = pkgs.mkShell {
-        packages = with pkgs; [
-          rustToolchain
-          clang
-          wild
-          pkg-config
-          vulkan-tools
-          (python3.withPackages (ps: [ps.numpy ps.polars])) # asset conversion and checks
-        ];
-
-        buildInputs = bevyLibs;
-
-        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath bevyLibs;
-        RUST_BACKTRACE = "1";
-        # Use the compiler driver for system libraries and Wild for ELF linking.
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-A warnings -C link-arg=-fuse-ld=wild";
-        RUSTDOCFLAGS = "-A warnings";
+      default = devShell rustToolchain {};
+      cranelift = devShell craneliftRust {
+        CARGO_UNSTABLE_CODEGEN_BACKEND = "true";
+        CARGO_PROFILE_DEV_CODEGEN_BACKEND = "cranelift";
+        CARGO_TARGET_DIR = "target/cranelift";
       };
     };
   };

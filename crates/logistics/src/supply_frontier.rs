@@ -19,6 +19,23 @@ pub struct SupplyFrontier {
     labels: BTreeMap<HexId, Vec<SupplyLabel>>,
 }
 
+/// Keep the same stable dominance policy for ordinary and witnessed search.
+pub(super) fn prune_for_candidate<T>(
+    entries: &mut Vec<T>,
+    candidate: SupplyLabel,
+    label_of: impl Fn(&T) -> SupplyLabel,
+) -> Option<usize> {
+    if entries
+        .iter()
+        .any(|entry| label_of(entry).dominates_for_field(candidate))
+    {
+        return None;
+    }
+    let before = entries.len();
+    entries.retain(|entry| !candidate.dominates_for_field(label_of(entry)));
+    Some(before - entries.len())
+}
+
 impl SupplyFrontier {
     pub fn at(&self, hex: HexId) -> &[SupplyLabel] {
         self.labels.get(&hex).map_or(&[], Vec::as_slice)
@@ -30,15 +47,9 @@ impl SupplyFrontier {
     /// Equal labels under these criteria retain the first route length.
     pub fn insert(&mut self, hex: HexId, candidate: SupplyLabel) -> InsertOutcome {
         let entries = self.labels.entry(hex).or_default();
-        if entries
-            .iter()
-            .any(|entry| entry.dominates_for_field(candidate))
-        {
+        let Some(removed) = prune_for_candidate(entries, candidate, |entry| *entry) else {
             return InsertOutcome::Dominated;
-        }
-        let before = entries.len();
-        entries.retain(|entry| !candidate.dominates_for_field(*entry));
-        let removed = before - entries.len();
+        };
         entries.push(candidate);
         InsertOutcome::Inserted { removed }
     }

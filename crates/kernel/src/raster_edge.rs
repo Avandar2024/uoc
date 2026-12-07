@@ -2,6 +2,26 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const OFFSETS: [[(isize, isize, usize); 6]; 2] = [
+    [
+        (-1, -1, 0),
+        (0, 0, 2),
+        (0, 0, 1),
+        (-1, 0, 0),
+        (-1, 0, 2),
+        (-1, -1, 1),
+    ],
+    [
+        (-1, 0, 0),
+        (0, 0, 2),
+        (0, 0, 1),
+        (-1, 1, 0),
+        (-1, 1, 2),
+        (-1, 0, 1),
+    ],
+];
+
 #[cfg(verus_keep_ghost)]
 verus! {
     pub open spec fn edge_key(u: int, v: int, side: usize) -> (int, int, usize) {
@@ -35,26 +55,7 @@ pub fn encode(
     if side >= 6 {
         return None;
     }
-    let offsets = if u % 2 == 0 {
-        [
-            (-1, -1, 0),
-            (0, 0, 2),
-            (0, 0, 1),
-            (-1, 0, 0),
-            (-1, 0, 2),
-            (-1, -1, 1),
-        ]
-    } else {
-        [
-            (-1, 0, 0),
-            (0, 0, 2),
-            (0, 0, 1),
-            (-1, 1, 0),
-            (-1, 1, 2),
-            (-1, 0, 1),
-        ]
-    };
-    let (du, dv, t) = offsets[side];
+    let (du, dv, t) = OFFSETS[u % 2][side];
     let x = u.checked_add_signed(du)?;
     let y = v.checked_add_signed(dv)?;
     if x < width && y < height {

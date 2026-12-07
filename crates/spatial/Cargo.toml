@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon.workspace = true
 uoc-kernel.workspace = true
 uoc-domain.workspace = true
 uoc-numerics.workspace = true

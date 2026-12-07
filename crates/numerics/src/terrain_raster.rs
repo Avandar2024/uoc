@@ -72,6 +72,14 @@ impl TerrainRaster {
         self.terrain.dim()
     }
 
+    /// Read the resolved terrain value for legacy predicates that do not consult the mask.
+    pub fn resolved_code_at(&self, u: usize, v: usize) -> Result<u8, TerrainRasterError> {
+        self.terrain
+            .get((u, v))
+            .copied()
+            .ok_or(TerrainRasterError::OutOfBounds)
+    }
+
     /// None denotes an explicitly undefined terrain cell; index errors are distinct.
     pub fn code_at(&self, first: usize, second: usize) -> Result<Option<u8>, TerrainRasterError> {
         let index = (first, second);

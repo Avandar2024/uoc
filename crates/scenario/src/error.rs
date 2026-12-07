@@ -1,7 +1,7 @@
 //! Scenario import errors are for *data or I/O*; do not assume incomplete source rules.
 use std::{io, path::PathBuf};
 use thiserror::Error;
-use uoc_domain::{FactionId, HexId, SupplyHubId, UnitId};
+use uoc_domain::{FactionId, HexId, SupplyHubId, SupplySourceId, UnitId};
 use uoc_spatial::error::TopologyError;
 
 /// Fail-closed structural validation of a scenario document.
@@ -38,6 +38,16 @@ pub enum ScenarioValidationError {
     InvalidSupplyHubTrucks(SupplyHubId),
     #[error("initial supply hub {0:?} has an invalid value")]
     InvalidSupplyHubValue(SupplyHubId),
+    #[error("initial supply source {0:?} is listed more than once")]
+    DuplicateSupplySource(SupplySourceId),
+    #[error("initial supply source id must be positive")]
+    InvalidSupplySourceId,
+    #[error("initial supply source {0:?} has an invalid value")]
+    InvalidSupplySourceValue(SupplySourceId),
+    #[error("initial supply source {0:?} is placed on unknown hex {1:?}")]
+    UnknownSupplySourceHex(SupplySourceId, HexId),
+    #[error("initial phase supply value for {0:?} is outside 0..=100")]
+    InvalidPhaseSupplyValue(FactionId),
     #[error("initial map objects do not match the scenario map or each other")]
     InvalidMapObjects,
     #[error("initial unit {0:?} is placed on unknown hex {1:?}")]

@@ -22,9 +22,111 @@ hub at 1830 and jumps to the next hub at 1834. The **false** branch at 1716
 jumps to `shortest_paths` at 1836; an empty result skips the store (2040 →
 2888), while a nonempty result leads to the hub store at 2884. These are
 alternative paths, not nested tests. This verifies branch structure, not route
-costs or connected cells in any scenario. Bootstrap currently creates an empty
-`supply_sources` map without evidence of completeness; absence there must not
-be used to reject a friendly non-full hub. One direct-branch input is verified in original base assets under
+costs or connected cells in any scenario. Scenario bootstrap now copies
+explicitly imported supply declarations by ID into authoritative state,
+following the entity loading path in
+`decompiled/uoc2/state/gamelike/decompiled_gamelike.py:42,160–162`.
+A missing declaration list is unknown. An explicitly empty list is recorded
+as complete. The simulation phase query follows lines 514–518: the source
+must belong to the requested phase's faction, and non-ship sources require
+ownership by that phase or the legacy neutral byte 255. The importer maps 255
+to explicit neutral. Missing ownership or declarations fail the query. A ship
+bypasses the ownership lookup after faction matching. Reading the installed
+`st_vith/own.npz:own` at all eleven source UVs gives 255. With
+`turn_seq: [axis, allies]`, that predicts Axis IDs 4, 6, 7, 8 and Allied IDs
+1, 9, 10, 11, 12, 13, 14. The asset regression confirms the prediction in
+Rust. Read-only CPython 3.11 disassembly of the same router artifact confirms
+the UV-keyed selection: offsets 112–220 construct and store the dictionary,
+and the generator at legacy line 214 yields `(ss.uv, ss)` at offsets 14–28.
+The router iterates its values at offsets 254–308. The last eligible source
+at a UV supplies its value while the first occurrence sets its position.
+`decompiled_entity.py:20–25` yields the loaded YAML list in order,
+`decompiled_gamelike.py:161–162,583–585` inserts by ID, and lines 514–518
+iterate the resulting values before coordinate selection. Rust preserves the
+explicit declaration sequence through bootstrap and applies this selection.
+The synthetic collision uses an earlier higher ID and a later lower ID,
+with a separate eligible position in between. Duplicate source IDs in one
+scenario document remain invalid input.
+
+Direct source seeds follow the same router's offsets 310–414 and 618–820.
+The initial disruption adds the complements of the effective phase value and
+source value, plus the configured ruins penalty when applicable. It is not
+capped at this stage. The phase input is explicit because the legacy game can
+override its scenario value (`decompiled_game.py:249–251`).
+Rail and port sources use the configured movement range with a rail flag.
+Truck and air use the same range without the flag. For the base `st_vith`
+declaration (phase value 70, source #7 value 100, base range 1, no ruins at
+its cell), the truck seed has range 1 and disruption 30.
+The ship branch at offsets 416–616 queries `_get_ship_supply_positions`
+(`decompiled_gamelike.py:679–692`) and checks both active and router phase
+ownership. Rust traverses from sea cells only, up to the configured ship
+distance, and selects reachable land adjoining reachable sea via a beach
+edge. Nonzero beach identifiers are read from the converted
+`coastlines.npz:beaches` layer via the explicit legacy UVT mapping
+(`decompiled_vector_map_base.py:438–449`). The source archives examined
+store a uint32 array with three sides per cell. Accepted landings produce
+zero-range non-rail seeds. Missing beach facts fail the query when needed.
+Land traversal, synthesized beach data, and off-phase landings are excluded
+by the corresponding source predicates. The legacy sea lookup reads the
+resolved terrain code directly (`decompiled_vector_map_base.py:358–359`);
+the ship query therefore ignores the undefined mask for that predicate only.
+The installed Overlord test uses the actual ship #7 at [37,28] and the beach
+edge to [37,29]. Initial control yields no landing. Assigning that beach to
+the Allies in the fixture yields exactly one landing in the active phase.
+
+Base rail propagation follows `decompiled_router_supply.py:167–174,398–425`,
+`decompiled_router_traffic.py:7–43`, and
+`decompiled_route_positions.py:101–126`. It settles every rail root before
+taking candidates in disruption and distance order. A step adds one to the
+distance and caps accumulated disruption at 100. The traversable destination
+must be playable land owned by the requested phase. The bridge baseline
+predicate is `decompiled_gamelike.py:829–830`. Confirmed rail rasters, usable
+bridges and ruined-city state supply edge costs. The CSR implementation skips
+settled destinations and queues only improvements to each pending position.
+The legacy coordinate tie-break is replaced with deterministic HexId ordering
+for equally ranked candidates. The published labels contain disruption and
+distance, with no predecessor. The supply preparation uses these labels to
+resolve hubs and generate field seeds. Hypothetical bridge overlays and exact
+legacy route parity remain unverified.
+
+The direct hub branch builds on those rail labels. The router initially copies
+the playable rail positions, then overwrites the connection cost at eligible
+truck, rail and port source cells with their source disruption
+(`decompiled_router_supply.py:171–179`). The eligible hub set requires both
+matching faction and matching hex control (`decompiled_gamelike.py:634–637`).
+Direct hub disruption adds the hub's `100 - value` to the selected connection
+cost, with range from the configured truck-count table
+(`decompiled_supply.py:126–127`). Eligible hubs without a direct entry use
+a bounded search over rail and road edges. The `one_uplayable` mode admits
+friendly or neutral land and cannot expand beyond a non-playable cell
+(`decompiled_router_traffic.py:24–34`). The legacy `shortest_paths` builds one
+shortest route per position and removes endpoints whose chosen route passes
+another endpoint first (`decompiled_route_positions.py:164–172`).
+Rust visits each depth in legacy UV order and marks whether the selected route
+already passed a connection. It takes the minimum disruption of the surviving
+endpoints plus the configured upstream-truck penalty, and independently records
+the minimum road distance. The intermediate road field backtracks
+each accepted path, excluding the connection and hub endpoints. Router
+bytecode offsets 2350–2352 test that each intermediate cell is not a connection.
+Offsets 2382–2568 merge disruption and distance independently with the minimum;
+the jump at 2568 prevents falling through to the first-write branch. Each road
+cell receives the connection's disruption and rail distance (default zero) plus
+its distance along that path from the connection.
+The field seed list follows `decompiled_router_supply.py:215–228`: if the
+configured source range is nonzero, include rail cells with that range and
+non-source road cells with zero range. Include non-rail source seeds and
+connected hub seeds in either case. The battle policy runs the bounded CSR
+field search and checks its certificate against the same state that produced
+the network.
+Roots are admitted directly, including eligible neutral source cells; only
+traversed destinations receive the phase ownership and positionability checks.
+This follows `decompiled_route_positions_backtrack.py:37–62` and
+`decompiled_route_positions.py:8–11`. The Rust frontier uses conservative
+dominance and deterministic ordering; legacy equal-label heap order and exact
+field parity remain unverified. Asset regressions exercise individual seeds,
+crossings and the certified field. A complete legacy opening field remains
+unverified. One direct-branch input is verified in original
+base assets under
 `data/campaigns/france.usc/scenarios/advance_on_antwerp/` (no variant):
 `supply_hubs.yml` hub 5 (Axis, 2 trucks) and `supply_sources.yml` source 19
 (Axis, truck) both specify UV `[133,174]`. `main.yml:40` orders `[allies, axis]`;
@@ -41,26 +143,36 @@ a listed source cannot establish connectivity.
 (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:62-71`). The
 Rust handler rejects a known non-owned location only when exactly one hub
 is present. Missing hub data remains unimplemented unless the scenario supplied
-a complete list; ambiguous hubs are invariant failures. Scenario input
-can explicitly supply hubs, but the legacy file importer remains unimplemented.
+a complete list; ambiguous hubs are invariant failures. Scenario input can explicitly supply hubs from the legacy declaration file.
 Reorganization is implemented transactionally: one truck returns to delay zero
 in deployment, or delay one/two in play for the stored supplied/unsupplied hub
 state, and the hub is decremented or removed. See lines 72–86 and
 `decompiled_gamelike.py:606-617`. The stored status is not the same as a fresh
 router query: `decompiled_game.py:1571` sets it at start of turn. Bootstrap marks
-it unknown because that computation is unimplemented, so ordinary playing
-sessions still fail closed until authoritative data exists. A private preparation
-helper can turn a complete trusted connected-hub set into reversible updates for
-the active faction; it does not calculate that set or execute StartTurn. The existing
+it unknown until a live turn can commit the required effects, so ordinary
+playing sessions still fail closed until authoritative data exists. A private
+helper turns a complete trusted connected-hub set into reversible updates for
+the active faction. The existing
 simulation has no materialized supply-router cache;
 the transition emits `SupplyInvalidated` for future derived consumers.
+The scenario reader now loads `supply_hubs.yml` records and explicit
+`main.yml:supply` phase rows, using the schema at
+`decompiled_scenario_data_validation.py:15–16` for value and truck defaults.
+Caller-selected overrides remain explicit. Bootstrap copies effective phase
+values and truck queues, leaving initial hub status unknown. The private
+StartTurn supply preparation computes the traffic network and field from a
+single battle snapshot and derives reversible patches for the active faction's
+stored hub status. This matches the membership query in
+`decompiled_gamelike.py:978–981` used by
+`decompiled_game.py:1567–1571`. The public StartTurn command remains
+unimplemented while the other mandatory effects cannot be prepared.
 The per-phase truck queue operations are readable in
 `decompiled/uoc2/state/gamelike/decompiled_gamelike.py:588-605,612-633`:
 out-of-range reads are zero, writes extend with zeroes, removal is capped, and
 turn advancement merges the first two slots. `uoc-logistics::trucks` implements
 these operations for nonnegative `u32` counts with checked overflow; the bounded
-representation is an engineering choice, not a verified legacy limit. It is not
-now used by deployment truck reorganization. Simulation stores
+representation is an engineering choice, not a verified legacy limit.
+Truck reorganization uses this queue for the returned truck. Simulation stores
 optional per-faction queues in `BattleResources`, which the existing reversible
 resource patch covers; supplied scenario queues are copied and a missing queue
 means unknown. Checkpoint export/restore

@@ -24,9 +24,23 @@ cargo test --workspace
 cargo fmt --all --check
 ```
 
-Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The production rules and the legacy scenario file import are still `NotImplemented`; the bootstrap only validates and materialises scheduler/entity data, and tests do not pretend otherwise.
+Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The scenario adapter imports supported legacy fields, and simulation can prepare certified supply data from a battle snapshot. The public `StartTurn` command still returns `NotImplemented` while its remaining effects are open.
 
-The [verified numerical kernel](docs/VERUS.md) is the Verus proof boundary.
+The [numerical kernel scope](docs/KERNEL_SCOPE.md) defines the Verus proof boundary. [Verification commands](docs/VERUS.md)
+
+### Cranelift development builds
+
+On x86_64 Linux, use the nightly Cranelift shell when LLVM code generation
+slows down local iteration.
+
+```sh
+nix develop .#cranelift -c cargo build --locked -p uoc-game
+nix develop .#cranelift -c python3 -u scripts/test_progress.py --mode full --heartbeat 5
+```
+
+This shell selects Cranelift for Cargo's development profile and stores its
+artifacts under `target/cranelift`. Use `nix develop .#default` for stable
+LLVM builds and runtime benchmarks. Use `nix develop .#verus` for kernel proofs.
 
 ## Legacy project information
 

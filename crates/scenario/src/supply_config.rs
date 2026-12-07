@@ -45,10 +45,7 @@ impl SupplyConfig {
 
     /// Legacy config lists one entry for each hub size 1 through 5.
     pub fn hub_range(&self, trucks: u32) -> Option<u32> {
-        trucks
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| self.supply_hubs_ranges.get(index).copied())
+        uoc_kernel::network::hub_range(trucks, &self.supply_hubs_ranges)
     }
 }
 
@@ -79,8 +76,10 @@ unrelated_setting: true\n";
         let parsed = SupplyConfig::parse_yaml(SYNTHETIC).unwrap();
         assert_eq!(parsed.hub_range(0), None);
         assert_eq!(parsed.hub_range(1), Some(2));
+        assert_eq!(parsed.hub_range(3), Some(6));
         assert_eq!(parsed.hub_range(5), Some(10));
         assert_eq!(parsed.hub_range(6), None);
+        assert_eq!(parsed.hub_range(u32::MAX), None);
         assert_eq!(parsed.supply_disruption_weather_mud, 5);
     }
 

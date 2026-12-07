@@ -49,12 +49,14 @@
   Deployment return at delay zero and playing return at delay one/two for
   stored supplied/unsupplied status are implemented from
   `decompiled_gamelike.py:606-617`. Populating that status and supply-router
-  recomputation remain UNVERIFIED; legacy file import is unimplemented. A missing
-  in-memory hub is only definitive when scenario input is explicitly complete.
+  recomputation remain UNVERIFIED in live turns. The scenario reader supports
+  legacy hub declarations. A missing in-memory hub is only definitive when
+  scenario input is explicitly complete.
 - Queue operations are implemented independently from
-  `decompiled/uoc2/state/gamelike/decompiled_gamelike.py:588-633`; scenario
-  initialization, authoritative queue persistence and hub `in_supply`
-  calculation must be established before connecting them to reorganization.
+  `decompiled/uoc2/state/gamelike/decompiled_gamelike.py:588-633`. Bootstrap
+  initializes a queue when scenario data provides it, and reorganization uses
+  that queue. Authoritative queue persistence and live-turn hub `in_supply`
+  updates remain open.
 - Supply-node step and partial-dominance semantics are implemented from
   `decompiled/uoc2/state/game/decompiled_router_supply.py:96-116`; the full
   router, input costs, connectivity and multi-label search remain UNVERIFIED.

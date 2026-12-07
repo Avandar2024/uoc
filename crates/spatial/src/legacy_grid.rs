@@ -8,12 +8,18 @@ use uoc_kernel::{index, neighbor, raster_edge};
 
 use crate::error::LegacyGridError;
 use crate::topology::CsrTopology;
+use rayon::prelude::*;
 use std::io::{Read, Seek};
 use uoc_domain::{HexEdge, HexId};
 use uoc_numerics::control_raster::ControlRaster;
 use uoc_numerics::legacy_hex_geometry::LegacyHexGeometry;
 use uoc_numerics::terrain_raster::TerrainRaster;
-use uoc_numerics::vector_raster::{RiverRaster, TrafficRaster, TrafficRasterKind, VectorSample};
+use uoc_numerics::vector_raster::{
+    BeachRaster, RiverRaster, TrafficRaster, TrafficRasterKind, VectorSample,
+};
+
+const PARALLEL_TOPOLOGY_MIN_CELLS: usize = 16_384;
+const TOPOLOGY_BATCH_CELLS: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LegacyUv {
@@ -121,6 +127,7 @@ pub struct LegacyVectorGrid {
     river: RiverRaster,
     road: TrafficRaster,
     rail: TrafficRaster,
+    beaches: Option<BeachRaster>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +183,26 @@ impl LegacyVectorGrid {
             river,
             road,
             rail,
+            beaches: None,
         })
+    }
+
+    pub fn with_beaches_parquet(mut self, file: std::fs::File) -> Result<Self, LegacyGridError> {
+        let beaches = BeachRaster::read_parquet(file)?;
+        if beaches.shape() != self.grid.shape() {
+            return Err(LegacyGridError::RasterShapeMismatch);
+        }
+        self.beaches = Some(beaches);
+        Ok(self)
+    }
+
+    /// None means a beach layer was not provided.
+    pub fn beach_between(&self, from: HexId, to: HexId) -> Result<Option<bool>, LegacyGridError> {
+        let LegacyUvt { u, v, t } = self.grid.edge_uvt(from, to)?;
+        self.beaches
+            .as_ref()
+            .map(|beaches| beaches.has_beach(u, v, t).map_err(LegacyGridError::from))
+            .transpose()
     }
 
     pub fn edge(&self, from: HexId, to: HexId) -> Result<LegacyEdgeSamples, LegacyGridError> {
@@ -207,6 +233,11 @@ impl LegacyTerrainGrid {
 
     pub fn grid(&self) -> LegacyGrid {
         self.grid
+    }
+
+    pub fn resolved_code_at(&self, id: HexId) -> Result<u8, LegacyGridError> {
+        let LegacyUv { u, v } = self.grid.uv(id)?;
+        Ok(self.raster.resolved_code_at(u, v)?)
     }
 
     pub fn code_at(&self, id: HexId) -> Result<Option<u8>, LegacyGridError> {
@@ -241,11 +272,16 @@ impl LegacyGrid {
         ))
     }
 
-    pub fn uv(self, id: HexId) -> Result<LegacyUv, LegacyGridError> {
+    fn checked_index(self, id: HexId) -> Result<usize, LegacyGridError> {
         let index = usize::try_from(id.0).map_err(|_| LegacyGridError::OutOfBounds)?;
         if index >= self.count {
             return Err(LegacyGridError::OutOfBounds);
         }
+        Ok(index)
+    }
+
+    pub fn uv(self, id: HexId) -> Result<LegacyUv, LegacyGridError> {
+        let index = self.checked_index(id)?;
         let (u, v) = index::decode(index, self.height).ok_or(LegacyGridError::InvalidDimensions)?;
         Ok(LegacyUv { u, v })
     }
@@ -253,24 +289,19 @@ impl LegacyGrid {
     /// Six source-ordered neighbors; outside-grid positions are None.
     pub fn neighbors(self, id: HexId) -> Result<[Option<HexId>; 6], LegacyGridError> {
         let uv = self.uv(id)?;
-        Ok(std::array::from_fn(|side| {
-            let (u, v) = neighbor::step(uv.u, uv.v, self.width, self.height, side)?;
-            self.id(LegacyUv { u, v }).ok()
-        }))
+        Ok(neighbor::all_ids(uv.u, uv.v, self.width, self.height).map(|id| id.map(HexId)))
     }
 
     /// Map adjacent cells to the shared hexside index. Source jump tables:
     /// `tools/map/decompiled_hexmap.py:108-123`. Negative boundary indices are
     /// rejected rather than silently adopting NumPy's negative-index wrapping.
     pub fn edge_uvt(self, from: HexId, to: HexId) -> Result<LegacyUvt, LegacyGridError> {
-        let uv = self.uv(from)?;
-        self.uv(to)?;
-        let side = self
-            .neighbors(from)?
-            .iter()
-            .position(|neighbor| *neighbor == Some(to))
+        let from = self.checked_index(from)?;
+        let to = self.checked_index(to)?;
+        let ((u, v), (x, y)) = index::decode_neighbor_columns(from, to, self.height)
             .ok_or(LegacyGridError::NonAdjacent)?;
-        let (u, v, t) = raster_edge::encode(uv.u, uv.v, self.width, self.height, side)
+        let side = neighbor::direction(u, v, x, y).ok_or(LegacyGridError::NonAdjacent)?;
+        let (u, v, t) = raster_edge::encode(u, v, self.width, self.height, side)
             .ok_or(LegacyGridError::EdgeOutsideRaster)?;
         Ok(LegacyUvt { u, v, t })
     }
@@ -323,12 +354,15 @@ impl LegacyGrid {
         )
         .map_err(|_| LegacyGridError::Allocation)?;
         offsets.push(0);
-        for index in 0..self.count {
+        let mut append_row = |index, row: Option<[Option<u32>; 6]>| {
             let id = HexId(u32::try_from(index).map_err(|_| LegacyGridError::InvalidDimensions)?);
             nodes.push(id);
-            let mut row = self.neighbors(id)?;
-            row.sort_unstable();
-            for target in row.into_iter().flatten() {
+            for target in row
+                .ok_or(LegacyGridError::InvalidDimensions)?
+                .into_iter()
+                .flatten()
+            {
+                let target = HexId(target);
                 let edge = HexEdge::new(id, target).ok_or(LegacyGridError::OutOfBounds)?;
                 arcs.push((
                     usize::try_from(target.0).map_err(|_| LegacyGridError::OutOfBounds)?,
@@ -336,14 +370,60 @@ impl LegacyGrid {
                 ));
             }
             offsets.push(arcs.len());
+            Ok::<(), LegacyGridError>(())
+        };
+        if self.count >= PARALLEL_TOPOLOGY_MIN_CELLS && rayon::current_num_threads() > 1 {
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(self.count.min(TOPOLOGY_BATCH_CELLS))
+                .map_err(|_| LegacyGridError::Allocation)?;
+            for start in (0..self.count).step_by(TOPOLOGY_BATCH_CELLS) {
+                let end = start.saturating_add(TOPOLOGY_BATCH_CELLS).min(self.count);
+                (start..end)
+                    .into_par_iter()
+                    .with_min_len(1024)
+                    .map(|index| self.sorted_topology_row(index))
+                    .collect_into_vec(&mut rows);
+                for (index, row) in (start..end).zip(rows.drain(..)) {
+                    append_row(index, row)?;
+                }
+            }
+        } else {
+            for index in 0..self.count {
+                append_row(index, self.sorted_topology_row(index))?;
+            }
         }
         Ok(CsrTopology::from_parts(nodes, offsets, arcs)?)
+    }
+
+    fn sorted_topology_row(self, index: usize) -> Option<[Option<u32>; 6]> {
+        let (u, v) = index::decode(index, self.height)?;
+        let mut row = neighbor::all_ids(u, v, self.width, self.height);
+        row.sort_unstable();
+        Some(row)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rayon_topology_matches_serial_order_across_batches() {
+        let grid = LegacyGrid::new(205, 165, 40_000).unwrap();
+        let serial = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| grid.topology())
+            .unwrap();
+        let parallel = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap()
+            .install(|| grid.topology())
+            .unwrap();
+        assert_eq!(parallel, serial);
+    }
 
     #[test]
     #[ignore = "requires UOC_VECTOR_DIR pointing to installed game_data"]

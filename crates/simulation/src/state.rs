@@ -6,6 +6,7 @@ use uoc_domain::{
     ActionActor, AssetId, FactionId, GameAction, HexEdge, HexId, HqId, ObjectiveId, PhaseKind,
     SupplyHubId, SupplySourceId, UnitId,
 };
+use uoc_scenario::supply_sources::SourceKind;
 use uoc_spatial::HexMap;
 
 /// Values mirror verified legacy field names; semantics and ranges are still TODO.
@@ -75,10 +76,12 @@ pub struct SupplyHubState {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SupplySourceState {
+    /// Stable position in the scenario declaration sequence.
+    pub(crate) declaration_order: usize,
     pub id: SupplySourceId,
     pub at: HexId,
     pub faction: FactionId,
-    pub source_kind: String,
+    pub source_kind: SourceKind,
     pub value: i32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +156,8 @@ pub struct BattleResources {
     pub pending_cards: Vec<CardState>,
     pub theater_assets: Vec<TheaterAssetState>,
     pub enroute_units: BTreeSet<UnitId>,
+    /// Effective supply values are absent when the scenario inputs are unknown.
+    pub(crate) phase_supply_values: BTreeMap<FactionId, u8>,
     /// Absence means initial truck data has not been loaded, not zero trucks.
     /// Mutation is restricted to the private simulation transaction path.
     pub(crate) truck_queues: BTreeMap<FactionId, uoc_logistics::trucks::TruckQueue>,
@@ -207,6 +212,7 @@ pub struct GameState {
     pub(crate) supply_hubs: BTreeMap<SupplyHubId, SupplyHubState>,
     /// Whether the initial hub list was explicitly supplied; immutable at bootstrap.
     pub(crate) supply_hubs_complete: bool,
+    pub(crate) supply_sources_complete: bool,
     pub(crate) supply_sources: BTreeMap<SupplySourceId, SupplySourceState>,
     pub(crate) stragglers: BTreeMap<HexId, StragglersState>,
     /// Only a complete imported list can establish that a cell has no stragglers.
@@ -244,6 +250,7 @@ impl GameState {
             objectives: BTreeMap::new(),
             supply_hubs: BTreeMap::new(),
             supply_hubs_complete: false,
+            supply_sources_complete: false,
             supply_sources: BTreeMap::new(),
             stragglers: BTreeMap::new(),
             stragglers_complete: false,
@@ -307,6 +314,11 @@ impl GameState {
     pub fn supply_hubs(&self) -> &BTreeMap<SupplyHubId, SupplyHubState> {
         &self.supply_hubs
     }
+    /// Whether the scenario supplied a complete list of declared sources.
+    pub fn supply_sources_complete(&self) -> bool {
+        self.supply_sources_complete
+    }
+
     pub fn supply_sources(&self) -> &BTreeMap<SupplySourceId, SupplySourceState> {
         &self.supply_sources
     }

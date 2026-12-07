@@ -1,6 +1,9 @@
 //! Declared scenario sources, not the phase's active routing seeds.
 use crate::ScenarioImportError;
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+};
 use uoc_domain::{FactionId, HexId, SupplySourceId};
 use uoc_spatial::legacy_grid::{LegacyGrid, LegacyUv};
 
@@ -41,8 +44,9 @@ pub(crate) fn decode(
     yaml: &str,
     grid: LegacyGrid,
     factions: &BTreeMap<String, FactionId>,
-) -> Result<BTreeMap<SupplySourceId, InitialSupplySource>, ScenarioImportError> {
-    let mut sources = BTreeMap::new();
+) -> Result<Vec<(SupplySourceId, InitialSupplySource)>, ScenarioImportError> {
+    let mut sources = Vec::new();
+    let mut ids = BTreeSet::new();
     for r in serde_yaml_ng::from_str::<Vec<Record>>(yaml)? {
         if r.value > 100 {
             return Err(ScenarioImportError::InvalidData {
@@ -60,11 +64,13 @@ pub(crate) fn decode(
             kind: r.kind,
             value: r.value,
         };
-        if sources.insert(SupplySourceId(r.id.get()), item).is_some() {
+        let id = SupplySourceId(r.id.get());
+        if !ids.insert(id) {
             return Err(ScenarioImportError::InvalidData {
                 reason: "duplicate supply source id",
             });
         }
+        sources.push((id, item));
     }
     Ok(sources)
 }
@@ -78,9 +84,11 @@ mod tests {
         let parse =
             |records: &str| decode(records, grid, &BTreeMap::from([("a".into(), FactionId(7))]));
         let row = "{id: 1, uv: [0,1], faction: a, type: rail}";
-        let same_cell = parse(&format!("[{row},{}]", row.replace("id: 1", "id: 2"))).unwrap();
+        let same_cell = parse(&format!("[{},{row}]", row.replace("id: 1", "id: 2"))).unwrap();
         assert_eq!(same_cell.len(), 2);
-        assert_eq!(same_cell[&SupplySourceId(1)].value, 100);
+        assert_eq!(same_cell[0].0, SupplySourceId(2));
+        assert_eq!(same_cell[1].0, SupplySourceId(1));
+        assert_eq!(same_cell[1].1.value, 100);
         for invalid in [
             format!("[{row},{row}]"),
             format!("[{}]", row.replace("rail", "null")),

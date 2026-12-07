@@ -51,6 +51,30 @@ pub struct TrafficRaster {
     undefined: Array3<u32>,
 }
 
+/// Beach identifiers on the three stored sides of each cell. Zero is absent.
+#[derive(Clone, Debug)]
+pub struct BeachRaster(Array3<u32>);
+
+impl BeachRaster {
+    pub fn read_parquet(file: std::fs::File) -> Result<Self, VectorRasterError> {
+        let edges: Array3<u32> = Members::read(file)?.array("beaches")?;
+        check_shape(edges.dim())?;
+        Ok(Self(edges))
+    }
+
+    pub fn shape(&self) -> (usize, usize) {
+        let (u, v, _) = self.0.dim();
+        (u, v)
+    }
+
+    pub fn has_beach(&self, u: usize, v: usize, side: usize) -> Result<bool, VectorRasterError> {
+        self.0
+            .get((u, v, side))
+            .map(|&id| id != 0)
+            .ok_or(VectorRasterError::OutOfBounds)
+    }
+}
+
 fn check_names<R: Read + Seek>(
     archive: &mut NpzReader<R>,
     required: &[&str],

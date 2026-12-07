@@ -8,6 +8,7 @@ use crate::LogisticsError;
 use crate::supply_label::{SupplyMovementCost, SupplyStep};
 use crate::supply_search::SupplyStepPolicy;
 use uoc_domain::{HexEdge, HexId};
+use uoc_kernel::supply::sum_edge_charges;
 use uoc_spatial::legacy_grid::LegacyEdgeSamples;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,32 +154,27 @@ pub fn calculate_supply_step(
         TerrainMovement::Points(_) => return Err(LogisticsError::InvalidInput),
         TerrainMovement::ExhaustA => SupplyMovementCost::ExhaustA,
     };
-    let mut disruption = 0u32;
-    let mut add = |value: u32| -> Result<(), LogisticsError> {
-        disruption = disruption
-            .checked_add(value)
-            .ok_or(LogisticsError::SupplyCostOverflow)?;
-        Ok(())
-    };
-    if facts.ruined_city {
-        add(p.ruined_city)?;
-    }
-    if facts.blocking_stragglers {
-        add(p.blocking_stragglers)?;
-    }
-    match facts.relief {
-        Relief::Mountain => add(p.mountain)?,
-        Relief::Alpine => add(p.alpine)?,
-        Relief::Other => {}
-    }
+    let base_disruption = sum_edge_charges(
+        if facts.ruined_city { p.ruined_city } else { 0 },
+        if facts.blocking_stragglers {
+            p.blocking_stragglers
+        } else {
+            0
+        },
+        match facts.relief {
+            Relief::Mountain => p.mountain,
+            Relief::Alpine => p.alpine,
+            Relief::Other => 0,
+        },
+    )
+    .ok_or(LogisticsError::SupplyCostOverflow)?;
 
+    let mut crossing_disruption = 0;
     match facts.barrier {
         Barrier::Ridge => {
             if let SupplyMovementCost::Points(points) = movement {
                 movement = SupplyMovementCost::points(
-                    points
-                        .0
-                        .checked_add(p.ridge)
+                    sum_edge_charges(points.0, p.ridge, 0)
                         .ok_or(LogisticsError::SupplyCostOverflow)?,
                 );
             }
@@ -187,7 +183,8 @@ pub fn calculate_supply_step(
         Barrier::MinorRiver | Barrier::MajorRiver | Barrier::OtherRiver => {
             if facts.bridge == Bridge::None {
                 return if facts.barrier == Barrier::MinorRiver {
-                    add(p.minor_river)?;
+                    let disruption = sum_edge_charges(base_disruption, p.minor_river, 0)
+                        .ok_or(LogisticsError::SupplyCostOverflow)?;
                     Ok(Some(SupplyStep::new(
                         SupplyMovementCost::ExhaustA3,
                         disruption,
@@ -197,11 +194,11 @@ pub fn calculate_supply_step(
                 };
             }
             if facts.bridge == Bridge::Pontoon {
-                add(if facts.barrier == Barrier::MajorRiver {
+                crossing_disruption = if facts.barrier == Barrier::MajorRiver {
                     p.pontoon_major
                 } else {
                     p.pontoon_minor
-                })?;
+                };
             }
         }
         Barrier::None | Barrier::Escarpment => {}
@@ -212,15 +209,18 @@ pub fn calculate_supply_step(
             Traffic::DirtRoad => facts.weather != Weather::Mud,
             Traffic::None => false,
         };
-    if traffic_applies {
+    let weather_disruption = if traffic_applies {
         movement = SupplyMovementCost::points(1);
+        0
     } else {
         match facts.weather {
-            Weather::Mud => add(p.mud)?,
-            Weather::Snow => add(p.snow)?,
-            Weather::Dry => {}
+            Weather::Mud => p.mud,
+            Weather::Snow => p.snow,
+            Weather::Dry => 0,
         }
-    }
+    };
+    let disruption = sum_edge_charges(base_disruption, crossing_disruption, weather_disruption)
+        .ok_or(LogisticsError::SupplyCostOverflow)?;
     Ok(Some(SupplyStep::new(movement, disruption)))
 }
 
@@ -400,10 +400,47 @@ mod tests {
             calculate_supply_step(&p, f),
             Err(LogisticsError::SupplyCostOverflow)
         );
+        f.traffic = Traffic::Road;
+        assert_eq!(
+            calculate_supply_step(&p, f),
+            Err(LogisticsError::SupplyCostOverflow)
+        );
         f.terrain = TerrainMovement::Points(0);
         assert_eq!(
             calculate_supply_step(&params(), f),
             Err(LogisticsError::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn base_overflow_precedes_crossing_rejection_and_edge_charges_stay_uncapped() {
+        let mut p = params();
+        p.ruined_city = u32::MAX;
+        let mut f = facts();
+        f.ruined_city = true;
+        f.blocking_stragglers = true;
+        f.barrier = Barrier::MajorRiver;
+        assert_eq!(
+            calculate_supply_step(&p, f),
+            Err(LogisticsError::SupplyCostOverflow)
+        );
+        f.blocking_stragglers = false;
+        assert_eq!(calculate_supply_step(&p, f), Ok(None));
+
+        p.ruined_city = u32::MAX - p.pontoon_major - p.snow;
+        f.bridge = Bridge::Pontoon;
+        f.weather = Weather::Snow;
+        assert_eq!(
+            calculate_supply_step(&p, f),
+            Ok(Some(SupplyStep::new(
+                SupplyMovementCost::points(2),
+                u32::MAX
+            )))
+        );
+        p.ruined_city += 1;
+        assert_eq!(
+            calculate_supply_step(&p, f),
+            Err(LogisticsError::SupplyCostOverflow)
         );
     }
 

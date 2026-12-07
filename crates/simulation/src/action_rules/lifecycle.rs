@@ -37,6 +37,43 @@ fn prepare_hub_supply_updates(
     Ok(patches)
 }
 
+/// Prepare supply-derived patches for the eventual complete StartTurn proposal.
+pub(crate) fn prepare_start_turn_supply(
+    policy: &crate::supply_search::BattleEdgePolicy<'_>,
+    topology: &uoc_spatial::topology::CsrTopology,
+    max_candidates: usize,
+) -> Result<(crate::supply_search::BattleSupplyField, Vec<StatePatch>), SimulationError> {
+    use crate::supply_search::HubConnection;
+
+    let state = policy.state;
+    let turn = state.turn();
+    if state.turn_sequence().get(turn.phase_index) != Some(&turn.active_faction) {
+        return Err(SimulationError::InvariantViolation {
+            reason: "active faction does not match the supply phase",
+        });
+    }
+    let phase_value = *state
+        .battle_resources()
+        .phase_supply_values
+        .get(&turn.active_faction)
+        .ok_or(SimulationError::NotImplemented(
+            "effective phase supply value",
+        ))?;
+    let supply =
+        policy.compute_supply_field(turn.phase_index, topology, phase_value, max_candidates)?;
+    let connected = supply
+        .network
+        .hubs
+        .values()
+        .filter_map(|hub| match *hub {
+            HubConnection::Direct { at, .. } | HubConnection::Road { at, .. } => Some(at),
+            HubConnection::Disconnected => None,
+        })
+        .collect();
+    let patches = prepare_hub_supply_updates(state, &connected)?;
+    Ok((supply, patches))
+}
+
 /// `Game.action_start_turn(self, complete=False)`, decompiled_game.py:861.
 /// Still unported: `StartTurn.apply` recomputes weather, supply, HQ, objectives,
 /// stragglers and fog. Porting only the scheduler fields would produce a state that

@@ -1,12 +1,15 @@
 //! Static raster inputs for one explicitly selected map/scenario pair.
-use crate::{ScenarioImportError, initial_control::InitialControl, map_metadata::MapMetadata};
+use crate::{
+    InitialSupplyHub, ScenarioImportError, initial_control::InitialControl,
+    map_metadata::MapMetadata,
+};
 use std::{
     collections::BTreeMap,
     num::NonZeroU32,
     path::{Path, PathBuf},
 };
-use uoc_domain::FactionId;
-use uoc_spatial::legacy_grid::{LegacyTerrainGrid, LegacyVectorGrid};
+use uoc_domain::{FactionId, SupplyHubId};
+use uoc_spatial::legacy_grid::{LegacyTerrainGrid, LegacyUv, LegacyVectorGrid};
 
 pub struct ScenarioRasters {
     map_root: PathBuf,
@@ -136,19 +139,101 @@ fn read_overrides<T: serde::de::DeserializeOwned + Default>(
     }
 }
 
+/// One explicitly declared phase's supply settings.
+#[derive(Debug, serde::Deserialize)]
+pub struct InitialPhaseSupply {
+    #[serde(default = "full_supply_value")]
+    pub supply_value: u8,
+    #[serde(default)]
+    pub trucks: Vec<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct PhaseSupplyDocument {
+    supply: [InitialPhaseSupply; 2],
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HubRecord {
+    id: NonZeroU32,
+    uv: [usize; 2],
+    faction: String,
+    trucks: i32,
+    #[serde(default = "full_supply_value")]
+    value: u8,
+}
+
+fn full_supply_value() -> u8 {
+    100
+}
+
 impl ScenarioRasters {
     /// Read declared sources only. A missing source document is an error,
     /// not proof of an empty source set. Active-source filtering is separate.
     pub fn load_supply_sources(
         &self,
     ) -> Result<
-        BTreeMap<uoc_domain::SupplySourceId, crate::supply_sources::InitialSupplySource>,
+        Vec<(
+            uoc_domain::SupplySourceId,
+            crate::supply_sources::InitialSupplySource,
+        )>,
         ScenarioImportError,
     > {
         let path = self.scenario_root.join("supply_sources.yml");
         let yaml = std::fs::read_to_string(&path)
             .map_err(|source| ScenarioImportError::Io { path, source })?;
         crate::supply_sources::decode(&yaml, self.terrain.grid(), &self.phase_factions)
+    }
+
+    /// Read the selected scenario's base-phase values and truck queues.
+    /// The caller resolves campaign and variant overrides before bootstrap.
+    pub fn load_phase_supply(
+        &self,
+    ) -> Result<BTreeMap<FactionId, InitialPhaseSupply>, ScenarioImportError> {
+        let path = self.scenario_root.join("main.yml");
+        let yaml = std::fs::read_to_string(&path)
+            .map_err(|source| ScenarioImportError::Io { path, source })?;
+        let document: PhaseSupplyDocument = serde_yaml_ng::from_str(&yaml)?;
+        self.turn_sequence
+            .into_iter()
+            .zip(document.supply)
+            .map(|(faction, data)| {
+                if data.supply_value > 100 {
+                    return Err(
+                        crate::ScenarioValidationError::InvalidPhaseSupplyValue(faction).into(),
+                    );
+                }
+                Ok((faction, data))
+            })
+            .collect()
+    }
+
+    /// Read hub declarations. The scenario bootstrap validates their uniqueness and bounds.
+    pub fn load_supply_hubs(&self) -> Result<Vec<InitialSupplyHub>, ScenarioImportError> {
+        let path = self.scenario_root.join("supply_hubs.yml");
+        let yaml = std::fs::read_to_string(&path)
+            .map_err(|source| ScenarioImportError::Io { path, source })?;
+        let records: Vec<HubRecord> = serde_yaml_ng::from_str(&yaml)?;
+        let grid = self.terrain.grid();
+        records
+            .into_iter()
+            .map(|record| {
+                let [u, v] = record.uv;
+                let faction = self.phase_factions.get(&record.faction).copied().ok_or(
+                    ScenarioImportError::InvalidData {
+                        reason: "unknown supply hub faction",
+                    },
+                )?;
+                Ok(InitialSupplyHub {
+                    id: SupplyHubId(record.id.get()),
+                    faction,
+                    at: grid.id(LegacyUv { u, v })?,
+                    trucks: record.trucks,
+                    value: i32::from(record.value),
+                })
+            })
+            .collect()
     }
 
     /// Classify a cell of this scenario's selected map. Undefined raster cells,
@@ -289,6 +374,17 @@ impl ScenarioRasters {
             open("roads.npz.parquet")?,
             open("rail.npz.parquet")?,
         )?;
+        let beaches_path = map_dir.join("coastlines.npz.parquet");
+        let vectors = match std::fs::File::open(&beaches_path) {
+            Ok(file) => vectors.with_beaches_parquet(file)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => vectors,
+            Err(source) => {
+                return Err(ScenarioImportError::Io {
+                    path: beaches_path,
+                    source,
+                });
+            }
+        };
         let control =
             InitialControl::load_parquet(grid, &turn_sequence, &parquet_root.join(scenario))?;
         Ok(Self {
@@ -376,8 +472,8 @@ mod tests {
         assert_eq!(sources.len(), 11);
         assert_eq!(
             sources
-                .values()
-                .filter(|s| s.faction == FactionId(2))
+                .iter()
+                .filter(|(_, s)| s.faction == FactionId(2))
                 .count(),
             4
         );
@@ -385,7 +481,10 @@ mod tests {
             (1, 46, 63, 1, SourceKind::Rail),
             (7, 53, 59, 2, SourceKind::Truck),
         ] {
-            let s = &sources[&SupplySourceId(id)];
+            let (_, s) = sources
+                .iter()
+                .find(|(key, _)| *key == SupplySourceId(id))
+                .unwrap();
             assert_eq!(
                 (s.at, s.faction, s.kind, s.value),
                 (

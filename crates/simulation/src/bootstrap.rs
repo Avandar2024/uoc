@@ -120,7 +120,26 @@ pub(crate) fn state_from_scenario(
             })
             .collect(),
         supply_hubs_complete: scenario.initial_supply_hubs.is_some(),
-        supply_sources: BTreeMap::new(),
+        supply_sources_complete: scenario.initial_supply_sources.is_some(),
+        supply_sources: scenario
+            .initial_supply_sources
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(declaration_order, (id, source))| {
+                (
+                    *id,
+                    SupplySourceState {
+                        declaration_order,
+                        id: *id,
+                        at: source.at,
+                        faction: source.faction,
+                        source_kind: source.kind,
+                        value: i32::from(source.value),
+                    },
+                )
+            })
+            .collect(),
         stragglers: BTreeMap::new(),
         stragglers_complete: false,
         prepositioned_assets: BTreeMap::new(),
@@ -129,6 +148,7 @@ pub(crate) fn state_from_scenario(
         },
         weather: WeatherState::default(),
         battle_resources: BattleResources {
+            phase_supply_values: scenario.initial_supply_values.clone(),
             truck_queues: scenario
                 .initial_truck_queues
                 .iter()
@@ -295,6 +315,86 @@ mod tests {
         let empty = state_from_scenario(&scenario).unwrap();
         assert!(empty.supply_hubs_complete);
         assert!(empty.supply_hubs.is_empty());
+    }
+
+    #[test]
+    fn declared_supply_sources_preserve_identity_and_import_status() {
+        use uoc_domain::SupplySourceId;
+        use uoc_scenario::supply_sources::{InitialSupplySource, SourceKind};
+
+        let mut scenario = fixtures::synthetic_duel();
+        let missing = state_from_scenario(&scenario).unwrap();
+        assert!(!missing.supply_sources_complete());
+        assert!(missing.supply_sources().is_empty());
+
+        scenario.initial_supply_sources = Some(Vec::new());
+        let empty = state_from_scenario(&scenario).unwrap();
+        assert!(empty.supply_sources_complete());
+        assert!(empty.supply_sources().is_empty());
+
+        let declarations = vec![
+            (
+                SupplySourceId(19),
+                InitialSupplySource {
+                    at: HexId(1),
+                    faction: FactionId(1),
+                    kind: SourceKind::Truck,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(20),
+                InitialSupplySource {
+                    at: HexId(1),
+                    faction: FactionId(2),
+                    kind: SourceKind::Rail,
+                    value: 0,
+                },
+            ),
+        ];
+        scenario.initial_supply_sources = Some(declarations.clone());
+        let state = state_from_scenario(&scenario).unwrap();
+        assert!(state.supply_sources_complete());
+        assert_eq!(state.supply_sources().len(), declarations.len());
+        for (declaration_order, (id, source)) in declarations.into_iter().enumerate() {
+            assert_eq!(
+                state.supply_sources()[&id],
+                SupplySourceState {
+                    declaration_order,
+                    id,
+                    at: source.at,
+                    faction: source.faction,
+                    source_kind: source.kind,
+                    value: i32::from(source.value),
+                }
+            );
+        }
+
+        let mut duplicate = scenario.clone();
+        let duplicate_sources = duplicate.initial_supply_sources.as_mut().unwrap();
+        duplicate_sources.push(duplicate_sources[0].clone());
+        assert_eq!(
+            state_from_scenario(&duplicate),
+            Err(SimulationError::InvalidScenario(
+                ScenarioValidationError::DuplicateSupplySource(SupplySourceId(19))
+            ))
+        );
+
+        let id = SupplySourceId(19);
+        scenario
+            .initial_supply_sources
+            .as_mut()
+            .unwrap()
+            .get_mut(0)
+            .unwrap()
+            .1
+            .at = HexId(99);
+        assert_eq!(
+            state_from_scenario(&scenario),
+            Err(SimulationError::InvalidScenario(
+                ScenarioValidationError::UnknownSupplySourceHex(id, HexId(99))
+            ))
+        );
     }
 
     #[test]

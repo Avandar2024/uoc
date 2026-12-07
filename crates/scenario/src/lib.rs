@@ -11,7 +11,7 @@ pub mod supply_sources;
 pub mod terrain_supply;
 pub use error::*;
 use std::collections::{BTreeMap, BTreeSet};
-use uoc_domain::{FactionId, HexEdge, HexId, ScenarioId, SupplyHubId, UnitId};
+use uoc_domain::{FactionId, HexEdge, HexId, ScenarioId, SupplyHubId, SupplySourceId, UnitId};
 use uoc_spatial::HexMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScenarioDefinition {
@@ -26,8 +26,12 @@ pub struct ScenarioDefinition {
     pub initial_units: Vec<InitialUnit>,
     /// None means not imported; Some(empty) explicitly describes no hubs.
     pub initial_supply_hubs: Option<Vec<InitialSupplyHub>>,
+    /// Declarations in load order. None means they were not imported.
+    pub initial_supply_sources: Option<Vec<(SupplySourceId, supply_sources::InitialSupplySource)>>,
     /// Each absent faction has unknown truck data; an empty vector is known empty.
     pub initial_truck_queues: BTreeMap<FactionId, Vec<u32>>,
+    /// Initial effective value per faction, after any caller-selected overrides.
+    pub initial_supply_values: BTreeMap<FactionId, u8>,
     /// None means map-object data was not imported; Some contains complete lists.
     pub initial_map_objects: Option<InitialMapObjects>,
     pub variants: Vec<ScenarioVariant>,
@@ -128,6 +132,14 @@ impl ScenarioDefinition {
                 return Err(ScenarioValidationError::UnknownFaction(*faction));
             }
         }
+        for (faction, value) in &self.initial_supply_values {
+            if !factions.contains(faction) {
+                return Err(ScenarioValidationError::UnknownFaction(*faction));
+            }
+            if *value > 100 {
+                return Err(ScenarioValidationError::InvalidPhaseSupplyValue(*faction));
+            }
+        }
         if let Some(objects) = &self.initial_map_objects {
             if !objects
                 .destroyed_bridges
@@ -145,6 +157,26 @@ impl ScenarioDefinition {
                 || objects.cities.iter().any(|hex| !self.map.has_hex(*hex))
             {
                 return Err(ScenarioValidationError::InvalidMapObjects);
+            }
+        }
+        let mut source_ids = BTreeSet::new();
+        for (id, source) in self.initial_supply_sources.iter().flatten() {
+            if !source_ids.insert(*id) {
+                return Err(ScenarioValidationError::DuplicateSupplySource(*id));
+            }
+            if id.0 == 0 {
+                return Err(ScenarioValidationError::InvalidSupplySourceId);
+            }
+            if source.value > 100 {
+                return Err(ScenarioValidationError::InvalidSupplySourceValue(*id));
+            }
+            if !factions.contains(&source.faction) {
+                return Err(ScenarioValidationError::UnknownFaction(source.faction));
+            }
+            if !self.map.has_hex(source.at) {
+                return Err(ScenarioValidationError::UnknownSupplySourceHex(
+                    *id, source.at,
+                ));
             }
         }
         let mut hub_ids = BTreeSet::new();
@@ -246,7 +278,9 @@ mod validation_tests {
             initial_fow: BTreeMap::from([(FactionId(2), BTreeSet::from([HexId(1)]))]),
             deployment_enabled: BTreeMap::new(),
             initial_supply_hubs: None,
+            initial_supply_sources: None,
             initial_truck_queues: BTreeMap::new(),
+            initial_supply_values: BTreeMap::new(),
             initial_map_objects: None,
             initial_units: vec![InitialUnit {
                 legacy_id: UnitId(1),

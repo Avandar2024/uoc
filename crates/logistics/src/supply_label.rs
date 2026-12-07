@@ -3,7 +3,7 @@
 //! `state/decompiled_constants.py:21`. Cost selection and topology are separate.
 
 use crate::LogisticsError;
-use uoc_kernel::supply::{self as arithmetic, AdvanceOutcome, LabelValues};
+use uoc_kernel::supply::{self as arithmetic, AdvanceOutcome, LabelValues, PathStepCheck};
 use uoc_numerics::scalar::{Disruption, MovementPoints};
 
 /// Special terminal edges retain separate names even though both require three
@@ -22,6 +22,17 @@ impl SupplyMovementCost {
     }
 }
 
+/// Extend a railway label once the caller has resolved that the edge is traversable.
+#[inline]
+pub fn advance_rail_label(
+    disruption: u32,
+    distance: u32,
+    edge_cost: u32,
+) -> Result<(u32, u32), LogisticsError> {
+    arithmetic::advance_rail(disruption, distance, edge_cost)
+        .ok_or(LogisticsError::SupplyLabelOverflow)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SupplyStep {
     pub movement: SupplyMovementCost,
@@ -33,6 +44,13 @@ impl SupplyStep {
         Self {
             movement,
             disruption: Disruption(disruption),
+        }
+    }
+
+    fn point_cost(self) -> Option<u32> {
+        match self.movement {
+            SupplyMovementCost::Points(MovementPoints(points)) => Some(points),
+            SupplyMovementCost::ExhaustA | SupplyMovementCost::ExhaustA3 => None,
         }
     }
 }
@@ -58,11 +76,7 @@ impl SupplyLabel {
     /// `None` means insufficient movement; errors mean the bounded Rust
     /// representation cannot hold a result. Neither mutates the input.
     pub fn advance(self, step: SupplyStep) -> Result<Option<Self>, LogisticsError> {
-        let point_cost = match step.movement {
-            SupplyMovementCost::Points(MovementPoints(points)) => Some(points),
-            SupplyMovementCost::ExhaustA | SupplyMovementCost::ExhaustA3 => None,
-        };
-        match arithmetic::advance(self.values(), point_cost, step.disruption.0) {
+        match arithmetic::advance(self.values(), step.point_cost(), step.disruption.0) {
             AdvanceOutcome::InsufficientMovement => Ok(None),
             AdvanceOutcome::Overflow => Err(LogisticsError::SupplyLabelOverflow),
             AdvanceOutcome::Advanced(output) => Ok(Some(Self {
@@ -74,9 +88,30 @@ impl SupplyLabel {
         }
     }
 
+    pub(super) fn check_path_step(
+        self,
+        step: SupplyStep,
+        claimed: Self,
+    ) -> Result<bool, LogisticsError> {
+        match arithmetic::check_path_step(
+            self.values(),
+            step.point_cost(),
+            step.disruption.0,
+            claimed.values(),
+        ) {
+            PathStepCheck::Accepted => Ok(true),
+            PathStepCheck::Rejected => Ok(false),
+            PathStepCheck::Overflow => Err(LogisticsError::SupplyLabelOverflow),
+        }
+    }
+
+    pub(super) fn prefers_certified_field(self, other: Self) -> bool {
+        arithmetic::certified_field_prefers(self.values(), other.values())
+    }
+
     /// Partial dominance, not a lexicographic total order.
     pub fn dominates_or_equals(self, other: Self) -> bool {
-        self.remaining.0 >= other.remaining.0 && self.disruption.0 <= other.disruption.0
+        arithmetic::dominates_movement_and_disruption(self.values(), other.values())
     }
 
     /// Conservative dominance for field projection: keep candidates that may

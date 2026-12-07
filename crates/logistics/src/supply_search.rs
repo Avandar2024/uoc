@@ -10,6 +10,7 @@ use uoc_spatial::topology::CsrTopology;
 use crate::LogisticsError;
 use crate::supply_frontier::{InsertOutcome, SupplyFrontier};
 use crate::supply_label::{SupplyLabel, SupplyStep};
+use uoc_kernel::supply::{field_rank_prefers, field_reach};
 use uoc_numerics::scalar::{Disruption, MovementPoints};
 
 /// `Ok(None)` means impassable; an error stops the search rather than returning
@@ -51,6 +52,42 @@ impl SupplyStepPolicy for DestinationSupplyPolicy {
                 reason: "destination supply cost is missing",
             })
     }
+}
+
+/// Check a proposed path from a trusted seed to the requested goal.
+///
+/// Each hop supplies its destination and resulting label. The topology and
+/// policy must describe the same inputs for which the witness is being checked.
+/// Missing arcs, blocked steps and incorrect claims return false. Policy
+/// failures and numerical overflow are propagated.
+pub fn check_supply_path(
+    topology: &CsrTopology,
+    policy: &dyn SupplyStepPolicy,
+    seed: (HexId, SupplyLabel),
+    goal: HexId,
+    hops: &[(HexId, SupplyLabel)],
+) -> Result<bool, LogisticsError> {
+    if !topology.contains(seed.0) || hops.last().map_or(seed.0, |hop| hop.0) != goal {
+        return Ok(false);
+    }
+    let (mut from, mut before) = seed;
+    for &(to, claimed) in hops {
+        let Some(edge) = topology
+            .neighbors(from)
+            .and_then(|mut row| row.find_map(|(target, edge)| (target == to).then_some(edge)))
+        else {
+            return Ok(false);
+        };
+        let Some(step) = policy.step(from, to, edge)? else {
+            return Ok(false);
+        };
+        if !before.check_path_step(step, claimed)? {
+            return Ok(false);
+        }
+        from = to;
+        before = claimed;
+    }
+    Ok(true)
 }
 
 /// A complete nondominated frontier or an error. Every popped candidate,
@@ -112,20 +149,20 @@ pub fn supply_field_from_frontier(
     for (hex, labels) in frontier.positions() {
         let best = labels
             .iter()
-            .min_by(|a, b| {
-                a.disruption
-                    .0
-                    .cmp(&b.disruption.0)
-                    .then_with(|| b.distance.cmp(&a.distance))
+            .reduce(|current, candidate| {
+                if field_rank_prefers(
+                    (candidate.disruption.0, candidate.distance),
+                    (current.disruption.0, current.distance),
+                ) {
+                    candidate
+                } else {
+                    current
+                }
             })
             .ok_or(LogisticsError::InvalidNetwork {
                 reason: "empty supply frontier entry",
             })?;
-        let reach = best
-            .remaining
-            .0
-            .checked_add(1)
-            .ok_or(LogisticsError::SupplyLabelOverflow)?;
+        let reach = field_reach(best.remaining.0).ok_or(LogisticsError::SupplyLabelOverflow)?;
         result.insert(
             hex,
             SupplyFieldValue {
@@ -198,6 +235,98 @@ mod tests {
             distance: 0,
             route_length: 0,
         }
+    }
+
+    #[test]
+    fn checks_directed_path_witness_and_every_claim() {
+        let topology = graph();
+        let seed = (HexId(1), start());
+        let first = SupplyLabel {
+            remaining: MovementPoints(3),
+            disruption: Disruption(6),
+            distance: 1,
+            route_length: 1,
+        };
+        let last = SupplyLabel {
+            remaining: MovementPoints(2),
+            disruption: Disruption(6),
+            distance: 2,
+            route_length: 2,
+        };
+        let valid = [(HexId(2), first), (HexId(4), last)];
+        assert_eq!(
+            check_supply_path(&topology, &Costs, seed, HexId(4), &valid),
+            Ok(true)
+        );
+        assert_eq!(
+            check_supply_path(&topology, &Costs, seed, HexId(3), &valid),
+            Ok(false)
+        );
+        assert_eq!(
+            check_supply_path(&topology, &Costs, seed, HexId(1), &[]),
+            Ok(true)
+        );
+
+        let forged_first = SupplyLabel {
+            distance: 0,
+            ..first
+        };
+        let forged = [(HexId(2), forged_first), (HexId(4), last)];
+        assert_eq!(
+            check_supply_path(&topology, &Costs, seed, HexId(4), &forged),
+            Ok(false)
+        );
+        assert_eq!(
+            check_supply_path(&topology, &Costs, (HexId(2), first), HexId(1), &[seed]),
+            Ok(false)
+        );
+        let blocked = DestinationSupplyPolicy::new(BTreeMap::from([(HexId(2), None)]));
+        assert_eq!(
+            check_supply_path(&topology, &blocked, seed, HexId(2), &valid[..1]),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn path_witness_stops_at_zero_and_propagates_overflow() {
+        let topology = graph();
+        let seed = (HexId(1), SupplyLabel::start(0, 0));
+        let zero_cost = DestinationSupplyPolicy::new(BTreeMap::from([(
+            HexId(2),
+            Some(SupplyStep::new(SupplyMovementCost::points(0), 0)),
+        )]));
+        let claimed = SupplyLabel {
+            route_length: 1,
+            ..seed.1
+        };
+        assert_eq!(
+            check_supply_path(
+                &topology,
+                &zero_cost,
+                seed,
+                HexId(2),
+                &[(HexId(2), claimed)]
+            ),
+            Ok(false)
+        );
+
+        let overflowing = (
+            HexId(1),
+            SupplyLabel {
+                distance: u32::MAX,
+                ..start()
+            },
+        );
+        assert_eq!(
+            check_supply_path(
+                &topology,
+                &Costs,
+                overflowing,
+                HexId(2),
+                &[(HexId(2), claimed)]
+            ),
+            Err(LogisticsError::SupplyLabelOverflow)
+        );
     }
 
     #[test]

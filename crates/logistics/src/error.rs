@@ -15,6 +15,8 @@ pub enum LogisticsError {
     SupplyCostOverflow,
     #[error("supply search exceeded its work limit")]
     SupplySearchBudgetExceeded,
+    #[error("invalid supply result certificate")]
+    InvalidSupplyCertificate,
     #[error("supply network violates its invariants: {reason}")]
     InvalidNetwork { reason: &'static str },
     #[error("supply cost semantics are not verified")]

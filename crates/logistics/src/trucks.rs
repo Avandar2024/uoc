@@ -5,6 +5,7 @@
 //! whether a hub is supplied and does not own live simulation state.
 
 use crate::LogisticsError;
+use uoc_kernel::trucks::{add_counts, remove_count};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TruckQueue {
@@ -27,10 +28,8 @@ impl TruckQueue {
 
     /// Extend with zero slots and add at the requested delay atomically.
     pub fn add(&mut self, delay: usize, count: u32) -> Result<(), LogisticsError> {
-        let new_count = self
-            .available(delay)
-            .checked_add(count)
-            .ok_or(LogisticsError::TruckQueueOverflow)?;
+        let new_count =
+            add_counts(self.available(delay), count).ok_or(LogisticsError::TruckQueueOverflow)?;
         let needed = delay
             .checked_add(1)
             .ok_or(LogisticsError::TruckQueueOverflow)?;
@@ -48,8 +47,8 @@ impl TruckQueue {
     pub fn remove(&mut self, delay: usize, count: u32) -> u32 {
         match self.slots.get_mut(delay) {
             Some(slot) => {
-                let removed = (*slot).min(count);
-                *slot -= removed;
+                let (remaining, removed) = remove_count(*slot, count);
+                *slot = remaining;
                 removed
             }
             None => 0,
@@ -59,8 +58,7 @@ impl TruckQueue {
     /// Fold the current slot into the next and shift, preserving a single slot.
     pub fn advance(&mut self) -> Result<(), LogisticsError> {
         if self.slots.len() > 1 {
-            let next = self.slots[0]
-                .checked_add(self.slots[1])
+            let next = add_counts(self.slots[0], self.slots[1])
                 .ok_or(LogisticsError::TruckQueueOverflow)?;
             self.slots.remove(0);
             self.slots[0] = next;

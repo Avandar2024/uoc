@@ -6,24 +6,287 @@
 //! first two predicates; the provided complete edge policy MUST handle sea,
 //! terrain, dynamic weather, bridges, cities and stragglers. No such complete
 //! production policy is available yet.
-use crate::{GameState, SimulationError};
-use std::collections::BTreeMap;
-use uoc_domain::{FactionId, HexEdge, HexId};
+use crate::{GameState, SimulationError, SupplySourceState};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque, btree_map::Entry},
+};
+use uoc_domain::{FactionId, HexEdge, HexId, SupplyHubId};
 use uoc_logistics::{
     LogisticsError,
+    supply_certificate::search_certified_supply_field,
     supply_cost::{
         Barrier, Bridge, Relief, SupplyCostParameters, SupplyEdgeFacts, TerrainMovement, Weather,
         calculate_supply_step, static_edge_features,
     },
-    supply_label::{SupplyLabel, SupplyStep},
-    supply_search::{SupplyFieldValue, SupplyStepPolicy, search_supply_field},
+    supply_label::{SupplyLabel, SupplyStep, advance_rail_label},
+    supply_network::{
+        SupplyDeficit, hub_seed_disruption, merge_road_metrics, next_bounded_distance,
+        next_road_distance, rail_edge_disruption, road_upstream_disruption, source_seed_disruption,
+    },
+    supply_search::{SupplyFieldValue, SupplyStepPolicy},
 };
 use uoc_scenario::{
     supply_config::SupplyConfig,
+    supply_sources::SourceKind,
     terrain_supply::{TerrainRelief, TerrainSupplyCost, TerrainSupplyTable},
 };
 use uoc_spatial::legacy_grid::{LegacyTerrainGrid, LegacyVectorGrid};
 use uoc_spatial::topology::CsrTopology;
+
+/// Phase eligibility follows `decompiled_gamelike.py:514–518`.
+/// Preserve source identity through filtering. Router seed construction is separate.
+pub(crate) fn active_supply_sources(
+    state: &GameState,
+    phase: usize,
+) -> Result<Vec<&SupplySourceState>, SimulationError> {
+    let faction = state
+        .turn_sequence
+        .get(phase)
+        .ok_or(SimulationError::InvariantViolation {
+            reason: "supply phase is not in the battle",
+        })?;
+    if !state.supply_sources_complete() {
+        return Err(LogisticsError::InvalidNetwork {
+            reason: "supply source inventory is unknown",
+        }
+        .into());
+    }
+    let mut sources = Vec::new();
+    for source in state
+        .supply_sources()
+        .values()
+        .filter(|source| &source.faction == faction)
+    {
+        if source.source_kind == SourceKind::Ship {
+            sources.push(source);
+            continue;
+        }
+        let owner =
+            state
+                .ownership
+                .hex_owner
+                .get(&source.at)
+                .ok_or(LogisticsError::InvalidNetwork {
+                    reason: "supply source ownership is unknown",
+                })?;
+        if owner.is_none() || owner.as_ref() == Some(faction) {
+            sources.push(source);
+        }
+    }
+    sources.sort_unstable_by_key(|source| source.declaration_order);
+    Ok(sources)
+}
+
+/// Select the last eligible declaration at each hex, visiting hexes in the
+/// order of their first eligible declaration.
+pub(crate) fn router_supply_sources(
+    state: &GameState,
+    phase: usize,
+) -> Result<Vec<&SupplySourceState>, SimulationError> {
+    let mut positions = BTreeMap::new();
+    let mut selected = Vec::new();
+    for source in active_supply_sources(state, phase)? {
+        let next = selected.len();
+        let position = *positions.entry(source.at).or_insert(next);
+        if position == next {
+            selected.push(source);
+        } else {
+            selected[position] = source;
+        }
+    }
+    Ok(selected)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SupplySourceSeed {
+    pub(crate) at: HexId,
+    pub(crate) label: SupplyLabel,
+    kind: SourceKind,
+}
+
+impl SupplySourceSeed {
+    fn on_rail(&self) -> bool {
+        matches!(self.kind, SourceKind::Rail | SourceKind::Port)
+    }
+
+    fn connects_road(&self) -> bool {
+        matches!(
+            self.kind,
+            SourceKind::Rail | SourceKind::Port | SourceKind::Truck
+        )
+    }
+}
+
+/// Source entries before rail propagation (legacy router offsets 310–820).
+fn supply_source_seeds(
+    state: &GameState,
+    phase: usize,
+    phase_value: u8,
+    source_range: u32,
+    ruined_city_disruption: u32,
+    ship_landings: impl Fn(HexId) -> Result<Vec<HexId>, SimulationError>,
+) -> Result<Vec<SupplySourceSeed>, SimulationError> {
+    let phase_disruption =
+        SupplyDeficit::from_value(i32::from(phase_value)).ok_or(LogisticsError::InvalidInput)?;
+    let infrastructure = StateInfrastructure(state);
+    let mut seeds = Vec::new();
+    for source in router_supply_sources(state, phase)? {
+        let source_disruption =
+            SupplyDeficit::from_value(source.value).ok_or(LogisticsError::InvalidNetwork {
+                reason: "invalid supply source value",
+            })?;
+        let city_disruption = if infrastructure.ruined_city(source.at)? {
+            ruined_city_disruption
+        } else {
+            0
+        };
+        let disruption =
+            source_seed_disruption(phase_disruption, source_disruption, city_disruption)?;
+        if source.source_kind == SourceKind::Ship {
+            seeds.extend(
+                ship_landings(source.at)?
+                    .into_iter()
+                    .map(|at| SupplySourceSeed {
+                        at,
+                        label: SupplyLabel::start(0, disruption),
+                        kind: SourceKind::Ship,
+                    }),
+            );
+        } else {
+            seeds.push(SupplySourceSeed {
+                at: source.at,
+                label: SupplyLabel::start(source_range, disruption),
+                kind: source.source_kind,
+            });
+        }
+    }
+    Ok(seeds)
+}
+
+#[cfg(test)]
+fn direct_supply_source_seeds(
+    state: &GameState,
+    phase: usize,
+    phase_value: u8,
+    source_range: u32,
+    ruined_city_disruption: u32,
+) -> Result<Vec<SupplySourceSeed>, SimulationError> {
+    supply_source_seeds(
+        state,
+        phase,
+        phase_value,
+        source_range,
+        ruined_city_disruption,
+        |_| {
+            Err(SimulationError::NotImplemented(
+                "ship supply landing positions",
+            ))
+        },
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TrafficSupplyLabel {
+    pub(crate) disruption: u32,
+    pub(crate) distance: u32,
+}
+
+/// Propagate railway seeds over the typed topology. The caller supplies the
+/// rail-edge disruption and river/bridge passability for each directed step.
+/// Roots are settled before any frontier node, as in legacy `calculate_route`.
+fn propagate_rail_supply(
+    state: &GameState,
+    phase: usize,
+    topology: &CsrTopology,
+    seeds: &[SupplySourceSeed],
+    rail_edge_cost: impl Fn(HexId, HexId, HexEdge) -> Result<Option<u32>, LogisticsError>,
+) -> Result<BTreeMap<HexId, TrafficSupplyLabel>, SimulationError> {
+    let faction = state
+        .turn_sequence
+        .get(phase)
+        .ok_or(SimulationError::InvariantViolation {
+            reason: "supply phase is not in the battle",
+        })?;
+    let mut settled = BTreeMap::new();
+    let mut frontier = BinaryHeap::new();
+    let mut pending = BTreeMap::new();
+    let mut enqueue_neighbors = |at,
+                                 label: TrafficSupplyLabel,
+                                 settled: &BTreeMap<HexId, TrafficSupplyLabel>,
+                                 frontier: &mut BinaryHeap<Reverse<(u32, u32, HexId)>>|
+     -> Result<(), LogisticsError> {
+        let neighbors = topology
+            .neighbors(at)
+            .ok_or(LogisticsError::InvalidNetwork {
+                reason: "rail supply position is outside the topology",
+            })?;
+        for (to, edge) in neighbors {
+            if settled.contains_key(&to) || !state.playable_hexes.contains(&to) {
+                continue;
+            }
+            let owner =
+                state
+                    .ownership
+                    .hex_owner
+                    .get(&to)
+                    .ok_or(LogisticsError::InvalidNetwork {
+                        reason: "rail destination ownership is unknown",
+                    })?;
+            if owner.as_ref() != Some(faction) {
+                continue;
+            }
+            match state.map().land_sea(to) {
+                Some(uoc_spatial::LandSea::Land) => {}
+                Some(uoc_spatial::LandSea::Sea) => continue,
+                None => {
+                    return Err(LogisticsError::InvalidNetwork {
+                        reason: "rail destination land or sea classification is unknown",
+                    });
+                }
+            }
+            if let Some(cost) = rail_edge_cost(at, to, edge)? {
+                let (disruption, distance) =
+                    advance_rail_label(label.disruption, label.distance, cost)?;
+                let candidate = (disruption, distance);
+                let best = pending.entry(to).or_insert((u32::MAX, u32::MAX));
+                if candidate < *best {
+                    *best = candidate;
+                    frontier.push(Reverse((disruption, distance, to)));
+                }
+            }
+        }
+        Ok(())
+    };
+
+    for seed in seeds.iter().filter(|seed| seed.on_rail()) {
+        let label = TrafficSupplyLabel {
+            disruption: seed.label.disruption.0,
+            distance: 0,
+        };
+        if settled.insert(seed.at, label).is_some() {
+            return Err(LogisticsError::InvalidNetwork {
+                reason: "multiple rail supply seeds at the same position",
+            }
+            .into());
+        }
+    }
+    for (&at, &label) in &settled {
+        enqueue_neighbors(at, label, &settled, &mut frontier)?;
+    }
+    while let Some(Reverse((disruption, distance, at))) = frontier.pop() {
+        if let Entry::Vacant(entry) = settled.entry(at) {
+            let label = TrafficSupplyLabel {
+                disruption,
+                distance,
+            };
+            entry.insert(label);
+            enqueue_neighbors(at, label, &settled, &mut frontier)?;
+        }
+    }
+    settled.retain(|hex, _| state.playable_hexes.contains(hex));
+    Ok(settled)
+}
 
 /// Per-cell weather is authoritative only when explicitly present.
 fn supply_weather(state: &GameState, at: HexId) -> Result<Weather, LogisticsError> {
@@ -120,6 +383,478 @@ pub(crate) struct BattleEdgePolicy<'a> {
     pub table: &'a TerrainSupplyTable,
     pub config: &'a SupplyConfig,
     pub infrastructure: &'a dyn SupplyInfrastructure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HubConnection {
+    Direct {
+        at: HexId,
+        seed: SupplyLabel,
+    },
+    Road {
+        at: HexId,
+        seed: SupplyLabel,
+        distance: u32,
+    },
+    Disconnected,
+}
+
+pub(crate) struct HubSupplyNetwork {
+    pub(crate) hubs: BTreeMap<SupplyHubId, HubConnection>,
+    pub(crate) rail: BTreeMap<HexId, TrafficSupplyLabel>,
+    pub(crate) road: BTreeMap<HexId, TrafficSupplyLabel>,
+    sources: Vec<SupplySourceSeed>,
+}
+
+impl HubSupplyNetwork {
+    /// Legacy router `_calc_field` seeds, before the supply-field search.
+    pub(crate) fn field_seeds(&self, source_range: u32) -> Vec<(HexId, SupplyLabel)> {
+        let mut seeds = Vec::new();
+        if source_range != 0 {
+            seeds.extend(
+                self.rail
+                    .iter()
+                    .map(|(&at, rail)| (at, SupplyLabel::start(source_range, rail.disruption))),
+            );
+            let source_hexes: BTreeSet<_> = self.sources.iter().map(|source| source.at).collect();
+            seeds.extend(
+                self.road
+                    .iter()
+                    .filter(|(at, _)| !source_hexes.contains(*at))
+                    .map(|(&at, road)| (at, SupplyLabel::start(0, road.disruption))),
+            );
+        }
+        seeds.extend(
+            self.sources
+                .iter()
+                .filter(|source| !source.on_rail())
+                .map(|source| (source.at, source.label)),
+        );
+        seeds.extend(self.hubs.values().filter_map(|hub| match *hub {
+            HubConnection::Direct { at, seed } | HubConnection::Road { at, seed, .. } => {
+                Some((at, seed))
+            }
+            HubConnection::Disconnected => None,
+        }));
+        seeds
+    }
+}
+
+pub(crate) struct BattleSupplyField {
+    pub(crate) network: HubSupplyNetwork,
+    pub(crate) cells: BTreeMap<HexId, SupplyFieldValue>,
+}
+
+impl BattleEdgePolicy<'_> {
+    /// Build the traffic network and supply field against the same immutable battle state.
+    /// Roots remain eligible at their declared positions. Only traversed destinations
+    /// pass the faction, playability and terrain checks.
+    pub(crate) fn compute_supply_field(
+        &self,
+        phase: usize,
+        topology: &CsrTopology,
+        phase_supply_value: u8,
+        max_candidates: usize,
+    ) -> Result<BattleSupplyField, SimulationError> {
+        let faction =
+            *self
+                .state
+                .turn_sequence
+                .get(phase)
+                .ok_or(SimulationError::InvariantViolation {
+                    reason: "supply phase is not in the battle",
+                })?;
+        let network = self.hub_supply_network(phase, topology, phase_supply_value)?;
+        let seeds = network.field_seeds(self.config.supply_source_mp);
+        let cells =
+            search_controlled_supply(self.state, faction, topology, &seeds, self, max_candidates)?;
+        Ok(BattleSupplyField { network, cells })
+    }
+
+    /// Live rail propagation with the legacy base-network crossing rules.
+    pub(crate) fn rail_supply(
+        &self,
+        phase: usize,
+        topology: &CsrTopology,
+        seeds: &[SupplySourceSeed],
+    ) -> Result<BTreeMap<HexId, TrafficSupplyLabel>, SimulationError> {
+        propagate_rail_supply(self.state, phase, topology, seeds, |from, to, edge| {
+            self.rail_edge_cost(from, to, edge)
+        })
+    }
+
+    /// Resolve eligible hubs against the base traffic network.
+    pub(crate) fn hub_supply_network(
+        &self,
+        phase: usize,
+        topology: &CsrTopology,
+        phase_supply_value: u8,
+    ) -> Result<HubSupplyNetwork, SimulationError> {
+        let faction =
+            self.state
+                .turn_sequence
+                .get(phase)
+                .ok_or(SimulationError::InvariantViolation {
+                    reason: "supply phase is not in the battle",
+                })?;
+        if !self.state.supply_hubs_complete {
+            return Err(LogisticsError::InvalidNetwork {
+                reason: "supply hub inventory is unknown",
+            }
+            .into());
+        }
+        let seeds = supply_source_seeds(
+            self.state,
+            phase,
+            phase_supply_value,
+            self.config.supply_source_mp,
+            self.config.supply_disruption_destroyed_city,
+            |at| {
+                self.ship_supply_landings(topology, phase, at)
+                    .map_err(SimulationError::from)
+            },
+        )?;
+        let rail = self.rail_supply(phase, topology, &seeds)?;
+        let mut road_connections: BTreeMap<_, _> = rail
+            .iter()
+            .map(|(&at, label)| (at, label.disruption))
+            .collect();
+        road_connections.extend(
+            seeds
+                .iter()
+                .filter(|seed| seed.connects_road())
+                .map(|seed| (seed.at, seed.label.disruption.0)),
+        );
+
+        let mut connections = BTreeMap::new();
+        let mut road = BTreeMap::new();
+        for hub in self
+            .state
+            .supply_hubs()
+            .values()
+            .filter(|hub| &hub.faction == faction)
+        {
+            let owner = self.state.ownership.hex_owner.get(&hub.at).ok_or(
+                LogisticsError::InvalidNetwork {
+                    reason: "supply hub ownership is unknown",
+                },
+            )?;
+            if owner.as_ref() != Some(faction) {
+                continue;
+            }
+            let (upstream, road_distance) = if let Some(&disruption) = road_connections.get(&hub.at)
+            {
+                (disruption, None)
+            } else if let Some((disruption, distance)) = self.road_connection(
+                topology,
+                hub.at,
+                *faction,
+                &road_connections,
+                &rail,
+                &mut road,
+            )? {
+                (
+                    road_upstream_disruption(
+                        disruption,
+                        self.config.supply_disruption_upstream_truck,
+                    )?,
+                    Some(distance),
+                )
+            } else {
+                connections.insert(hub.id, HubConnection::Disconnected);
+                continue;
+            };
+            let range = u32::try_from(hub.trucks)
+                .ok()
+                .and_then(|trucks| self.config.hub_range(trucks))
+                .ok_or(LogisticsError::InvalidNetwork {
+                    reason: "invalid supply hub truck count",
+                })?;
+            let hub_disruption =
+                SupplyDeficit::from_value(hub.value).ok_or(LogisticsError::InvalidNetwork {
+                    reason: "invalid supply hub value",
+                })?;
+            let disruption = hub_seed_disruption(upstream, hub_disruption)?;
+            let seed = SupplyLabel::start(range, disruption);
+            let connection = match road_distance {
+                Some(distance) => HubConnection::Road {
+                    at: hub.at,
+                    seed,
+                    distance,
+                },
+                None => HubConnection::Direct { at: hub.at, seed },
+            };
+            connections.insert(hub.id, connection);
+        }
+        Ok(HubSupplyNetwork {
+            hubs: connections,
+            rail,
+            road,
+            sources: seeds,
+        })
+    }
+
+    /// Water-only expansion can end at land. Both the active game phase and
+    /// the router phase must own the landing, so off-phase ship queries are empty.
+    fn ship_supply_landings(
+        &self,
+        topology: &CsrTopology,
+        phase: usize,
+        source: HexId,
+    ) -> Result<Vec<HexId>, LogisticsError> {
+        use uoc_spatial::LandSea;
+
+        let turn = self.state.turn();
+        let range = self.config.supply_ship_distance;
+        if phase != turn.phase_index || range == 0 {
+            return Ok(Vec::new());
+        }
+        // VectorMap.is_uv_sea reads the resolved terrain code directly.
+        let classification = |at| {
+            let code =
+                self.terrain
+                    .resolved_code_at(at)
+                    .map_err(|_| LogisticsError::InvalidNetwork {
+                        reason: "ship supply terrain coordinate is invalid",
+                    })?;
+            let properties = self
+                .table
+                .properties(code)
+                .ok_or(LogisticsError::InvalidNetwork {
+                    reason: "ship supply terrain classification is unknown",
+                })?;
+            Ok::<_, LogisticsError>(if properties.sea {
+                LandSea::Sea
+            } else {
+                LandSea::Land
+            })
+        };
+        let neighbors = |at| {
+            topology
+                .neighbors(at)
+                .ok_or(LogisticsError::InvalidNetwork {
+                    reason: "ship supply position is outside the topology",
+                })
+        };
+        if classification(source)? != LandSea::Sea {
+            return Ok(Vec::new());
+        }
+        let mut pending = VecDeque::from([(source, 0)]);
+        let mut sea = BTreeSet::from([source]);
+        let mut land = BTreeSet::new();
+        while let Some((at, distance)) = pending.pop_front() {
+            let Some(next_distance) = next_bounded_distance(distance, range) else {
+                continue;
+            };
+            for (to, _) in neighbors(at)? {
+                match classification(to)? {
+                    LandSea::Sea if sea.insert(to) => pending.push_back((to, next_distance)),
+                    LandSea::Land => {
+                        land.insert(to);
+                    }
+                    LandSea::Sea => {}
+                }
+            }
+        }
+        let mut landings = Vec::new();
+        for at in land {
+            let owner =
+                self.state
+                    .ownership
+                    .hex_owner
+                    .get(&at)
+                    .ok_or(LogisticsError::InvalidNetwork {
+                        reason: "ship landing ownership is unknown",
+                    })?;
+            if *owner != Some(turn.active_faction) {
+                continue;
+            }
+            for (adjacent, _) in neighbors(at)? {
+                if !sea.contains(&adjacent) {
+                    continue;
+                }
+                let beach = self
+                    .vectors
+                    .beach_between(adjacent, at)
+                    .map_err(|_| LogisticsError::InvalidNetwork {
+                        reason: "ship landing beach lookup failed",
+                    })?
+                    .ok_or(LogisticsError::InvalidNetwork {
+                        reason: "ship landing beach layer is unknown",
+                    })?;
+                if beach {
+                    landings.push(at);
+                    break;
+                }
+            }
+        }
+        Ok(landings)
+    }
+
+    /// Select endpoints whose shortest route does not first pass another endpoint.
+    /// Visit each distance layer in legacy UV order, so ties choose the same parent.
+    fn road_connection(
+        &self,
+        topology: &CsrTopology,
+        start: HexId,
+        faction: FactionId,
+        connections: &BTreeMap<HexId, u32>,
+        rail: &BTreeMap<HexId, TrafficSupplyLabel>,
+        road: &mut BTreeMap<HexId, TrafficSupplyLabel>,
+    ) -> Result<Option<(u32, u32)>, LogisticsError> {
+        let mut predecessors = BTreeMap::from([(start, start)]);
+        let mut frontier = BTreeMap::from([((0, 0), (start, false))]);
+        let mut best_disruption = None::<u32>;
+        let mut shortest_distance = None;
+        for distance in 0..self.config.supply_hub_road_connection {
+            let mut next = BTreeMap::new();
+            for (_, (from, crossed_connection)) in frontier {
+                // one_uplayable admits a non-playable destination but never expands it.
+                if !self.state.playable_hexes.contains(&from) {
+                    continue;
+                }
+                let neighbors = topology
+                    .neighbors(from)
+                    .ok_or(LogisticsError::InvalidNetwork {
+                        reason: "hub road position is outside the topology",
+                    })?;
+                for (to, edge) in neighbors {
+                    if predecessors.contains_key(&to)
+                        || !self.road_connection_step(from, to, edge, faction)?
+                    {
+                        continue;
+                    }
+                    predecessors.insert(to, from);
+                    let endpoint = connections.get(&to).copied();
+                    if !crossed_connection {
+                        if let Some(disruption) = endpoint {
+                            best_disruption = Some(
+                                best_disruption.map_or(disruption, |best| best.min(disruption)),
+                            );
+                            shortest_distance.get_or_insert(next_road_distance(distance)?);
+                            let mut distance_from_connection =
+                                rail.get(&to).map_or(0, |entry| entry.distance);
+                            let mut at = from;
+                            while at != start {
+                                distance_from_connection =
+                                    next_road_distance(distance_from_connection)?;
+                                let label = TrafficSupplyLabel {
+                                    disruption,
+                                    distance: distance_from_connection,
+                                };
+                                road.entry(at)
+                                    .and_modify(|prior| {
+                                        (prior.disruption, prior.distance) = merge_road_metrics(
+                                            (prior.disruption, prior.distance),
+                                            (label.disruption, label.distance),
+                                        );
+                                    })
+                                    .or_insert(label);
+                                at = *predecessors.get(&at).ok_or(
+                                    LogisticsError::InvalidNetwork {
+                                        reason: "hub road path is missing a predecessor",
+                                    },
+                                )?;
+                            }
+                        }
+                    }
+                    let uv =
+                        self.terrain
+                            .grid()
+                            .uv(to)
+                            .map_err(|_| LogisticsError::InvalidNetwork {
+                                reason: "hub road position is outside the terrain grid",
+                            })?;
+                    next.insert((uv.u, uv.v), (to, crossed_connection || endpoint.is_some()));
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        Ok(best_disruption.zip(shortest_distance))
+    }
+
+    fn road_connection_step(
+        &self,
+        from: HexId,
+        to: HexId,
+        edge: HexEdge,
+        faction: FactionId,
+    ) -> Result<bool, LogisticsError> {
+        let owner =
+            self.state
+                .ownership
+                .hex_owner
+                .get(&to)
+                .ok_or(LogisticsError::InvalidNetwork {
+                    reason: "hub road destination ownership is unknown",
+                })?;
+        if owner.is_some() && *owner != Some(faction) {
+            return Ok(false);
+        }
+        match self.state.map().land_sea(to) {
+            Some(uoc_spatial::LandSea::Land) => {}
+            Some(uoc_spatial::LandSea::Sea) => return Ok(false),
+            None => {
+                return Err(LogisticsError::InvalidNetwork {
+                    reason: "hub road destination land or sea classification is unknown",
+                });
+            }
+        }
+        let samples = self
+            .vectors
+            .edge(from, to)
+            .map_err(|_| LogisticsError::InvalidNetwork {
+                reason: "hub road vector edge lookup failed",
+            })?;
+        let (barrier, traffic) = static_edge_features(samples)?;
+        if traffic == uoc_logistics::supply_cost::Traffic::None {
+            return Ok(false);
+        }
+        if matches!(barrier, Barrier::MinorRiver | Barrier::MajorRiver) {
+            return Ok(self.infrastructure.bridge(edge)? != Bridge::None);
+        }
+        Ok(true)
+    }
+
+    fn rail_edge_cost(
+        &self,
+        from: HexId,
+        to: HexId,
+        edge: HexEdge,
+    ) -> Result<Option<u32>, LogisticsError> {
+        let samples = self
+            .vectors
+            .edge(from, to)
+            .map_err(|_| LogisticsError::InvalidNetwork {
+                reason: "rail vector edge lookup failed",
+            })?;
+        if samples.rail.line_id == 0 {
+            return Ok(None);
+        }
+        let bridge_disruption = match samples.river.kind {
+            // The traffic router ignores both wadi and ridge codes.
+            0 | 3 | 5 => 0,
+            river @ (1 | 2 | 4 | 6) => match self.infrastructure.bridge(edge)? {
+                Bridge::None if river != 6 => return Ok(None),
+                Bridge::Pontoon if river == 2 => 12,
+                Bridge::Pontoon => 5,
+                Bridge::Permanent | Bridge::None => 0,
+            },
+            _ => return Err(LogisticsError::UnverifiedCostPolicy),
+        };
+        let city_disruption = if self.infrastructure.ruined_city(to)? {
+            self.config.supply_disruption_destroyed_city
+        } else {
+            0
+        };
+        Ok(Some(rail_edge_disruption(
+            city_disruption,
+            bridge_disruption,
+        )?))
+    }
 }
 
 impl SupplyStepPolicy for BattleEdgePolicy<'_> {
@@ -298,12 +1033,8 @@ pub(crate) fn search_controlled_supply(
         faction,
         complete_policy,
     };
-    Ok(search_supply_field(
-        topology,
-        seeds,
-        &policy,
-        max_candidates,
-    )?)
+    let result = search_certified_supply_field(topology, seeds, &policy, max_candidates)?;
+    Ok(result.field)
 }
 
 #[cfg(test)]
@@ -403,6 +1134,222 @@ mod tests {
         assert!(supply_blocking_stragglers(&state, at).is_err());
     }
     #[test]
+    fn phase_source_filter_checks_faction_control_and_ship_exception() {
+        use uoc_domain::SupplySourceId;
+        use uoc_scenario::supply_sources::InitialSupplySource;
+
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let own = scenario.turn_sequence[0];
+        let enemy = scenario.turn_sequence[1];
+        scenario.initial_ownership = BTreeMap::from([
+            (HexId(1), Some(own)),
+            (HexId(2), None),
+            (HexId(3), Some(enemy)),
+        ]);
+        scenario.initial_supply_sources = Some(vec![
+            (
+                SupplySourceId(1),
+                InitialSupplySource {
+                    at: HexId(1),
+                    faction: own,
+                    kind: SourceKind::Rail,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(12),
+                InitialSupplySource {
+                    at: HexId(2),
+                    faction: own,
+                    kind: SourceKind::Truck,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(3),
+                InitialSupplySource {
+                    at: HexId(3),
+                    faction: own,
+                    kind: SourceKind::Port,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(4),
+                InitialSupplySource {
+                    at: HexId(4),
+                    faction: own,
+                    kind: SourceKind::Ship,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(5),
+                InitialSupplySource {
+                    at: HexId(4),
+                    faction: enemy,
+                    kind: SourceKind::Air,
+                    value: 100,
+                },
+            ),
+            (
+                SupplySourceId(6),
+                InitialSupplySource {
+                    at: HexId(2),
+                    faction: own,
+                    kind: SourceKind::Air,
+                    value: 0,
+                },
+            ),
+        ]);
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        let ids = |state: &GameState, phase| {
+            active_supply_sources(state, phase).map(|sources| {
+                sources
+                    .into_iter()
+                    .map(|source| source.id.0)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(ids(&state, 0), Ok(vec![1, 12, 4, 6]));
+        assert_eq!(
+            router_supply_sources(&state, 0)
+                .unwrap()
+                .iter()
+                .map(|source| (source.at, source.id.0))
+                .collect::<Vec<_>>(),
+            [(HexId(1), 1), (HexId(2), 6), (HexId(4), 4)]
+        );
+        assert!(matches!(
+            ids(&state, 1),
+            Err(SimulationError::Logistics(LogisticsError::InvalidNetwork {
+                reason: "supply source ownership is unknown"
+            }))
+        ));
+        assert!(matches!(
+            ids(&state, 2),
+            Err(SimulationError::InvariantViolation { .. })
+        ));
+        state.ownership.hex_owner.insert(HexId(4), Some(enemy));
+        assert_eq!(ids(&state, 0), Ok(vec![1, 12, 4, 6]));
+        assert_eq!(ids(&state, 1), Ok(vec![5]));
+
+        scenario.initial_supply_sources = Some(Vec::new());
+        let empty = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        assert_eq!(ids(&empty, 0), Ok(vec![]));
+        scenario.initial_supply_sources = None;
+        let unknown = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        assert!(matches!(
+            ids(&unknown, 0),
+            Err(SimulationError::Logistics(LogisticsError::InvalidNetwork {
+                reason: "supply source inventory is unknown"
+            }))
+        ));
+    }
+
+    #[test]
+    fn direct_source_seeds_use_phase_source_and_city_disruption() {
+        use uoc_domain::SupplySourceId;
+        use uoc_scenario::{InitialMapObjects, supply_sources::InitialSupplySource};
+
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let faction = scenario.turn_sequence[0];
+        let cities = [HexId(1)]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        scenario.initial_map_objects = Some(InitialMapObjects {
+            cities: cities.clone(),
+            ruined_cities: cities,
+            ..Default::default()
+        });
+        let kinds = [
+            SourceKind::Rail,
+            SourceKind::Port,
+            SourceKind::Truck,
+            SourceKind::Air,
+        ];
+        scenario.initial_supply_sources = Some(
+            (1..=4)
+                .zip(kinds)
+                .map(|(id, kind)| {
+                    let at = HexId(id);
+                    scenario.initial_ownership.insert(at, None);
+                    (
+                        SupplySourceId(id),
+                        InitialSupplySource {
+                            at,
+                            faction,
+                            kind,
+                            value: 40,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        let seeds = direct_supply_source_seeds(&state, 0, 50, 2, 10).unwrap();
+        assert_eq!(
+            seeds,
+            [
+                (1, 120, SourceKind::Rail),
+                (2, 110, SourceKind::Port),
+                (3, 110, SourceKind::Truck),
+                (4, 110, SourceKind::Air),
+            ]
+            .map(|(id, disruption, kind)| SupplySourceSeed {
+                at: HexId(id),
+                label: SupplyLabel::start(2, disruption),
+                kind,
+            })
+        );
+        assert_eq!(
+            direct_supply_source_seeds(&state, 0, 50, 2, u32::MAX),
+            Err(SimulationError::Logistics(
+                LogisticsError::SupplyLabelOverflow
+            ))
+        );
+        assert_eq!(
+            direct_supply_source_seeds(&state, 0, 101, 2, 10),
+            Err(SimulationError::Logistics(LogisticsError::InvalidInput))
+        );
+        state
+            .supply_sources
+            .get_mut(&SupplySourceId(4))
+            .unwrap()
+            .source_kind = SourceKind::Ship;
+        assert_eq!(
+            direct_supply_source_seeds(&state, 0, 50, 2, 10),
+            Err(SimulationError::NotImplemented(
+                "ship supply landing positions"
+            ))
+        );
+        state.supply_sources.remove(&SupplySourceId(4));
+        state.map_object_baseline = None;
+        state
+            .supply_sources
+            .get_mut(&SupplySourceId(1))
+            .unwrap()
+            .value = -1;
+        assert_eq!(
+            direct_supply_source_seeds(&state, 0, 50, 2, 10),
+            Err(SimulationError::Logistics(LogisticsError::InvalidNetwork {
+                reason: "invalid supply source value",
+            }))
+        );
+        state
+            .supply_sources
+            .get_mut(&SupplySourceId(1))
+            .unwrap()
+            .value = 40;
+        assert_eq!(
+            direct_supply_source_seeds(&state, 0, 50, 2, 10),
+            Err(SimulationError::Logistics(LogisticsError::InvalidNetwork {
+                reason: "map objects are unknown",
+            }))
+        );
+    }
+
+    #[test]
     fn authoritative_ownership_and_playable_mask_gate_search() {
         let mut state = state();
         let topology = state.static_map.to_topology().unwrap();
@@ -417,6 +1364,12 @@ mod tests {
             .insert(HexId(4), Some(FactionId(1)));
         state.playable_hexes.remove(&HexId(4));
         let before = state.clone();
+        assert!(matches!(
+            search_controlled_supply(&state, FactionId(1), &topology, &seeds, &OpenLand, 0),
+            Err(SimulationError::Logistics(
+                LogisticsError::SupplySearchBudgetExceeded
+            ))
+        ));
         let field =
             search_controlled_supply(&state, FactionId(1), &topology, &seeds, &OpenLand, 20)
                 .unwrap();
@@ -487,11 +1440,60 @@ mod tests {
     #[test]
     #[ignore = "requires installed st_vith and Ardennes assets"]
     fn installed_st_vith_pontoon_reaches_supply() {
-        use uoc_spatial::legacy_grid::LegacyUvt;
-        let fixture =
-            installed_fixture("_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith");
+        use uoc_domain::SupplySourceId;
+        use uoc_scenario::supply_sources::SourceKind;
+        use uoc_spatial::legacy_grid::{LegacyUv, LegacyUvt};
+        let fixture = installed_fixture(
+            "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
+            true,
+        );
         let mut state = fixture.state;
         let grid = fixture.terrain.grid();
+        assert!(state.supply_sources_complete());
+        assert_eq!(state.supply_sources().len(), 11);
+        assert!(state.supply_hubs_complete);
+        assert_eq!(state.supply_hubs().len(), 5);
+        assert!(
+            state
+                .supply_hubs()
+                .values()
+                .all(|hub| hub.in_supply.is_none())
+        );
+        let axis_supply_value = state.battle_resources().phase_supply_values[&FactionId(2)];
+        assert_eq!(axis_supply_value, 70);
+        let truck = &state.supply_sources()[&SupplySourceId(7)];
+        assert_eq!(truck.at, grid.id(LegacyUv { u: 53, v: 59 }).unwrap());
+        assert_eq!(truck.faction, FactionId(2));
+        assert_eq!(truck.source_kind, SourceKind::Truck);
+        assert_eq!(truck.value, 100);
+        for (phase, ids) in [(0, &[4, 6, 7, 8][..]), (1, &[1, 9, 10, 11, 12, 13, 14][..])] {
+            assert_eq!(
+                router_supply_sources(&state, phase)
+                    .unwrap()
+                    .iter()
+                    .map(|source| source.id.0)
+                    .collect::<Vec<_>>(),
+                ids
+            );
+        }
+        let seeds = direct_supply_source_seeds(
+            &state,
+            0,
+            axis_supply_value,
+            fixture.config.supply_source_mp,
+            fixture.config.supply_disruption_destroyed_city,
+        )
+        .unwrap();
+        assert_eq!(seeds.len(), 4);
+        assert_eq!(
+            seeds.iter().find(|seed| seed.at == truck.at),
+            Some(&SupplySourceSeed {
+                at: truck.at,
+                label: SupplyLabel::start(1, 30),
+                kind: SourceKind::Truck,
+            })
+        );
+        assert_eq!(seeds.iter().filter(|seed| seed.on_rail()).count(), 3);
         let edge = |u, v, t| grid.edge_from_uvt(LegacyUvt { u, v, t }).unwrap();
         let infra = StateInfrastructure(&state);
         let pontoon = edge(47, 55, 2);
@@ -601,6 +1603,81 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "requires the installed Overlord scenario and Normandy map assets"]
+    fn installed_overlord_ship_supplies_owned_beach() {
+        use std::path::{Path, PathBuf};
+        use uoc_domain::SupplySourceId;
+        use uoc_spatial::{HexCoord, HexMap, TerrainCell, legacy_grid::LegacyUv};
+
+        let source = PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").unwrap());
+        let parquet = PathBuf::from(std::env::var_os("UOC_PARQUET_ROOT").unwrap());
+        let layers = uoc_scenario::scenario_rasters::ScenarioRasters::load(
+            &source,
+            &parquet,
+            Path::new("_packages/base/data/campaigns/west.usc/scenarios/overlord"),
+            &BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]),
+            1_000_000,
+        )
+        .unwrap();
+        let table =
+            TerrainSupplyTable::load(&source.join("_packages/base/config/terrain")).unwrap();
+        let config = SupplyConfig::load(&source.join("_packages/base/config/game.yml")).unwrap();
+        let grid = layers.terrain.grid();
+        let (width, height) = grid.shape();
+        let mut cells = BTreeMap::new();
+        for u in 0..width {
+            for v in 0..height {
+                let id = grid.id(LegacyUv { u, v }).unwrap();
+                cells.insert(
+                    id,
+                    TerrainCell {
+                        id,
+                        coord: HexCoord {
+                            u: u as i32,
+                            v: v as i32,
+                        },
+                        terrain_tag: String::new(),
+                        land_sea: layers.land_sea_at(&table, id).unwrap(),
+                        elevation: 0,
+                    },
+                );
+            }
+        }
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        scenario.turn_sequence = layers.turn_sequence.to_vec();
+        scenario.map = HexMap::from_parts(cells, BTreeMap::new()).unwrap();
+        scenario.initial_units.clear();
+        scenario.initial_fow.clear();
+        scenario.initial_supply_sources = Some(layers.load_supply_sources().unwrap());
+        layers.control.apply_to(&mut scenario).unwrap();
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+
+        let ship = state.supply_sources()[&SupplySourceId(7)].at;
+        let beach = grid.id(LegacyUv { u: 37, v: 29 }).unwrap();
+        assert_eq!(ship, grid.id(LegacyUv { u: 37, v: 28 }).unwrap());
+        assert_eq!(
+            layers.vectors.beach_between(ship, beach).unwrap(),
+            Some(true)
+        );
+        let topology = grid.topology().unwrap();
+        let landings = |state: &GameState, phase| {
+            let policy = BattleEdgePolicy {
+                state,
+                terrain: &layers.terrain,
+                vectors: &layers.vectors,
+                table: &table,
+                config: &config,
+                infrastructure: &StateInfrastructure(state),
+            };
+            policy.ship_supply_landings(&topology, phase, ship).unwrap()
+        };
+        assert!(landings(&state, 0).is_empty());
+        state.ownership.hex_owner.insert(beach, Some(FactionId(1)));
+        assert_eq!(landings(&state, 0), vec![beach]);
+        assert!(landings(&state, 1).is_empty());
+    }
+
     struct InstalledFixture {
         state: GameState,
         terrain: LegacyTerrainGrid,
@@ -610,7 +1687,7 @@ mod tests {
         config: SupplyConfig,
     }
 
-    fn installed_fixture(dir: &str) -> InstalledFixture {
+    fn installed_fixture(dir: &str, import_supply_sources: bool) -> InstalledFixture {
         use std::{
             collections::BTreeMap,
             path::{Path, PathBuf},
@@ -629,6 +1706,16 @@ mod tests {
             1_000_000,
         )
         .unwrap();
+        if import_supply_sources {
+            scenario.initial_supply_sources = Some(layers.load_supply_sources().unwrap());
+            scenario.initial_supply_hubs = Some(layers.load_supply_hubs().unwrap());
+            for (faction, supply) in layers.load_phase_supply().unwrap() {
+                scenario
+                    .initial_supply_values
+                    .insert(faction, supply.supply_value);
+                scenario.initial_truck_queues.insert(faction, supply.trucks);
+            }
+        }
         scenario.turn_sequence = layers.turn_sequence.to_vec();
         scenario.balance.base_num_turns = layers.base_num_turns.get();
         let grid = layers.terrain.grid();
@@ -720,7 +1807,7 @@ mod tests {
             table,
             costs,
             config,
-        } = installed_fixture(dir);
+        } = installed_fixture(dir, false);
         let grid = terrain.grid();
         let ruined = ruined_uv.map(|[u, v]| grid.id(LegacyUv { u, v }).unwrap());
         let cities = &state.map_object_baseline.as_ref().unwrap().cities;
