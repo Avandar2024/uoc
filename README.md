@@ -26,6 +26,8 @@ cargo fmt --all --check
 
 Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The production rules and the legacy scenario file import are still `NotImplemented`; the bootstrap only validates and materialises scheduler/entity data, and tests do not pretend otherwise.
 
+The [verified numerical kernel](docs/VERUS.md) is the Verus proof boundary.
+
 ## Legacy project information
 
 # v0.6 Action API Scaffold

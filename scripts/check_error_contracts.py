@@ -8,6 +8,10 @@ with (root/'Cargo.toml').open('rb') as f: w=tomllib.load(f)
 if w['workspace']['dependencies'].get('thiserror') != '2':
     errors.append('Workspace must use thiserror 2')
 for p in root.glob('crates/*'):
+    # The verified numerical kernel returns value outcomes. Its callers
+    # translate them to crate-specific errors at their existing boundaries.
+    if p.name == 'kernel':
+        continue
     if not (p/'src/error.rs').is_file():
         errors.append(f'{p.name} missing error.rs')
         continue

@@ -4,6 +4,8 @@
 //! NumPy terrain uses `terrain.item(uv)` (vector_map_base.py:359,389-396).
 //! The linear HexId assignment below is scaffold-owned, not a legacy identifier.
 
+use uoc_kernel::{index, neighbor, raster_edge};
+
 use crate::error::LegacyGridError;
 use crate::topology::CsrTopology;
 use std::io::{Read, Seek};
@@ -215,12 +217,8 @@ impl LegacyTerrainGrid {
 impl LegacyGrid {
     /// `max_cells` is a caller-supplied resource limit, not a game rule.
     pub fn new(width: usize, height: usize, max_cells: usize) -> Result<Self, LegacyGridError> {
-        let count = width
-            .checked_mul(height)
+        let count = index::cell_count(width, height, max_cells)
             .ok_or(LegacyGridError::InvalidDimensions)?;
-        if width == 0 || height == 0 || count > max_cells || u32::try_from(count - 1).is_err() {
-            return Err(LegacyGridError::InvalidDimensions);
-        }
         Ok(Self {
             width,
             height,
@@ -237,9 +235,7 @@ impl LegacyGrid {
             return Err(LegacyGridError::OutOfBounds);
         }
         let index =
-            uv.u.checked_mul(self.height)
-                .and_then(|n| n.checked_add(uv.v))
-                .ok_or(LegacyGridError::InvalidDimensions)?;
+            index::encode(uv.u, uv.v, self.height).ok_or(LegacyGridError::InvalidDimensions)?;
         Ok(HexId(
             u32::try_from(index).map_err(|_| LegacyGridError::InvalidDimensions)?,
         ))
@@ -250,26 +246,16 @@ impl LegacyGrid {
         if index >= self.count {
             return Err(LegacyGridError::OutOfBounds);
         }
-        Ok(LegacyUv {
-            u: index / self.height,
-            v: index % self.height,
-        })
+        let (u, v) = index::decode(index, self.height).ok_or(LegacyGridError::InvalidDimensions)?;
+        Ok(LegacyUv { u, v })
     }
 
     /// Six source-ordered neighbors; outside-grid positions are None.
     pub fn neighbors(self, id: HexId) -> Result<[Option<HexId>; 6], LegacyGridError> {
         let uv = self.uv(id)?;
-        let offsets = if uv.u % 2 == 0 {
-            [(0, -1), (1, -1), (1, 0), (0, 1), (-1, 0), (-1, -1)]
-        } else {
-            [(0, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)]
-        };
-        Ok(offsets.map(|(du, dv)| {
-            let next = LegacyUv {
-                u: uv.u.checked_add_signed(du)?,
-                v: uv.v.checked_add_signed(dv)?,
-            };
-            self.id(next).ok()
+        Ok(std::array::from_fn(|side| {
+            let (u, v) = neighbor::step(uv.u, uv.v, self.width, self.height, side)?;
+            self.id(LegacyUv { u, v }).ok()
         }))
     }
 
@@ -284,55 +270,22 @@ impl LegacyGrid {
             .iter()
             .position(|neighbor| *neighbor == Some(to))
             .ok_or(LegacyGridError::NonAdjacent)?;
-        let offsets = if uv.u % 2 == 0 {
-            [
-                (-1, -1, 0),
-                (0, 0, 2),
-                (0, 0, 1),
-                (-1, 0, 0),
-                (-1, 0, 2),
-                (-1, -1, 1),
-            ]
-        } else {
-            [
-                (-1, 0, 0),
-                (0, 0, 2),
-                (0, 0, 1),
-                (-1, 1, 0),
-                (-1, 1, 2),
-                (-1, 0, 1),
-            ]
-        };
-        let (du, dv, t) = offsets[side];
-        let u =
-            uv.u.checked_add_signed(du)
-                .ok_or(LegacyGridError::EdgeOutsideRaster)?;
-        let v =
-            uv.v.checked_add_signed(dv)
-                .ok_or(LegacyGridError::EdgeOutsideRaster)?;
-        if u >= self.width || v >= self.height {
-            return Err(LegacyGridError::EdgeOutsideRaster);
-        }
+        let (u, v, t) = raster_edge::encode(uv.u, uv.v, self.width, self.height, side)
+            .ok_or(LegacyGridError::EdgeOutsideRaster)?;
         Ok(LegacyUvt { u, v, t })
     }
 
     /// Inverse of `edge_uvt`, from decompiled_hexmap.py:124-132.
     pub fn edge_from_uvt(self, side: LegacyUvt) -> Result<HexEdge, LegacyGridError> {
-        let origin = self.id(LegacyUv {
+        self.id(LegacyUv {
             u: side.u,
             v: side.v,
         })?;
-        let neighbors = self.neighbors(origin)?;
-        let endpoints = match side.t {
-            0 => (neighbors[1], neighbors[2]),
-            1 => (Some(origin), neighbors[2]),
-            2 => (Some(origin), neighbors[1]),
-            _ => return Err(LegacyGridError::EdgeOutsideRaster),
-        };
-        match endpoints {
-            (Some(a), Some(b)) => HexEdge::new(a, b).ok_or(LegacyGridError::NonAdjacent),
-            _ => Err(LegacyGridError::EdgeOutsideRaster),
-        }
+        let ((u, v), (x, y)) = raster_edge::decode(side.u, side.v, self.width, self.height, side.t)
+            .ok_or(LegacyGridError::EdgeOutsideRaster)?;
+        let first = self.id(LegacyUv { u, v })?;
+        let second = self.id(LegacyUv { u: x, v: y })?;
+        HexEdge::new(first, second).ok_or(LegacyGridError::NonAdjacent)
     }
 
     /// Reads a matching raster without translating unknown/undefined cells.

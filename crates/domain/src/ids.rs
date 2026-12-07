@@ -1,4 +1,6 @@
 //! IDs identify logical objects, not Bevy entities. Recycling policy TBD.
+use uoc_kernel::endpoints;
+
 macro_rules! id_type {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,13 +27,9 @@ pub struct HexEdge {
 }
 impl HexEdge {
     pub fn new(a: HexId, b: HexId) -> Option<Self> {
-        if a == b {
-            None
-        } else {
-            Some(Self {
-                low: a.min(b),
-                high: a.max(b),
-            })
-        }
+        endpoints::ordered(a.0, b.0).map(|(low, high)| Self {
+            low: HexId(low),
+            high: HexId(high),
+        })
     }
 }

@@ -12,42 +12,80 @@
     };
   };
 
-  outputs = { nixpkgs, rust-overlay, ... }:
-    let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ rust-overlay.overlays.default ];
-      };
+  outputs = {
+    nixpkgs,
+    rust-overlay,
+    ...
+  }: let
+    system = "x86_64-linux";
+    pkgs = import nixpkgs {
+      inherit system;
+      overlays = [rust-overlay.overlays.default];
+    };
 
-      rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-        extensions = [ "rust-src" "rust-analyzer" "rustfmt" "clippy" ];
-      };
+    rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+      extensions = ["rust-src" "rust-analyzer" "rustfmt" "clippy"];
+    };
 
-      # Bevy's Linux native build/runtime libraries (Wayland + X11 fallback).
-      bevyLibs = with pkgs; [
-        alsa-lib
-        libudev-zero
-        vulkan-loader
-        libx11
-        libxcursor
-        libxi
-        libxrandr
-        libxkbcommon
-        wayland
+    # The production overlay predates Rust 1.100. Keep its selection unchanged.
+    proofPkgs = import nixpkgs {
+      inherit system;
+      overlays = [
+        (import (builtins.fetchTarball {
+          url = "https://codeload.github.com/oxalica/rust-overlay/tar.gz/3c1261f35bbe790053bfd44c4878ff968f70842e";
+          sha256 = "sha256-INKS/ZtvjXLYYer6IiYuZWTOlThOO5mYU5YprZkA4jc=";
+        }))
       ];
-    in
-    {
-      formatter.${system} = pkgs.alejandra;
+    };
+    proofRust = proofPkgs.rust-bin.stable."1.100.0".minimal;
+    verus = pkgs.stdenv.mkDerivation rec {
+      pname = "verus";
+      version = "0.2026.11.29.f823b28";
+      src = pkgs.fetchurl {
+        url = "https://github.com/verus-lang/verus/releases/download/release/${version}/verus-${version}-x86-linux.zip";
+        hash = "sha256-HLnsRrtoZ0pGaX8au1CyRx7ae9kWBMxfymFoIWeKyxY=";
+      };
+      nativeBuildInputs = [pkgs.unzip pkgs.autoPatchelfHook];
+      buildInputs = [proofRust pkgs.stdenv.cc.cc.lib];
+      dontStrip = true;
+      installPhase = ''
+        mkdir -p $out/libexec/verus $out/bin
+        cp -a . $out/libexec/verus/
+        for tool in cargo-verus verus; do
+          ln -s $out/libexec/verus/$tool $out/bin/$tool
+        done
+      '';
+    };
 
-      devShells.${system}.default = pkgs.mkShell {
+    # Bevy's Linux native build/runtime libraries (Wayland + X11 fallback).
+    bevyLibs = with pkgs; [
+      alsa-lib
+      libudev-zero
+      vulkan-loader
+      libx11
+      libxcursor
+      libxi
+      libxrandr
+      libxkbcommon
+      wayland
+    ];
+  in {
+    formatter.${system} = pkgs.alejandra;
+
+    devShells.${system} = {
+      verus = pkgs.mkShell {
+        packages = [verus proofRust pkgs.python3];
+        VERUS_USE_RUSTUP = "0";
+      };
+
+      default = pkgs.mkShell {
         packages = with pkgs; [
           rustToolchain
           clang
           wild
           pkg-config
           vulkan-tools
-          (python3.withPackages (ps: [ ps.numpy ps.polars ])) # asset conversion and checks
+          (python3.withPackages (ps: [ps.numpy ps.polars])) # asset conversion and checks
         ];
 
         buildInputs = bevyLibs;
@@ -60,4 +98,5 @@
         RUSTDOCFLAGS = "-A warnings";
       };
     };
+  };
 }

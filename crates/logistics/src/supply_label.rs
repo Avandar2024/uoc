@@ -3,6 +3,7 @@
 //! `state/decompiled_constants.py:21`. Cost selection and topology are separate.
 
 use crate::LogisticsError;
+use uoc_kernel::supply::{self as arithmetic, AdvanceOutcome, LabelValues};
 use uoc_numerics::scalar::{Disruption, MovementPoints};
 
 /// Special terminal edges retain separate names even though both require three
@@ -57,32 +58,20 @@ impl SupplyLabel {
     /// `None` means insufficient movement; errors mean the bounded Rust
     /// representation cannot hold a result. Neither mutates the input.
     pub fn advance(self, step: SupplyStep) -> Result<Option<Self>, LogisticsError> {
-        let spent = match step.movement {
-            SupplyMovementCost::Points(MovementPoints(cost)) => cost,
-            SupplyMovementCost::ExhaustA | SupplyMovementCost::ExhaustA3 => {
-                if self.remaining.0 < 3 {
-                    return Ok(None);
-                }
-                self.remaining.0
-            }
+        let point_cost = match step.movement {
+            SupplyMovementCost::Points(MovementPoints(points)) => Some(points),
+            SupplyMovementCost::ExhaustA | SupplyMovementCost::ExhaustA3 => None,
         };
-        if spent > self.remaining.0 {
-            return Ok(None);
+        match arithmetic::advance(self.values(), point_cost, step.disruption.0) {
+            AdvanceOutcome::InsufficientMovement => Ok(None),
+            AdvanceOutcome::Overflow => Err(LogisticsError::SupplyLabelOverflow),
+            AdvanceOutcome::Advanced(output) => Ok(Some(Self {
+                remaining: MovementPoints(output.remaining),
+                disruption: Disruption(output.disruption),
+                distance: output.distance,
+                route_length: output.route_length,
+            })),
         }
-        let distance = self
-            .distance
-            .checked_add(spent)
-            .ok_or(LogisticsError::SupplyLabelOverflow)?;
-        let route_length = self
-            .route_length
-            .checked_add(1)
-            .ok_or(LogisticsError::SupplyLabelOverflow)?;
-        Ok(Some(Self {
-            remaining: MovementPoints(self.remaining.0 - spent),
-            disruption: Disruption(self.disruption.0.saturating_add(step.disruption.0).min(100)),
-            distance,
-            route_length,
-        }))
     }
 
     /// Partial dominance, not a lexicographic total order.
@@ -93,7 +82,16 @@ impl SupplyLabel {
     /// Conservative dominance for field projection: keep candidates that may
     /// win the distance tie-break, including after disruption reaches its cap.
     pub fn dominates_for_field(self, other: Self) -> bool {
-        self.dominates_or_equals(other) && self.distance >= other.distance
+        arithmetic::dominates_for_field(self.values(), other.values())
+    }
+
+    fn values(self) -> LabelValues {
+        LabelValues {
+            remaining: self.remaining.0,
+            disruption: self.disruption.0,
+            distance: self.distance,
+            route_length: self.route_length,
+        }
     }
 }
 

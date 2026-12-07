@@ -6,5 +6,6 @@ license.workspace = true
 
 
 [dependencies]
+uoc-kernel.workspace = true
 
 thiserror.workspace = true

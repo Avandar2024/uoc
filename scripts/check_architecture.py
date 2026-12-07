@@ -8,9 +8,9 @@ from pathlib import Path
 import sys, tomllib
 root=Path(__file__).resolve().parents[1]
 allowed={
- 'domain':set(), 'observation':{'domain'}, 'numerics':{'parquet','ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
- 'spatial':{'domain','numerics'}, 'scenario':{'domain','spatial','serde','serde_yaml_ng'},
- 'logistics':{'domain','spatial','numerics'},
+ 'kernel':{'vstd'}, 'domain':{'kernel'}, 'observation':{'domain'}, 'numerics':{'parquet','ndarray','ndarray-npy','nalgebra','faer','differential-dataflow','timely'},
+ 'spatial':{'domain','kernel','numerics'}, 'scenario':{'domain','spatial','serde','serde_yaml_ng'},
+ 'logistics':{'domain','kernel','spatial','numerics'},
  'simulation':{'domain','observation','spatial','scenario','logistics'},
  'campaign':{'domain','scenario'},
  'planning':{'domain','observation','numerics'},
@@ -40,6 +40,12 @@ for name,permitted in allowed.items():
  if name not in {'presentation','runtime','rendering','interface','editor'} and 'bevy' in actual:
   errors.append(f'pure crate {name} depends on Bevy')
 with (root/'Cargo.toml').open('rb') as f: workspace=tomllib.load(f)
+with (root/'crates/kernel/Cargo.toml').open('rb') as f: kernel=tomllib.load(f)
+if (set(kernel.get('dependencies', {})) != {'vstd'}
+    or not kernel['dependencies']['vstd'].get('optional')
+    or kernel.get('features') != {'verus': ['dep:vstd']}
+    or kernel['package'].get('metadata', {}).get('verus', {}).get('verify') is not True):
+ errors.append('kernel must verify its library and depend only on optional vstd')
 for member in workspace['workspace']['members']:
  if not (root/member/'Cargo.toml').exists():errors.append(f'missing member {member}')
 # Stop the formerly public authority / raw mutations from accidentally returning.

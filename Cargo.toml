@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/domain", "crates/observation", "crates/numerics", "crates/spatial", "crates/scenario", "crates/logistics",
+  "crates/kernel", "crates/domain", "crates/observation", "crates/numerics", "crates/spatial", "crates/scenario", "crates/logistics",
   "crates/simulation", "crates/campaign", "crates/planning", "crates/persistence",
   "crates/presentation", "crates/runtime", "crates/rendering", "crates/interface", "crates/editor",
   "apps/game", "apps/map-editor", "apps/sim-cli", "apps/ai-benchmark",
@@ -30,6 +30,7 @@ faer = { version = "=0.24.4", default-features = false }
 # Optional incremental computation, contained within uoc-numerics.
 differential-dataflow = "=0.26.1"
 timely = "=0.32.0"
+uoc-kernel = { path = "crates/kernel" }
 uoc-domain = { path = "crates/domain" }
 uoc-observation = { path = "crates/observation" }
 uoc-numerics = { path = "crates/numerics" }

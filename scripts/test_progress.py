@@ -128,11 +128,22 @@ def main() -> int:
         parser.error("heartbeat must be >=1 and timeout must be >=0")
     steps = list(STATIC)
     if args.mode == "verus":
-        verus = os.environ.get("VERUS", "verus")
-        if shutil.which(verus) is None:
-            print("[ERROR] Verus not found; install it or set VERUS to its executable", file=sys.stderr)
+        # `cargo-verus` is the official Cargo integration; accepting a plain
+        # `verus` binary here would bypass verification of the complete locked kernel crate.
+        if shutil.which("cargo") is None or shutil.which("cargo-verus") is None:
+            print(
+                "[ERROR] Verus mode requires Cargo and the official cargo-verus "
+                "subcommand (see docs/VERUS.md).",
+                file=sys.stderr,
+            )
             return 127
-        steps.append([verus, "verification/hex_edge_model.rs"])
+        steps.append([
+            "cargo", "verus", "verify", "--locked",
+            "-p", "uoc-kernel", "--features", "verus",
+            "--target-dir", "target/verus",
+            "--fwd-verus-args-to", "roots",
+            "--", "--no-external-by-default", "--no-cheating",
+        ])
     elif args.mode == "parquet":
         steps.append([sys.executable, "scripts/test_npz_parquet.py"])
     elif args.mode != "static":
