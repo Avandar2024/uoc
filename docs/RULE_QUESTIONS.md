@@ -42,21 +42,19 @@
 - Confirm signed `set_trucks` deltas and source mapping of `fp_identifier`.
 - `SetTrucks` duplicate-position rejection follows
   `decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:113-116`;
-  UV-to-HexId identity and the failed `apply` at lines 155–157 remain UNVERIFIED.
-  Lines 121–128 support ordered ownership and withdrawal-position checks. A confirmed owned hub permits checking the next entry; an unresolved entry stops validation. Additions and batch effects remain unported.
+  UV-to-HexId identity remains UNVERIFIED. The damaged `apply` nesting was resolved by read-only bytecode inspection (see `docs/ACTION_CONTRACTS.md`). Existing-hub batch transfers with known withdrawal delay and proven direct-source additions are implemented; new sites and general routing remain open.
 - Truck reorganization requires a hub and owned location
   (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:62-71`).
   Deployment return at delay zero and playing return at delay one/two for
   stored supplied/unsupplied status are implemented from
   `decompiled_gamelike.py:606-617`. Populating that status and supply-router
-  recomputation remain UNVERIFIED in live turns. The scenario reader supports
+  recomputation remain UNVERIFIED in later live turns. For initial bootstrap `SimulationSession::from_scenario_with_supply_network` accepts explicitly selected map rasters, terrain table and effective constants, resolves active hubs against the traffic network and stores their flags before the session is returned. This is not a live connectivity query during withdrawal. The lightweight constructor does not have those route inputs. The scenario reader supports
   legacy hub declarations. A missing in-memory hub is only definitive when
   scenario input is explicitly complete.
 - Queue operations are implemented independently from
   `decompiled/uoc2/state/gamelike/decompiled_gamelike.py:588-633`. Bootstrap
   initializes a queue when scenario data provides it, and reorganization uses
-  that queue. Authoritative queue persistence and live-turn hub `in_supply`
-  updates remain open.
+  that queue. `SuppyHubReorg._changes` (supply_hubs.py:90–98) reports one truck for `phasing_faction` at current turn plus the increased slot index, independently of whether the last truck removed the hub. This is a trusted transition event, not a UI message. Authoritative queue persistence and live-turn hub `in_supply` updates remain open. `StartDeployment` and `StartTurn` both call `Game.set_supply_hubs_data` (game.py:1567–1571); the entity constructor default is not evidence of a supplied hub after either action.
 - Supply-node step and partial-dominance semantics are implemented from
   `decompiled/uoc2/state/game/decompiled_router_supply.py:96-116`; the full
   router, input costs, connectivity and multi-label search remain UNVERIFIED.

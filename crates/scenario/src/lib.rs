@@ -24,6 +24,7 @@ pub struct ScenarioDefinition {
     pub initial_fow: BTreeMap<FactionId, BTreeSet<HexId>>,
     pub deployment_enabled: BTreeMap<FactionId, bool>,
     pub initial_units: Vec<InitialUnit>,
+    pub initial_hqs: Vec<InitialHq>,
     /// None means not imported; Some(empty) explicitly describes no hubs.
     pub initial_supply_hubs: Option<Vec<InitialSupplyHub>>,
     /// Declarations in load order. None means they were not imported.
@@ -56,8 +57,31 @@ pub struct InitialSupplyHub {
     pub value: i32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitialHq {
+    pub id: uoc_domain::HqId,
+    pub faction: FactionId,
+    pub at: Option<HexId>,
+    pub supply: u8,
+    pub max_cp: i32,
+    pub cp: i32,
+    /// Selected motor-pool action branch: (current level, required level).
+    pub motor_pool_branch: Option<(u8, u8)>,
+    pub motor_pool_flag: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecoveryMovement {
+    Mountain,
+    Other,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialUnit {
+    /// Resolved from unit type movement, never inferred from its name.
+    pub recovery_movement: Option<RecoveryMovement>,
     pub legacy_id: UnitId,
+    pub hq: Option<uoc_domain::HqId>,
+    pub has_equipment: bool,
+    /// Any of no-retreat, rearguard, elastic defense at battle start.
+    pub has_defense_flag: bool,
     /// The initial faction is document data, not a guessed entity rule.
     pub faction: FactionId,
     pub type_name: String,
@@ -207,6 +231,20 @@ impl ScenarioDefinition {
                 return Err(ScenarioValidationError::UnknownSupplyHubHex(hub.id, hub.at));
             }
         }
+        let mut hq_ids = BTreeSet::new();
+        for hq in &self.initial_hqs {
+            if !factions.contains(&hq.faction) {
+                return Err(ScenarioValidationError::UnknownFaction(hq.faction));
+            }
+            if hq.id.0 == 0
+                || !hq_ids.insert(hq.id)
+                || hq.at.is_some_and(|at| !self.map.has_hex(at))
+                || hq.supply > 3
+                || !(0..=hq.max_cp).contains(&hq.cp)
+            {
+                return Err(ScenarioValidationError::InvalidHq(hq.id));
+            }
+        }
         let mut unit_ids = BTreeSet::new();
         for unit in &self.initial_units {
             if !unit_ids.insert(unit.legacy_id) {
@@ -282,8 +320,13 @@ mod validation_tests {
             initial_truck_queues: BTreeMap::new(),
             initial_supply_values: BTreeMap::new(),
             initial_map_objects: None,
+            initial_hqs: vec![],
             initial_units: vec![InitialUnit {
+                recovery_movement: None,
                 legacy_id: UnitId(1),
+                hq: None,
+                has_equipment: false,
+                has_defense_flag: false,
                 faction: FactionId(1),
                 type_name: "synthetic-infantry".into(),
                 at: HexId(1),

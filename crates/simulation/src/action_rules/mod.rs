@@ -9,4 +9,26 @@ pub(crate) mod infrastructure;
 pub(crate) mod lifecycle;
 pub(crate) mod logistics;
 pub(crate) mod movement;
+mod recovery;
 pub(crate) mod reinforcements;
+mod theater_asset;
+mod unit_supply;
+
+fn propose_patches(
+    state: &crate::GameState,
+    patches: Vec<crate::transition::StatePatch>,
+    events: Vec<uoc_domain::DomainEvent>,
+) -> Result<crate::rules::ProposedAction, crate::SimulationError> {
+    Ok(crate::rules::ProposedAction {
+        delta: crate::transition::StateDelta {
+            before_revision: state.revision(),
+            after_revision: state
+                .revision()
+                .checked_add(1)
+                .ok_or(crate::SimulationError::RevisionOverflow)?,
+            patches,
+        },
+        events,
+        history: crate::rules::HistoryEffect::Record,
+    })
+}

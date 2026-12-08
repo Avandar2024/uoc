@@ -10,8 +10,34 @@ pub enum RuleRejection {
     UnitIneligible,
     #[error("route is not legal")]
     IllegalRoute,
+    #[error("no hidden playable land in the recon area")]
+    InvalidReconPosition,
     #[error("insufficient action resources")]
     InsufficientResources,
+    #[error("HQ must be specified")]
+    MissingHqTarget,
+    #[error("target HQ does not exist")]
+    UnknownHq,
+    #[error("target HQ is not phasing")]
+    ForeignHq,
+    #[error("HQ action is unavailable at this branch level")]
+    HqActionUnavailable,
+    #[error("HQ cannot receive the motor pool flag")]
+    HqCannotMotorPool,
+    #[error("target HQ cannot refill command points")]
+    HqCannotRefill,
+    #[error("not a theater asset reward card")]
+    InvalidCardReward,
+    #[error("card has already been used")]
+    CardAlreadyUsed,
+    #[error("card meta type is not valid for this action")]
+    WrongCardMetaType,
+    #[error("no matching pending card reward")]
+    NoPendingReward,
+    #[error("no card at source position")]
+    NoCard,
+    #[error("destination card position is occupied")]
+    CardPositionOccupied,
     #[error("truck allocations contain a duplicate position")]
     DuplicateTruckPosition,
     #[error("truck allocation position is not owned by the active faction")]

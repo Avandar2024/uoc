@@ -1,6 +1,9 @@
 {
   description = "Rust + Bevy development environment for the UOC engine workspace";
 
+  # Mirror of cache.nixos.org; keep normal Nix signature verification.
+  nixConfig.extra-substituters = ["https://mirrors.ustc.edu.cn/nix-channels/store"];
+
   inputs = {
     # Same nixpkgs mirror as the NixOS host configuration.
     nixpkgs.url = "git+https://git.nju.edu.cn/nix-mirror/nixpkgs.git?ref=nixos-unstable";
@@ -74,6 +77,13 @@
       wayland
     ];
 
+    # Serialize linker invocations only; Cargo retains its normal job count.
+    queuedClang = pkgs.writeShellScript "uoc-queued-clang" ''
+      dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}/uoc-$UID}"
+      mkdir -p -m 700 "$dir" || exit 1
+      exec ${pkgs.util-linux}/bin/flock "$dir/uoc-link.lock" ${pkgs.clang}/bin/clang "$@"
+    '';
+
     devShell = toolchain: extra:
       pkgs.mkShell ({
           packages = with pkgs; [
@@ -81,6 +91,10 @@
             clang
             wild
             pkg-config
+            (writeShellScriptBin "cargo-cn" ''
+              exec ${toolchain}/bin/cargo --config 'source.crates-io.replace-with="rsproxy"' \
+                --config 'source.rsproxy.registry="sparse+https://rsproxy.cn/index/"' "$@"
+            '')
             vulkan-tools
             (python3.withPackages (ps: [ps.numpy ps.polars])) # asset conversion and checks
           ];
@@ -93,6 +107,7 @@
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-A warnings -C link-arg=-fuse-ld=wild";
           RUSTDOCFLAGS = "-A warnings";
+          # Use cargo-cn for a mirror-backed registry; plain cargo keeps its offline cache.
         }
         // extra);
   in {
@@ -105,6 +120,9 @@
       };
 
       default = devShell rustToolchain {};
+      queued = devShell rustToolchain {
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = queuedClang;
+      };
       cranelift = devShell craneliftRust {
         CARGO_UNSTABLE_CODEGEN_BACKEND = "true";
         CARGO_PROFILE_DEV_CODEGEN_BACKEND = "cranelift";

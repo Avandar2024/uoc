@@ -1,20 +1,26 @@
 //! Reversible, transactional patches. No gameplay rules are implemented here.
 use crate::SimulationError;
 use crate::state::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, btree_map::Entry};
 use uoc_domain::{
     AssetId, DomainEvent, FactionId, HexEdge, HexId, HqId, ObjectiveId, SupplyHubId,
     SupplySourceId, UnitId,
 };
 
-/// None is absence and Some is the full value; supports create/change/remove.
+mod resource_patch;
+pub(crate) use resource_patch::Change;
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Change<T> {
-    pub before: T,
-    pub after: T,
+pub(crate) enum AssetInventory {
+    PlayerCards,
+    Faction(FactionId),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatePatch {
+    TheaterAsset {
+        inventory: AssetInventory,
+        index: usize,
+        value: Change<TheaterAssetState>,
+    },
     Unit {
         id: UnitId,
         value: Change<Option<UnitState>>,
@@ -47,6 +53,10 @@ pub(crate) enum StatePatch {
         faction: FactionId,
         value: Change<Option<BTreeSet<HexId>>>,
     },
+    IntelPositions {
+        faction: FactionId,
+        value: Change<Option<BTreeSet<HexId>>>,
+    },
     IntelMarkers {
         faction: FactionId,
         value: Change<Option<BTreeSet<HexId>>>,
@@ -75,8 +85,40 @@ pub(crate) enum StatePatch {
         id: FactionId,
         value: Change<Option<FactionState>>,
     },
+    /// An append owns only its new slot, not the unchanged history prefix.
+    AppendRecord {
+        index: usize,
+        record: ActionRecord,
+    },
     ActionHistory(Change<Vec<ActionRecord>>),
     Weather(Change<WeatherState>),
+    MoveCard {
+        from: uoc_domain::CardPosition,
+        to: uoc_domain::CardPosition,
+        card: BattleDeckCard,
+    },
+    RemoveCard {
+        position: uoc_domain::CardPosition,
+        card: BattleDeckCard,
+    },
+    Prestige(Change<i64>),
+    CardBudget(Change<BattleCardBudget>),
+    HqCommandPoints {
+        id: HqId,
+        value: Change<i32>,
+    },
+    HqMotorPoolFlag {
+        id: HqId,
+        value: Change<bool>,
+    },
+    UnitMotorPool {
+        id: UnitId,
+        value: Change<Option<MotorPoolState>>,
+    },
+    HiddenDefense {
+        id: UnitId,
+        value: Change<bool>,
+    },
     BattleResources(Change<BattleResources>),
     Turn(Change<TurnState>),
     Rng(Change<DeterministicRandomState>),
@@ -120,232 +162,197 @@ impl Transition {
     }
 }
 
-fn patch_option<K: Ord + Copy, V: Clone + PartialEq>(
-    map: &mut std::collections::BTreeMap<K, V>,
-    id: K,
-    expected: &Option<V>,
-    replacement: &Option<V>,
-) -> Result<(), SimulationError> {
-    if map.get(&id).cloned() != *expected {
-        return Err(SimulationError::InvalidPatch("old value mismatch"));
-    }
-    match replacement {
-        Some(v) => {
-            map.insert(id, v.clone());
-        }
-        None => {
-            map.remove(&id);
-        }
-    }
-    Ok(())
-}
-fn patch_set<T: Ord + Copy>(
-    set: &mut BTreeSet<T>,
-    id: T,
-    expected: bool,
-    replacement: bool,
-) -> Result<(), SimulationError> {
-    if set.contains(&id) != expected {
-        return Err(SimulationError::InvalidPatch("set membership mismatch"));
-    }
-    if replacement {
-        set.insert(id);
-    } else {
-        set.remove(&id);
-    }
-    Ok(())
-}
 fn change_one(
     state: &mut GameState,
     change: &StatePatch,
     forward: bool,
 ) -> Result<(), SimulationError> {
     match change {
-        StatePatch::Unit { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.units, *id, a, b)
-        }
-        StatePatch::Hq { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.hqs, *id, a, b)
-        }
-        StatePatch::Objective { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.objectives, *id, a, b)
-        }
-        StatePatch::SupplyHub { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.supply_hubs, *id, a, b)
-        }
+        StatePatch::Unit { id, value } => value.entry(&mut state.units, *id, forward),
+        StatePatch::Hq { id, value } => value.entry(&mut state.hqs, *id, forward),
+        StatePatch::Objective { id, value } => value.entry(&mut state.objectives, *id, forward),
+        StatePatch::SupplyHub { id, value } => value.entry(&mut state.supply_hubs, *id, forward),
         StatePatch::SupplySource { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.supply_sources, *id, a, b)
+            value.entry(&mut state.supply_sources, *id, forward)
         }
-        StatePatch::Stragglers { hex, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.stragglers, *hex, a, b)
-        }
+        StatePatch::Stragglers { hex, value } => value.entry(&mut state.stragglers, *hex, forward),
         StatePatch::PrepositionedAsset { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.prepositioned_assets, *id, a, b)
+            value.entry(&mut state.prepositioned_assets, *id, forward)
         }
         StatePatch::HiddenHexes { faction, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.visibility.hidden_hexes, *faction, a, b)
+            value.entry(&mut state.visibility.hidden_hexes, *faction, forward)
+        }
+        StatePatch::IntelPositions { faction, value } => {
+            value.entry(&mut state.visibility.intel_positions, *faction, forward)
         }
         StatePatch::IntelMarkers { faction, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.visibility.intel_markers, *faction, a, b)
+            value.entry(&mut state.visibility.intel_markers, *faction, forward)
         }
         StatePatch::DestroyedBridge { edge, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_set(&mut state.infrastructure.destroyed_bridges, *edge, *a, *b)
+            value.membership(&mut state.infrastructure.destroyed_bridges, *edge, forward)
         }
         StatePatch::DestroyedHex { hex, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_set(&mut state.infrastructure.destroyed_hexes, *hex, *a, *b)
+            value.membership(&mut state.infrastructure.destroyed_hexes, *hex, forward)
         }
         StatePatch::PontoonBridge { edge, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.infrastructure.pontoon_bridges, *edge, a, b)
+            value.entry(&mut state.infrastructure.pontoon_bridges, *edge, forward)
         }
         StatePatch::RuinedCity { hex, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_set(&mut state.infrastructure.ruined_cities, *hex, *a, *b)
+            value.membership(&mut state.infrastructure.ruined_cities, *hex, forward)
         }
         StatePatch::Owner { hex, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.ownership.hex_owner, *hex, a, b)
+            value.entry(&mut state.ownership.hex_owner, *hex, forward)
         }
-        StatePatch::Faction { id, value } => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
+        StatePatch::Faction { id, value } => value.entry(&mut state.factions, *id, forward),
+        StatePatch::AppendRecord { index, record } => {
+            let history = &mut state.action_history;
+            if forward {
+                if history.len() != *index {
+                    return Err(SimulationError::InvalidPatch(
+                        "action history length mismatch",
+                    ));
+                }
+                history.push(record.clone());
             } else {
-                (&value.after, &value.before)
-            };
-            patch_option(&mut state.factions, *id, a, b)
-        }
-        StatePatch::ActionHistory(value) => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            if state.action_history != *a {
-                return Err(SimulationError::InvalidPatch("action history mismatch"));
+                if history.len().checked_sub(1) != Some(*index) || history.last() != Some(record) {
+                    return Err(SimulationError::InvalidPatch(
+                        "action history tail mismatch",
+                    ));
+                }
+                history.pop();
             }
-            state.action_history = b.clone();
             Ok(())
         }
+        StatePatch::ActionHistory(value) => value.replace(
+            &mut state.action_history,
+            forward,
+            "action history mismatch",
+        ),
         StatePatch::Weather(value) => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            if state.weather != *a {
-                return Err(SimulationError::InvalidPatch("weather mismatch"));
+            value.replace(&mut state.weather, forward, "weather mismatch")
+        }
+        StatePatch::MoveCard { from, to, card } => {
+            let deck = &mut state
+                .battle_resources
+                .cards
+                .as_mut()
+                .ok_or(SimulationError::InvalidPatch("missing deck"))?
+                .deck;
+            let (src, dst) = if forward { (from, to) } else { (to, from) };
+            // A vacant destination and an occupied source also prove the keys differ.
+            if deck.contains_key(dst) {
+                return Err(SimulationError::InvalidPatch("move card slot mismatch"));
             }
-            state.weather = b.clone();
+            let moved = match deck.entry(*src) {
+                Entry::Occupied(slot) if slot.get() == card => slot.remove(),
+                _ => return Err(SimulationError::InvalidPatch("move card slot mismatch")),
+            };
+            deck.insert(*dst, moved);
             Ok(())
         }
+        StatePatch::RemoveCard { position, card } => {
+            let deck = &mut state
+                .battle_resources
+                .cards
+                .as_mut()
+                .ok_or(SimulationError::InvalidPatch("missing deck"))?
+                .deck;
+            match (forward, deck.entry(*position)) {
+                (true, Entry::Occupied(slot)) if slot.get() == card => {
+                    slot.remove();
+                }
+                (true, _) => return Err(SimulationError::InvalidPatch("removed card mismatch")),
+                (false, Entry::Vacant(slot)) => {
+                    slot.insert(card.clone());
+                }
+                (false, Entry::Occupied(_)) => {
+                    return Err(SimulationError::InvalidPatch("removed card slot occupied"));
+                }
+            }
+            Ok(())
+        }
+        StatePatch::Prestige(value) => {
+            let prestige = &mut state
+                .battle_resources
+                .cards
+                .as_mut()
+                .ok_or(SimulationError::InvalidPatch("missing deck"))?
+                .prestige;
+            value.replace(prestige, forward, "prestige mismatch")
+        }
+        StatePatch::TheaterAsset {
+            inventory,
+            index,
+            value,
+        } => {
+            let resources = &mut state.battle_resources;
+            let slot = match inventory {
+                AssetInventory::PlayerCards => resources
+                    .cards
+                    .as_mut()
+                    .map(|cards| &mut cards.player_assets),
+                AssetInventory::Faction(faction) => resources.theater_assets.get_mut(faction),
+            }
+            .and_then(|entries| entries.get_mut(*index))
+            .ok_or(SimulationError::InvalidPatch("missing asset slot"))?;
+            value.replace(slot, forward, "theater asset mismatch")
+        }
+        StatePatch::CardBudget(value) => value.replace(
+            state
+                .battle_resources
+                .cards
+                .as_mut()
+                .ok_or(SimulationError::InvalidPatch("missing deck"))?,
+            forward,
+            "card budget mismatch",
+        ),
+        StatePatch::HqCommandPoints { id, value } => value.replace(
+            &mut state
+                .hqs
+                .get_mut(id)
+                .ok_or(SimulationError::InvalidPatch("missing HQ"))?
+                .command_points,
+            forward,
+            "HQ command points mismatch",
+        ),
+        StatePatch::HqMotorPoolFlag { id, value } => value.replace(
+            &mut state
+                .hqs
+                .get_mut(id)
+                .ok_or(SimulationError::InvalidPatch("missing HQ"))?
+                .motor_pool_flag,
+            forward,
+            "HQ motor pool mismatch",
+        ),
+        StatePatch::UnitMotorPool { id, value } => value.replace(
+            &mut state
+                .units
+                .get_mut(id)
+                .ok_or(SimulationError::InvalidPatch("missing unit"))?
+                .motor_pool,
+            forward,
+            "unit motor pool mismatch",
+        ),
+        StatePatch::HiddenDefense { id, value } => value.replace(
+            &mut state
+                .units
+                .get_mut(id)
+                .ok_or(SimulationError::InvalidPatch("missing unit"))?
+                .hidden_defense,
+            forward,
+            "hidden defense mismatch",
+        ),
         StatePatch::BattleResources(value) => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            if state.battle_resources != *a {
-                return Err(SimulationError::InvalidPatch("resources mismatch"));
-            }
-            state.battle_resources = b.clone();
-            Ok(())
+            value.replace(&mut state.battle_resources, forward, "resources mismatch")
         }
-        StatePatch::Turn(value) => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            if state.turn != *a {
-                return Err(SimulationError::InvalidPatch("turn mismatch"));
-            }
-            state.turn = b.clone();
-            Ok(())
-        }
-        StatePatch::Rng(value) => {
-            let (a, b) = if forward {
-                (&value.before, &value.after)
-            } else {
-                (&value.after, &value.before)
-            };
-            if state.rng != *a {
-                return Err(SimulationError::InvalidPatch("rng mismatch"));
-            }
-            state.rng = b.clone();
-            Ok(())
-        }
+        StatePatch::Turn(value) => value.replace(&mut state.turn, forward, "turn mismatch"),
+        StatePatch::Rng(value) => value.replace(&mut state.rng, forward, "rng mismatch"),
     }
 }
 
-/// Atomic despite a mixed patch sequence: apply on a private clone, commit only on success.
-/// This is a correctness baseline; the future journal implementation can remove the clone.
+/// `change_one` must check its precondition before mutating and change only the
+/// recorded field. The delta is therefore its own rollback log, including when
+/// several patches target the same field. Publish the revision only on success.
 pub(crate) fn apply_delta(
     state: &mut GameState,
     delta: &StateDelta,
@@ -359,12 +366,15 @@ pub(crate) fn apply_delta(
     if delta.before_revision.checked_add(1) != Some(delta.after_revision) {
         return Err(SimulationError::InvalidPatch("revision increment"));
     }
-    let mut candidate = state.clone();
-    for patch in &delta.patches {
-        change_one(&mut candidate, patch, true)?;
+    for (i, patch) in delta.patches.iter().enumerate() {
+        if let Err(err) = change_one(state, patch, true) {
+            for applied in delta.patches[..i].iter().rev() {
+                change_one(state, applied, false).expect("just-applied patch is reversible");
+            }
+            return Err(err);
+        }
     }
-    candidate.revision = delta.after_revision;
-    *state = candidate;
+    state.revision = delta.after_revision;
     Ok(())
 }
 pub(crate) fn undo_delta(state: &mut GameState, delta: &StateDelta) -> Result<(), SimulationError> {
@@ -377,12 +387,15 @@ pub(crate) fn undo_delta(state: &mut GameState, delta: &StateDelta) -> Result<()
     if delta.before_revision.checked_add(1) != Some(delta.after_revision) {
         return Err(SimulationError::InvalidPatch("revision increment"));
     }
-    let mut candidate = state.clone();
-    for patch in delta.patches.iter().rev() {
-        change_one(&mut candidate, patch, false)?;
+    for (i, patch) in delta.patches.iter().enumerate().rev() {
+        if let Err(err) = change_one(state, patch, false) {
+            for undone in &delta.patches[i + 1..] {
+                change_one(state, undone, true).expect("just-undone patch is replayable");
+            }
+            return Err(err);
+        }
     }
-    candidate.revision = delta.before_revision;
-    *state = candidate;
+    state.revision = delta.before_revision;
     Ok(())
 }
 #[cfg(test)]
@@ -474,6 +487,33 @@ mod tests {
         apply_delta(&mut state, &delta).unwrap();
         undo_delta(&mut state, &delta).unwrap();
         assert_eq!(state, original);
+    }
+    #[test]
+    fn failed_undo_replays_overlapping_suffix_in_order() {
+        let mut state = sample();
+        state.revision = 1;
+        let hex = HexId(7);
+        let owned = Some(Some(FactionId(1)));
+        state.ownership.hex_owner.insert(hex, Some(FactionId(1)));
+        let before = state.clone();
+        let owner = |before, after| StatePatch::Owner {
+            hex,
+            value: Change { before, after },
+        };
+        let delta = StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                owner(None, owned), // wrong: the suffix starts with an absent entry
+                owner(None, Some(None)),
+                owner(Some(None), owned),
+            ],
+        };
+        assert_eq!(
+            undo_delta(&mut state, &delta),
+            Err(SimulationError::InvalidPatch("old value mismatch"))
+        );
+        assert_eq!(state, before);
     }
     #[test]
     fn invalid_patch_is_atomic() {

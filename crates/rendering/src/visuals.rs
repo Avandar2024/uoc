@@ -104,7 +104,7 @@ pub(crate) fn synchronize_poses(
     layout: Res<crate::RenderSpatialLayout>,
     mut query: Query<
         (
-            &uoc_presentation::VisibleHex,
+            Ref<uoc_presentation::VisibleHex>,
             &mut RenderPose,
             Option<&mut Transform>,
             Option<&mut Visibility>,
@@ -113,20 +113,31 @@ pub(crate) fn synchronize_poses(
     >,
 ) {
     for (hex, mut pose, transform, visibility) in &mut query {
+        // Late mesh binding and external component edits also require a sync.
+        if !layout.is_changed()
+            && !hex.is_changed()
+            && !pose.is_changed()
+            && !transform.as_ref().is_some_and(|t| t.is_changed())
+            && !visibility.as_ref().is_some_and(|v| v.is_changed())
+        {
+            continue;
+        }
         match layout.position(hex.0) {
             Some(position) => {
-                *pose = RenderPose::Located(position);
+                pose.set_if_neq(RenderPose::Located(position));
                 if let Some(mut transform) = transform {
-                    transform.translation = position;
+                    if transform.translation != position {
+                        transform.translation = position;
+                    }
                 }
                 if let Some(mut visibility) = visibility {
-                    *visibility = Visibility::Visible;
+                    visibility.set_if_neq(Visibility::Visible);
                 }
             }
             None => {
-                *pose = RenderPose::Unresolved;
+                pose.set_if_neq(RenderPose::Unresolved);
                 if let Some(mut visibility) = visibility {
-                    *visibility = Visibility::Hidden;
+                    visibility.set_if_neq(Visibility::Hidden);
                 }
             }
         }
@@ -136,6 +147,55 @@ pub(crate) fn synchronize_poses(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_pose_keeps_change_tick_and_late_binding_syncs() {
+        use uoc_domain::{HexId, UnitId};
+        use uoc_presentation::{VisibleHex, VisibleKey};
+        let mut app = App::new();
+        app.insert_resource(
+            crate::RenderSpatialLayout::from_positions([(HexId(1), Vec3::X)]).unwrap(),
+        )
+        .add_systems(Update, synchronize_poses);
+        let id = app
+            .world_mut()
+            .spawn((
+                ProjectedObject(VisibleKey::OwnUnit(UnitId(1))),
+                VisibleHex(HexId(1)),
+                RenderPose::Unresolved,
+            ))
+            .id();
+        app.update();
+        let tick = app
+            .world()
+            .entity(id)
+            .get_ref::<RenderPose>()
+            .unwrap()
+            .last_changed();
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(id)
+                .get_ref::<RenderPose>()
+                .unwrap()
+                .last_changed(),
+            tick
+        );
+        app.world_mut()
+            .entity_mut(id)
+            .insert((Transform::IDENTITY, Visibility::Hidden));
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(id).unwrap().translation,
+            Vec3::X
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(id),
+            Some(&Visibility::Visible)
+        );
+        app.insert_resource(crate::RenderSpatialLayout::default());
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(id), Some(&Visibility::Hidden));
+    }
     #[test]
     fn visual_kind_uses_only_sanitized_fields() {
         assert_eq!(

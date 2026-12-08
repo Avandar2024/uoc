@@ -8,6 +8,8 @@ use uoc_spatial::error::TopologyError;
 /// These are data-consistency failures, NOT gameplay rule decisions.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ScenarioValidationError {
+    #[error("invalid or duplicate initial HQ {0:?}")]
+    InvalidHq(uoc_domain::HqId),
     #[error("scenario turn sequence is empty")]
     EmptyTurnSequence,
     #[error("scenario turn sequence has {0} factions; the source game is strictly two-phase")]

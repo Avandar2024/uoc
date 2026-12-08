@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Stateless supply routing inputs/results; simulation owns live supply objects.
 pub mod error;
+pub mod hq_area;
 pub mod supply_certificate;
 pub mod supply_cost;
 pub mod supply_frontier;

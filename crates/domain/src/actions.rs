@@ -245,7 +245,7 @@ pub enum GameAction {
     AddPendingCard {
         position: CardPosition,
         card_type: CardTypeTag,
-        unit_id: UnitId,
+        unit_id: Option<UnitId>,
     },
     PlayCard {
         position: CardPosition,

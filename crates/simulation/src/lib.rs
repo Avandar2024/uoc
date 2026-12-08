@@ -11,15 +11,22 @@ mod supply_search;
 mod transition;
 pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
 pub use state::{
-    BattleResources, DeterministicRandomState, FactionState, GameState, HqState, ObjectiveState,
-    StragglersState, SupplyHubState, SupplySourceState, TurnState, UnitState, WeatherKind,
+    AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard, BattleResources,
+    CardUnitRecord, ConferenceInventory, DeterministicRandomState, EmergencyHqInputs, FactionState,
+    GameState, HqActionTerms, HqState, ObjectiveState, PendingCardBudget, PendingCardInput,
+    RecoveryLoss, RecoveryQueue, SpecialistState, StoreItem, StoreOffer, StragglersState,
+    SupplyHubState, SupplySourceState, TheaterAssetState, TurnState, UnitState, WeatherKind,
     WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 
 pub use checkpoint::CommittedCheckpoint;
-pub use session::{IssuedCommand, PlayerSeat, SimulationSession};
+pub use session::{
+    InitialSupplyCondition, IssuedCommand, PlayerSeat, SimulationSession, SpecialistIndex,
+};
 
+#[cfg(test)]
+mod card_action_tests;
 #[cfg(test)]
 mod error_tests;
 #[cfg(test)]

@@ -90,14 +90,51 @@ pub(crate) fn deployment_end(
     })
 }
 
+// The wrapper decodes the identifier before looking up the unit. Only check
+// targets for canonical step identifiers that need no specialist catalog lookup.
+fn check_store_step_target(
+    state: &GameState,
+    id: UnitId,
+    fp: &ForcePoolIdentifier,
+) -> Result<(), crate::RuleRejection> {
+    let mut parts = fp.0.split("__");
+    if parts.next() != Some("step")
+        || !parts
+            .next()
+            .is_some_and(|v| v == "x" || v.parse::<i32>().is_ok())
+        || !parts.next().is_some_and(|v| !v.is_empty())
+    {
+        return Ok(());
+    }
+    if let Some(equipment) = parts.next() {
+        if equipment.is_empty()
+            || !parts.next().is_some_and(|q| q.parse::<i32>().is_ok())
+            || parts.next().is_some()
+        {
+            return Ok(());
+        }
+    }
+    // gamelike.py:270–274; unit.py:81,88–89; store.py:43–51.
+    let unit = state
+        .units()
+        .get(&id)
+        .filter(|u| i64::from(u.active_steps) + i64::from(u.suppressed_steps) != 0)
+        .ok_or(crate::RuleRejection::UnknownUnit(id))?;
+    if unit.supply_level != 3 {
+        return Err(crate::RuleRejection::UnitIneligible);
+    }
+    Ok(())
+}
+
 /// `Game.deployment_store_deploy_to_unit(self, unit_id, fp_identifier)`, decompiled_game.py:854.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn deployment_store_deploy_to_unit(
-    _state: &GameState,
+    state: &GameState,
     _command: &IssuedCommand,
-    _unit_id: &UnitId,
-    _fp_identifier: &ForcePoolIdentifier,
+    unit_id: &UnitId,
+    fp_identifier: &ForcePoolIdentifier,
 ) -> Result<ProposedAction, SimulationError> {
+    check_store_step_target(state, *unit_id, fp_identifier)?;
     Err(SimulationError::NotImplemented(
         "deployment_store_deploy_to_unit",
     ))
@@ -106,11 +143,12 @@ pub(crate) fn deployment_store_deploy_to_unit(
 /// `Game.action_elite_store_deploy_to_unit(self, unit_id, fp_identifier)`, decompiled_game.py:858.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_elite_store_deploy_to_unit(
-    _state: &GameState,
+    state: &GameState,
     _command: &IssuedCommand,
-    _unit_id: &UnitId,
-    _fp_identifier: &ForcePoolIdentifier,
+    unit_id: &UnitId,
+    fp_identifier: &ForcePoolIdentifier,
 ) -> Result<ProposedAction, SimulationError> {
+    check_store_step_target(state, *unit_id, fp_identifier)?;
     Err(SimulationError::NotImplemented(
         "action_elite_store_deploy_to_unit",
     ))

@@ -19,6 +19,7 @@ use uoc_simulation::{ObservationError, SimulationError, SimulationSession};
 /// The trusted adapter surface is private to this crate. Bevy-side crates can
 /// neither import this trait nor bypass SimulationSession's validated entry points.
 trait TrustedSimulationPort: Send + Sync {
+    fn revision(&self) -> u64;
     fn submit_player(
         &mut self,
         faction: FactionId,
@@ -27,6 +28,9 @@ trait TrustedSimulationPort: Send + Sync {
     fn observe_player(&self, faction: FactionId) -> Result<PlayerObservation, ObservationError>;
 }
 impl TrustedSimulationPort for SimulationSession {
+    fn revision(&self) -> u64 {
+        SimulationSession::revision(self)
+    }
     fn submit_player(
         &mut self,
         faction: FactionId,
@@ -46,6 +50,8 @@ struct Authority {
     session: Box<dyn TrustedSimulationPort>,
     local_faction: FactionId,
     visibility_failed: bool,
+    // Session-local stamp; a replacement Authority never inherits it.
+    published: Option<(FactionId, u64, u64)>, // viewer, revision, frame generation
 }
 
 /// A compatibility alias for the new centralized schedule, not a second set hierarchy.
@@ -66,6 +72,7 @@ impl RuntimePlugin {
                 session: Box::new(session),
                 local_faction,
                 visibility_failed: false,
+                published: None,
             })),
         }
     }
@@ -129,13 +136,32 @@ fn publish_observation(
     mut notices: MessageWriter<ViewAvailability>,
 ) {
     let Some(authority) = authority.as_mut() else {
-        visible.clear();
+        if visible.viewer().is_some() {
+            visible.clear();
+        }
         return;
     };
+    let viewer = authority.local_faction;
+    let revision = authority.session.revision();
+    if authority.published == Some((viewer, revision, visible.generation()))
+        && visible
+            .scope()
+            .is_some_and(|s| s.viewer() == viewer && s.revision() == revision)
+    {
+        return;
+    }
+    if authority.published.is_none() || visible.viewer() != Some(viewer) {
+        visible.clear();
+    }
+    authority.published = None;
     // A successful command can change fog. Never render a raw Transition/StateDelta.
     match authority.session.observe_player(authority.local_faction) {
         Ok(observation) => {
-            if visible.accept(observation).is_ok() {
+            if observation.viewer() == viewer
+                && observation.revision() == revision
+                && visible.accept(observation).is_ok()
+            {
+                authority.published = Some((viewer, revision, visible.generation()));
                 if authority.visibility_failed {
                     notices.write(ViewAvailability { available: true });
                     authority.visibility_failed = false;
@@ -194,15 +220,26 @@ mod tests {
     }
     /// A strictly test-only simulation port verifies the entire ECS pipeline
     /// without inventing gameplay rules or exposing authority to presentation.
+    #[derive(Default)]
     struct FakePort {
         revision: u64,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
     impl TrustedSimulationPort for FakePort {
+        fn revision(&self) -> u64 {
+            self.revision
+        }
         fn submit_player(
             &mut self,
             _faction: FactionId,
-            _intent: ActionIntent,
+            intent: ActionIntent,
         ) -> Result<u64, SimulationError> {
+            if intent.expected_revision() != self.revision {
+                return Err(SimulationError::StaleCommand {
+                    expected: intent.expected_revision(),
+                    actual: self.revision,
+                });
+            }
             self.revision += 1;
             Ok(self.revision)
         }
@@ -211,6 +248,11 @@ mod tests {
             faction: FactionId,
         ) -> Result<PlayerObservation, ObservationError> {
             use uoc_observation::{OwnUnitView, VisibleParts};
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if faction == FactionId(99) {
+                return Err(ObservationError::UnknownFaction);
+            }
             Ok(PlayerObservation::from_filtered_parts(
                 faction,
                 self.revision,
@@ -231,9 +273,13 @@ mod tests {
     }
     #[test]
     fn bridge_commands_observation_projection_and_revisions() {
+        use std::sync::atomic::Ordering::Relaxed;
         use uoc_presentation::{ProjectedObject, VisibleHex};
+        let fake = FakePort::default();
+        let calls = fake.calls.clone();
         let authority = Authority {
-            session: Box::new(FakePort { revision: 0 }),
+            published: None,
+            session: Box::new(fake),
             local_faction: FactionId(1),
             visibility_failed: false,
         };
@@ -242,6 +288,10 @@ mod tests {
             authority: Mutex::new(Some(authority)),
         });
         app.update();
+        for _ in 0..600 {
+            app.update();
+        }
+        assert_eq!(calls.load(Relaxed), 1);
         let old_entity = {
             let mut q = app
                 .world_mut()
@@ -268,6 +318,45 @@ mod tests {
                 .scope()
                 .map(|scope| scope.revision()),
             Some(1)
+        );
+        assert_eq!(calls.load(Relaxed), 2);
+        app.world_mut()
+            .resource_mut::<Messages<ActionRequest>>()
+            .write(ActionRequest {
+                id: uoc_presentation::RequestId(8),
+                intent: ActionIntent::new(0, uoc_domain::GameAction::EndTurn),
+            });
+        app.update();
+        assert_eq!(calls.load(Relaxed), 2);
+        app.world_mut().resource_mut::<Authority>().local_faction = FactionId(99);
+        app.update();
+        assert!(app.world().resource::<VisibleFrame>().scope().is_none());
+        app.update();
+        assert_eq!(calls.load(Relaxed), 4);
+        app.world_mut().resource_mut::<Authority>().local_faction = FactionId(2);
+        app.update();
+        assert_eq!(
+            app.world().resource::<VisibleFrame>().viewer(),
+            Some(FactionId(2))
+        );
+        assert_eq!(calls.load(Relaxed), 5);
+        let replacement = FakePort {
+            revision: 1,
+            ..Default::default()
+        };
+        let replacement_calls = replacement.calls.clone();
+        app.world_mut().insert_resource(Authority {
+            published: None,
+            session: Box::new(replacement),
+            local_faction: FactionId(2),
+            visibility_failed: false,
+        });
+        let generation = app.world().resource::<VisibleFrame>().generation();
+        app.update();
+        assert_eq!(replacement_calls.load(Relaxed), 1);
+        assert_ne!(
+            app.world().resource::<VisibleFrame>().generation(),
+            generation
         );
     }
     #[test]

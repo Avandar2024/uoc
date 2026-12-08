@@ -1,7 +1,9 @@
 //! Session owns the sole authoritative state. No `read(&GameState)` public escape hatch.
+mod legacy_losses;
 use crate::observation::observe;
 use crate::rules::{LegacyRulesUnderReconstruction, execute_with};
 use crate::{GameState, ObservationError, SimulationError, Transition};
+pub use legacy_losses::SpecialistIndex;
 use uoc_domain::{ActionActor, ActionIntent, FactionId, GameAction};
 use uoc_observation::PlayerObservation;
 
@@ -67,6 +69,13 @@ impl PlayerSeat<'_> {
         )
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InitialSupplyCondition {
+    pub level: u8,
+    pub xp: u16,
+    pub ap: i32,
+    pub mp: i32,
+}
 impl SimulationSession {
     /// Bootstrap authoritative state from a validated scenario document.
     /// Validation is re-run here because scenario data is untrusted input; a rejected
@@ -77,6 +86,163 @@ impl SimulationSession {
         Ok(Self {
             state: crate::bootstrap::state_from_scenario(scenario)?,
         })
+    }
+    /// Initialize a fresh battle with a caller-resolved campaign deck and prestige.
+    /// No mutable handle to that deck is retained outside the session.
+    pub fn from_scenario_with_cards(
+        scenario: &uoc_scenario::ScenarioDefinition,
+        cards: crate::BattleCardBudget,
+    ) -> Result<Self, SimulationError> {
+        let mut session = Self::from_scenario(scenario)?;
+        session.state.battle_resources.cards = Some(cards);
+        Ok(session)
+    }
+    /// Attach a verified initial HQ router area and template lookup. Never reuse
+    /// the area across commits: live HQ routing is not yet ported.
+    pub fn with_emergency_hq_inputs(
+        mut self,
+        id: uoc_domain::HqId,
+        inputs: crate::EmergencyHqInputs,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0
+            || !self.state.hqs.contains_key(&id)
+            || !inputs
+                .area
+                .iter()
+                .all(|h| self.state.map().cells().contains_key(h))
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "invalid initial HQ supply inputs".into(),
+            ));
+        }
+        self.state.emergency_hqs.insert(id, inputs);
+        Ok(self)
+    }
+    /// Install decoded battle-start weather and unit supply counters. Omitted
+    /// weather stays unknown; omitted units retain their scenario defaults.
+    pub fn with_supply_conditions(
+        mut self,
+        weather: crate::WeatherState,
+        units: std::collections::BTreeMap<uoc_domain::UnitId, InitialSupplyCondition>,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0
+            || !weather
+                .per_hex
+                .keys()
+                .all(|id| self.state.map().has_hex(*id))
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "invalid initial weather".into(),
+            ));
+        }
+        for (id, row) in units {
+            let u = self
+                .state
+                .units
+                .get_mut(&id)
+                .ok_or(crate::RuleRejection::UnknownUnit(id))?;
+            if row.level > 3 || row.xp > 399 {
+                return Err(SimulationError::UnsupportedAction(
+                    "invalid initial unit supply condition".into(),
+                ));
+            }
+            u.supply_level = i32::from(row.level);
+            u.action_points = row.ap;
+            u.move_points = row.mp;
+            u.experience = i32::from(row.xp);
+        }
+        self.state.weather = weather;
+        Ok(self)
+    }
+    /// Attach resolved losses at bootstrap. Indices refer to `specialists` in
+    /// legacy roster order; callers must translate sparse source keys first.
+    pub fn with_unit_losses(
+        mut self,
+        id: uoc_domain::UnitId,
+        active_steps: i32,
+        specialists: Vec<crate::SpecialistState>,
+        queue: crate::RecoveryQueue,
+    ) -> Result<Self, SimulationError> {
+        let steps = queue
+            .inactive
+            .iter()
+            .filter(|l| matches!(l, crate::RecoveryLoss::Step))
+            .count();
+        if self.revision() != 0 || active_steps < 0 || !queue.matches(steps, &specialists) {
+            return Err(SimulationError::UnsupportedAction(
+                "invalid initial unit losses".into(),
+            ));
+        }
+        let unit = self
+            .state
+            .units
+            .get_mut(&id)
+            .ok_or(crate::RuleRejection::UnknownUnit(id))?;
+        unit.suppressed_steps = i32::try_from(steps)
+            .map_err(|_| SimulationError::UnsupportedAction("too many initial losses".into()))?;
+        unit.active_steps = active_steps;
+        unit.specialists = specialists;
+        unit.recovery_queue = Some(queue);
+        Ok(self)
+    }
+    /// Attach verified raster geometry and phase stocks before issuing any commands.
+    /// When a deck is attached its phase-zero asset list is authoritative.
+    pub fn with_recon_inputs(
+        mut self,
+        grid: uoc_spatial::legacy_grid::LegacyGrid,
+        stocks: std::collections::BTreeMap<uoc_domain::FactionId, Vec<crate::TheaterAssetState>>,
+    ) -> Result<Self, SimulationError> {
+        let (w, h) = grid.shape();
+        let cells = self.state.map().cells();
+        if self.state.revision() != 0
+            || cells.len() != w * h
+            || cells.iter().any(|(id, c)| {
+                !grid.uv(*id).is_ok_and(|uv| {
+                    usize::try_from(c.coord.u) == Ok(uv.u) && usize::try_from(c.coord.v) == Ok(uv.v)
+                }) || (self.state.playable_hexes.contains(id) && c.land_sea.is_none())
+            })
+            || stocks.keys().any(|f| {
+                !self.state.turn_sequence.contains(f)
+                    || (self.state.battle_resources.cards.is_some()
+                        && self.state.turn_sequence.first() == Some(f))
+            })
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "incompatible recon inputs".into(),
+            ));
+        }
+        self.state.recon_grid = Some(grid);
+        self.state.battle_resources.theater_assets = stocks;
+        Ok(self)
+    }
+    /// Bootstrap with the explicitly selected legacy map and effective supply rules.
+    /// Unlike `from_scenario`, this requires enough input to resolve every active
+    /// hub's initial stored supply status. No partial session escapes on error.
+    pub fn from_scenario_with_supply_network(
+        scenario: &uoc_scenario::ScenarioDefinition,
+        layers: &uoc_scenario::scenario_rasters::ScenarioRasters,
+        table: &uoc_scenario::terrain_supply::TerrainSupplyTable,
+        config: &uoc_scenario::supply_config::SupplyConfig,
+    ) -> Result<Self, SimulationError> {
+        Self::from_scenario_with_routed_hqs(scenario, layers, table, config, Default::default())
+    }
+    /// Route HQ areas at command preparation on the validated battle rasters. Range
+    /// and selected template terms come from the HQ catalog, not unit supply.
+    pub fn from_scenario_with_routed_hqs(
+        scenario: &uoc_scenario::ScenarioDefinition,
+        layers: &uoc_scenario::scenario_rasters::ScenarioRasters,
+        table: &uoc_scenario::terrain_supply::TerrainSupplyTable,
+        config: &uoc_scenario::supply_config::SupplyConfig,
+        hqs: std::collections::BTreeMap<uoc_domain::HqId, (u32, Option<crate::HqActionTerms>)>,
+    ) -> Result<Self, SimulationError> {
+        if layers.map_name() != scenario.map_name.as_str() {
+            return Err(SimulationError::InvariantViolation {
+                reason: "supply rasters belong to another map",
+            });
+        }
+        let mut state = crate::bootstrap::state_from_scenario(scenario)?;
+        crate::bootstrap::initialize_hub_network(&mut state, layers, table, config, hqs)?;
+        Ok(Self { state })
     }
     #[cfg(test)]
     pub(crate) fn state_for_tests(&self) -> &GameState {

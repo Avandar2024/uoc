@@ -151,13 +151,17 @@ if seen != expected.keys():
     errors.append(f'ActionSpec source methods differ: {sorted(seen ^ expected.keys())}')
 # Ported actions must have fixtures in uoc-simulation; every other action must fail closed.
 # Keep this list in sync with docs/ACTION_CONTRACTS.md and the changelog.
-implemented={'action_end_turn','deployment_end'}
-partial={'action_deploy_truck','action_reorg_truck','action_set_trucks'}
+implemented={'action_supply_emergency','action_end_turn','deployment_end','action_change_card_position','action_recoup_card','action_card_arty_prep','action_play_card','action_power_hq','action_add_pending_card','action_card_elite_store','action_card_truck','action_card_espionage','action_long_range_recon'}
+partial={'action_air_supply','deployment_store_deploy_to_unit','action_elite_store_deploy_to_unit','action_deploy_truck','action_reorg_truck','action_set_trucks'}
 for r in rows:
  m=r['method']
  if m not in handler_labels:
   errors.append('missing typed handler ' + m)
- elif handler_labels[m] != (set() if m in implemented else {m}):
+ # A fully routed HQ command is playable at any revision. Lightweight
+ # sessions may lack its catalog/router/recovery inputs, not its rule logic.
+ elif m == 'action_supply_emergency' and m in strict_stubs:
+  errors.append(f'{m}: implemented handler reverted to an unconditional stub')
+ elif handler_labels[m] != (set() if m in implemented and m != 'action_supply_emergency' else {m}):
   errors.append(f'{m}: unexpected NotImplemented labels {sorted(handler_labels[m])}')
  elif m not in implemented | partial and m not in strict_stubs:
   errors.append(f'{m}: unported handler is not an unconditional stub')

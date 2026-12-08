@@ -6,7 +6,9 @@
 //! first two predicates; the provided complete edge policy MUST handle sea,
 //! terrain, dynamic weather, bridges, cities and stragglers. No such complete
 //! production policy is available yet.
+mod hq_network;
 use crate::{GameState, SimulationError, SupplySourceState};
+pub(crate) use hq_network::HqNetwork;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque, btree_map::Entry},
@@ -857,13 +859,13 @@ impl BattleEdgePolicy<'_> {
     }
 }
 
-impl SupplyStepPolicy for BattleEdgePolicy<'_> {
-    fn step(
+impl BattleEdgePolicy<'_> {
+    fn route_edge(
         &self,
         from: HexId,
         to: HexId,
         edge: HexEdge,
-    ) -> Result<Option<SupplyStep>, LogisticsError> {
+    ) -> Result<Option<uoc_logistics::hq_area::HqAreaEdge>, LogisticsError> {
         if HexEdge::new(from, to) != Some(edge) {
             return Err(LogisticsError::InvalidNetwork {
                 reason: "supply edge does not match endpoints",
@@ -887,16 +889,8 @@ impl SupplyStepPolicy for BattleEdgePolicy<'_> {
         if properties.sea || properties.movement == TerrainSupplyCost::Blocked {
             return Ok(None);
         }
-        let terrain = match properties.movement {
-            TerrainSupplyCost::Blocked => TerrainMovement::Blocked,
-            TerrainSupplyCost::Points(value) => TerrainMovement::Points(value),
-            TerrainSupplyCost::ExhaustA => TerrainMovement::ExhaustA,
-        };
-        let relief = match properties.relief {
-            TerrainRelief::Other => Relief::Other,
-            TerrainRelief::Mountain => Relief::Mountain,
-            TerrainRelief::Alpine => Relief::Alpine,
-        };
+        let terrain = movement(properties.movement);
+        let relief = relief(properties.relief);
         let (barrier, traffic) =
             static_edge_features(self.vectors.edge(from, to).map_err(|_| {
                 LogisticsError::InvalidNetwork {
@@ -905,12 +899,95 @@ impl SupplyStepPolicy for BattleEdgePolicy<'_> {
             })?)?;
         // A bridge only affects river barriers. Avoid requiring irrelevant bridge
         // data for dry edges and preserve unknown values where it matters.
-        let bridge = match barrier {
-            Barrier::MinorRiver | Barrier::MajorRiver | Barrier::OtherRiver => {
-                self.infrastructure.bridge(edge)?
+        let bridge = route_bridge(self.infrastructure, barrier, edge)?;
+        Ok(Some(uoc_logistics::hq_area::HqAreaEdge {
+            terrain,
+            relief,
+            traffic,
+            barrier,
+            bridge,
+            weather: supply_weather(self.state, to)?,
+        }))
+    }
+}
+fn movement(cost: TerrainSupplyCost) -> TerrainMovement {
+    match cost {
+        TerrainSupplyCost::Blocked => TerrainMovement::Blocked,
+        TerrainSupplyCost::Points(n) => TerrainMovement::Points(n),
+        TerrainSupplyCost::ExhaustA => TerrainMovement::ExhaustA,
+    }
+}
+fn relief(t: TerrainRelief) -> Relief {
+    match t {
+        TerrainRelief::Mountain => Relief::Mountain,
+        TerrainRelief::Alpine => Relief::Alpine,
+        TerrainRelief::Other => Relief::Other,
+    }
+}
+fn route_bridge(
+    infra: &dyn SupplyInfrastructure,
+    barrier: Barrier,
+    edge: HexEdge,
+) -> Result<Bridge, LogisticsError> {
+    match barrier {
+        Barrier::MinorRiver | Barrier::MajorRiver | Barrier::OtherRiver => infra.bridge(edge),
+        _ => Ok(Bridge::None),
+    }
+}
+
+fn route_hq_area(
+    topology: &CsrTopology,
+    origin: HexId,
+    range: u32,
+    mut resolve: impl FnMut(
+        HexId,
+        HexId,
+        HexEdge,
+    ) -> Result<Option<uoc_logistics::hq_area::HqAreaEdge>, LogisticsError>,
+) -> Result<BTreeSet<HexId>, LogisticsError> {
+    let mut frontier = BinaryHeap::from([(range, origin)]);
+    let mut area = BTreeSet::new();
+    while let Some((remaining, from)) = frontier.pop() {
+        if !area.insert(from) {
+            continue;
+        }
+        let neighbors = topology
+            .neighbors(from)
+            .ok_or(LogisticsError::InvalidNetwork {
+                reason: "HQ outside routing topology",
+            })?;
+        if remaining == 0 {
+            continue;
+        }
+        for (to, edge) in neighbors {
+            if !area.contains(&to)
+                && let Some(next) =
+                    resolve(from, to, edge)?.and_then(|facts| facts.remaining_after(remaining))
+            {
+                frontier.push((next, to));
             }
-            Barrier::None | Barrier::Ridge | Barrier::Escarpment => Bridge::None,
+        }
+    }
+    Ok(area)
+}
+impl SupplyStepPolicy for BattleEdgePolicy<'_> {
+    fn step(
+        &self,
+        from: HexId,
+        to: HexId,
+        edge: HexEdge,
+    ) -> Result<Option<SupplyStep>, LogisticsError> {
+        let Some(facts) = self.route_edge(from, to, edge)? else {
+            return Ok(None);
         };
+        let uoc_logistics::hq_area::HqAreaEdge {
+            terrain,
+            relief,
+            traffic,
+            barrier,
+            bridge,
+            weather,
+        } = facts;
         let c = self.config;
         let params = SupplyCostParameters {
             ridge: c.supply_cost_ridge,
@@ -928,7 +1005,7 @@ impl SupplyStepPolicy for BattleEdgePolicy<'_> {
             destination_allowed: true,
             terrain,
             relief,
-            weather: supply_weather(self.state, to)?,
+            weather,
             ruined_city: self.infrastructure.ruined_city(to)?,
             blocking_stragglers: supply_blocking_stragglers(self.state, to)?,
             barrier,
@@ -988,27 +1065,33 @@ impl SupplyStepPolicy for ControlledSteps<'_> {
         to: HexId,
         edge: HexEdge,
     ) -> Result<Option<SupplyStep>, LogisticsError> {
-        if !self.state.static_map.has_hex(to) {
-            return Err(LogisticsError::InvalidNetwork {
-                reason: "supply topology references an unknown hex",
-            });
-        }
-        if !self.state.playable_hexes.contains(&to) {
-            return Ok(None);
-        }
-        let owner =
-            self.state
-                .ownership
-                .hex_owner
-                .get(&to)
-                .ok_or(LogisticsError::InvalidNetwork {
-                    reason: "supply ownership is unknown",
-                })?;
-        if *owner != Some(self.faction) {
+        if !controlled_destination(self.state, self.faction, to)? {
             return Ok(None);
         }
         self.complete_policy.step(from, to, edge)
     }
+}
+fn controlled_destination(
+    state: &GameState,
+    faction: FactionId,
+    to: HexId,
+) -> Result<bool, LogisticsError> {
+    if !state.static_map.has_hex(to) {
+        return Err(LogisticsError::InvalidNetwork {
+            reason: "supply topology references an unknown hex",
+        });
+    }
+    if !state.playable_hexes.contains(&to) {
+        return Ok(false);
+    }
+    let owner = state
+        .ownership
+        .hex_owner
+        .get(&to)
+        .ok_or(LogisticsError::InvalidNetwork {
+            reason: "supply ownership is unknown",
+        })?;
+    Ok(*owner == Some(faction))
 }
 
 /// This is deliberately internal: exposing a raw field would leak hidden
@@ -1042,6 +1125,38 @@ mod tests {
     use super::*;
     use uoc_logistics::supply_label::SupplyMovementCost;
 
+    #[test]
+    fn hq_area_settles_best_remaining_range_before_exhausted_alternative() {
+        use uoc_logistics::{hq_area::HqAreaEdge, supply_cost::Traffic};
+        let ids = (0..5).map(HexId).collect();
+        let arcs = [(0, 1), (0, 2), (1, 3), (2, 1), (3, 4)]
+            .map(|(a, b)| (b as usize, HexEdge::new(HexId(a), HexId(b)).unwrap()));
+        let topology = CsrTopology::from_parts(ids, vec![0, 2, 3, 4, 5, 5], arcs.into()).unwrap();
+        let visited = route_hq_area(&topology, HexId(0), 3, |from, to, _| {
+            assert_ne!(from, HexId(3), "exhausted node expanded");
+            Ok(Some(HqAreaEdge {
+                terrain: if (from, to) == (HexId(0), HexId(1)) {
+                    TerrainMovement::ExhaustA
+                } else {
+                    TerrainMovement::Points(1)
+                },
+                relief: Relief::Other,
+                traffic: Traffic::None,
+                weather: Weather::Dry,
+                barrier: Barrier::None,
+                bridge: Bridge::None,
+            }))
+        })
+        .unwrap();
+        assert_eq!(visited, (0..4).map(HexId).collect());
+        assert_eq!(
+            route_hq_area(&topology, HexId(0), 0, |_, _, _| panic!(
+                "zero range reads no edges"
+            ))
+            .unwrap(),
+            [HexId(0)].into()
+        );
+    }
     struct OpenLand;
     impl SupplyStepPolicy for OpenLand {
         fn step(
@@ -1457,7 +1572,7 @@ mod tests {
             state
                 .supply_hubs()
                 .values()
-                .all(|hub| hub.in_supply.is_none())
+                .all(|hub| hub.in_supply.is_some() == (hub.faction == state.turn().active_faction))
         );
         let axis_supply_value = state.battle_resources().phase_supply_values[&FactionId(2)];
         assert_eq!(axis_supply_value, 70);
@@ -1688,6 +1803,18 @@ mod tests {
     }
 
     fn installed_fixture(dir: &str, import_supply_sources: bool) -> InstalledFixture {
+        installed_fixture_with(dir, import_supply_sources, |_, _, _, _| {})
+    }
+    fn installed_fixture_with(
+        dir: &str,
+        import_supply_sources: bool,
+        check: impl FnOnce(
+            &uoc_scenario::ScenarioDefinition,
+            &uoc_scenario::scenario_rasters::ScenarioRasters,
+            &TerrainSupplyTable,
+            &SupplyConfig,
+        ),
+    ) -> InstalledFixture {
         use std::{
             collections::BTreeMap,
             path::{Path, PathBuf},
@@ -1780,9 +1907,21 @@ mod tests {
         scenario.initial_map_objects = Some(objects);
         scenario.initial_units.clear();
         scenario.initial_fow.clear();
-        layers.control.apply_to(&mut scenario).unwrap();
-        let state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        let map_name = layers.map_name().to_owned();
+        layers.control.clone().apply_to(&mut scenario).unwrap();
         let config = SupplyConfig::load(&source.join("_packages/base/config/game.yml")).unwrap();
+        scenario.map_name = map_name;
+        check(&scenario, &layers, &table, &config);
+        let state = if import_supply_sources {
+            crate::SimulationSession::from_scenario_with_supply_network(
+                &scenario, &layers, &table, &config,
+            )
+            .unwrap()
+            .state_for_tests()
+            .clone()
+        } else {
+            crate::bootstrap::state_from_scenario(&scenario).unwrap()
+        };
         InstalledFixture {
             state,
             terrain: layers.terrain,
@@ -1793,6 +1932,111 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires installed Ardennes scenario and matching rasters"]
+    fn installed_hq_command_from_routed_bootstrap() {
+        use uoc_domain::{ActionIntent, GameAction, HqId, UnitId};
+        installed_fixture_with(
+            "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
+            true,
+            |scenario, layers, table, config| {
+                let mut scenario = scenario.clone();
+                let faction = scenario.turn_sequence[0];
+                scenario.deployment_enabled.insert(faction, false);
+                let at = *layers
+                    .control
+                    .playable_hexes
+                    .iter()
+                    .find(|id| {
+                        scenario.initial_ownership.get(id) == Some(&Some(faction))
+                            && layers.land_sea_at(table, **id).unwrap()
+                                == Some(uoc_spatial::LandSea::Land)
+                    })
+                    .unwrap();
+                let h = HqId(77);
+                let unit_id = UnitId(78);
+                scenario.initial_hqs.push(uoc_scenario::InitialHq {
+                    id: h,
+                    faction,
+                    at: Some(at),
+                    supply: 3,
+                    max_cp: 3,
+                    cp: 3,
+                    motor_pool_branch: None,
+                    motor_pool_flag: false,
+                });
+                scenario.initial_units.push(uoc_scenario::InitialUnit {
+                    legacy_id: unit_id,
+                    recovery_movement: Some(uoc_scenario::RecoveryMovement::Other),
+                    hq: Some(h),
+                    has_equipment: false,
+                    has_defense_flag: false,
+                    faction,
+                    type_name: "fixture".into(),
+                    at,
+                });
+                let mut session = crate::SimulationSession::from_scenario_with_routed_hqs(
+                    &scenario,
+                    layers,
+                    table,
+                    config,
+                    [(
+                        h,
+                        (
+                            2,
+                            Some(crate::HqActionTerms {
+                                level: 1,
+                                required_level: 1,
+                                cost: 1,
+                            }),
+                        ),
+                    )]
+                    .into(),
+                )
+                .unwrap()
+                .with_supply_conditions(
+                    crate::WeatherState {
+                        per_hex: layers
+                            .control
+                            .playable_hexes
+                            .iter()
+                            .map(|id| (*id, crate::WeatherKind::Dry))
+                            .collect(),
+                    },
+                    [(
+                        unit_id,
+                        crate::InitialSupplyCondition {
+                            level: 0,
+                            xp: 100,
+                            ap: 0,
+                            mp: 0,
+                        },
+                    )]
+                    .into(),
+                )
+                .unwrap();
+                session
+                    .player_seat(faction)
+                    .submit(ActionIntent::new(
+                        0,
+                        GameAction::EmergencySupply { hq_id: h, unit_id },
+                    ))
+                    .unwrap();
+                let state = session.state_for_tests();
+                assert_eq!(state.hqs[&h].command_points, 2);
+                let u = &state.units[&unit_id];
+                assert_eq!(
+                    (
+                        u.supply_level,
+                        u.supplied_by,
+                        u.action_points,
+                        u.move_points
+                    ),
+                    (3, 1, 3, 1)
+                );
+            },
+        );
+    }
     fn check_installed_search(
         dir: &str,
         turns: u32,

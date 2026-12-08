@@ -12,6 +12,7 @@ use uoc_domain::{FactionId, SupplyHubId};
 use uoc_spatial::legacy_grid::{LegacyTerrainGrid, LegacyUv, LegacyVectorGrid};
 
 pub struct ScenarioRasters {
+    map_name: String,
     map_root: PathBuf,
     scenario_root: PathBuf,
     phase_factions: BTreeMap<String, FactionId>,
@@ -169,6 +170,10 @@ fn full_supply_value() -> u8 {
 }
 
 impl ScenarioRasters {
+    pub fn map_name(&self) -> &str {
+        &self.map_name
+    }
+
     /// Read declared sources only. A missing source document is an error,
     /// not proof of an empty source set. Active-source filtering is separate.
     pub fn load_supply_sources(
@@ -390,6 +395,7 @@ impl ScenarioRasters {
         Ok(Self {
             turn_sequence,
             base_num_turns: header.base_num_turns,
+            map_name: header.map_name,
             map_root,
             metadata,
             max_cells,

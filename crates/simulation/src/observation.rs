@@ -185,6 +185,10 @@ mod tests {
             HqId(1),
             HqState {
                 id: HqId(1),
+                motor_pool_branch: None,
+                motor_pool_flag: false,
+                max_cp: 3,
+                supply: 3,
                 faction: FactionId(1),
                 at: Some(HexId(3)),
                 command_points: 0,
@@ -195,6 +199,10 @@ mod tests {
             HqId(2),
             HqState {
                 id: HqId(2),
+                motor_pool_branch: None,
+                motor_pool_flag: false,
+                max_cp: 3,
+                supply: 3,
                 faction: FactionId(2),
                 at: Some(HexId(3)),
                 command_points: 0,

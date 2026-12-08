@@ -419,10 +419,12 @@ fn finalize_history_and_ordinal(
         }));
     }
 
-    let rule_changed_history = delta
-        .patches
-        .iter()
-        .any(|patch| matches!(patch, StatePatch::ActionHistory(_)));
+    let rule_changed_history = delta.patches.iter().any(|patch| {
+        matches!(
+            patch,
+            StatePatch::ActionHistory(_) | StatePatch::AppendRecord { .. }
+        )
+    });
     match history {
         HistoryEffect::Record => {
             if rule_changed_history {
@@ -430,16 +432,14 @@ fn finalize_history_and_ordinal(
                     reason: "rule changed action history while recording",
                 });
             }
-            let before = state.action_history().to_vec();
-            let mut after = before.clone();
-            after.push(ActionRecord::new(
-                ordinal,
-                command.actor().clone(),
-                command.action().clone(),
-            ));
-            delta
-                .patches
-                .push(StatePatch::ActionHistory(Change { before, after }));
+            delta.patches.push(StatePatch::AppendRecord {
+                index: state.action_history().len(),
+                record: ActionRecord::new(
+                    ordinal,
+                    command.actor().clone(),
+                    command.action().clone(),
+                ),
+            });
         }
         HistoryEffect::Clear => {
             if !rule_changed_history {
@@ -742,7 +742,13 @@ mod action_tests {
             assert_eq!(state.action_history().len(), 1);
             assert_eq!(
                 transition.events(),
-                &[uoc_domain::DomainEvent::SupplyInvalidated]
+                &[
+                    uoc_domain::DomainEvent::SupplyInvalidated,
+                    uoc_domain::DomainEvent::TruckReorganized {
+                        faction: FactionId(1),
+                        available_turn: 1
+                    }
+                ]
             );
             crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
             assert_eq!(state, before);
@@ -788,6 +794,16 @@ mod action_tests {
             );
             assert_eq!(state.supply_hubs[&SupplyHubId(1)].trucks, 1);
             assert_eq!(state.supply_hubs[&SupplyHubId(1)].in_supply, Some(supplied));
+            assert_eq!(
+                transition.events(),
+                &[
+                    uoc_domain::DomainEvent::SupplyInvalidated,
+                    uoc_domain::DomainEvent::TruckReorganized {
+                        faction: FactionId(1),
+                        available_turn: if supplied { 2 } else { 3 }
+                    }
+                ]
+            );
             crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
             assert_eq!(state, before);
         }
@@ -1078,6 +1094,168 @@ mod action_tests {
                     assert_eq!(state, before);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn deploy_truck_on_direct_source_is_atomic_and_reversible() {
+        use uoc_domain::{SupplyHubId, SupplySourceId};
+        use uoc_scenario::supply_sources::{InitialSupplySource, SourceKind};
+        use uoc_spatial::{HexMap, LandSea};
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let hex = HexId(2);
+        let actor = FactionId(1);
+        let id = SupplyHubId(8);
+        let mut cells = scenario.map.cells().clone();
+        cells.get_mut(&hex).unwrap().land_sea = Some(LandSea::Land);
+        scenario.map = HexMap::from_parts(cells, scenario.map.edges().clone()).unwrap();
+        scenario.initial_supply_hubs = Some(vec![uoc_scenario::InitialSupplyHub {
+            id,
+            faction: actor,
+            at: hex,
+            trucks: 4,
+            value: 100,
+        }]);
+        for (kind, direct) in [
+            (SourceKind::Truck, true),
+            (SourceKind::Rail, true),
+            (SourceKind::Port, true),
+            (SourceKind::Air, false),
+            (SourceKind::Ship, false),
+        ] {
+            let source = |kind| InitialSupplySource {
+                at: hex,
+                faction: actor,
+                kind,
+                value: 100,
+            };
+            // IDs deliberately run opposite to declaration order.
+            scenario.initial_supply_sources = Some(vec![
+                (SupplySourceId(7), source(SourceKind::Truck)),
+                (SupplySourceId(1), source(kind)),
+            ]);
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            state.stragglers_complete = true;
+            state.ownership.hex_owner.insert(hex, Some(actor));
+            state.battle_resources.truck_queues.insert(
+                actor,
+                uoc_logistics::trucks::TruckQueue::from_slots(vec![1, 3]),
+            );
+            for phase in [PhaseKind::Playing, PhaseKind::Deployment] {
+                state.turn.phase_kind = phase;
+                let before = state.clone();
+                let result = run(
+                    &mut state,
+                    actor,
+                    GameAction::DeployTruck { uv: hex },
+                    &LegacyRulesUnderReconstruction,
+                );
+                if direct {
+                    let transition = result.unwrap();
+                    assert_eq!(state.supply_hubs[&id].trucks, 5);
+                    assert_eq!(state.battle_resources.truck_queues[&actor].slots(), &[0, 3]);
+                    assert_eq!(
+                        transition.events(),
+                        &[uoc_domain::DomainEvent::SupplyInvalidated]
+                    );
+                    crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
+                } else {
+                    assert_eq!(
+                        result,
+                        Err(SimulationError::NotImplemented("action_deploy_truck"))
+                    );
+                }
+                assert_eq!(state, before);
+            }
+        }
+    }
+
+    #[test]
+    fn batch_trucks_refund_before_debit_and_undo_together() {
+        use uoc_domain::{SupplyHubId, SupplySourceId, TruckAllocation};
+        use uoc_scenario::supply_sources::{InitialSupplySource, SourceKind};
+        use uoc_spatial::{HexMap, LandSea};
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let actor = FactionId(1);
+        let mut cells = scenario.map.cells().clone();
+        cells.get_mut(&HexId(2)).unwrap().land_sea = Some(LandSea::Land);
+        scenario.map = HexMap::from_parts(cells, scenario.map.edges().clone()).unwrap();
+        scenario.initial_supply_hubs = Some(
+            [1, 2]
+                .map(|i| uoc_scenario::InitialSupplyHub {
+                    id: SupplyHubId(i),
+                    faction: actor,
+                    at: HexId(i),
+                    trucks: 2,
+                    value: 100,
+                })
+                .to_vec(),
+        );
+        scenario.initial_supply_sources = Some(vec![(
+            SupplySourceId(1),
+            InitialSupplySource {
+                at: HexId(2),
+                faction: actor,
+                kind: SourceKind::Truck,
+                value: 100,
+            },
+        )]);
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        state.stragglers_complete = true;
+        for hex in [HexId(1), HexId(2)] {
+            state.ownership.hex_owner.insert(hex, Some(actor));
+        }
+        for (phase, current, supplied, expected_queue) in [
+            (PhaseKind::Deployment, 0, None, Some(vec![0])),
+            (PhaseKind::Playing, 1, None, None),
+            (PhaseKind::Playing, 2, Some(false), Some(vec![0, 0, 2])),
+            (PhaseKind::Playing, 2, Some(true), Some(vec![0, 2])),
+        ] {
+            state.turn.phase_kind = phase;
+            state
+                .supply_hubs
+                .get_mut(&SupplyHubId(1))
+                .unwrap()
+                .in_supply = supplied;
+            state.battle_resources.truck_queues.insert(
+                actor,
+                uoc_logistics::trucks::TruckQueue::from_slots(vec![current]),
+            );
+            let before = state.clone();
+            let result = run(
+                &mut state,
+                actor,
+                GameAction::SetTrucks {
+                    trucks: vec![
+                        TruckAllocation {
+                            hex: HexId(2),
+                            change: 2,
+                        },
+                        TruckAllocation {
+                            hex: HexId(1),
+                            change: -2,
+                        },
+                    ],
+                },
+                &LegacyRulesUnderReconstruction,
+            );
+            if let Some(slots) = expected_queue {
+                let transition = result.unwrap();
+                assert!(!state.supply_hubs.contains_key(&SupplyHubId(1)));
+                assert_eq!(state.supply_hubs[&SupplyHubId(2)].trucks, 4);
+                assert_eq!(state.battle_resources.truck_queues[&actor].slots(), slots);
+                assert_eq!(
+                    state.action_history().len(),
+                    before.action_history().len() + 1
+                );
+                crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
+            } else {
+                assert_eq!(
+                    result,
+                    Err(crate::RuleRejection::InsufficientResources.into())
+                );
+            }
+            assert_eq!(state, before);
         }
     }
 
@@ -1400,6 +1578,28 @@ mod action_tests {
     }
 
     #[test]
+    fn undo_append_rejects_wrong_tail_without_removing_it() {
+        let mut state = bootstrapped();
+        let transition = run(
+            &mut state,
+            FactionId(1),
+            GameAction::Surrender,
+            &RecordAndRng,
+        )
+        .unwrap();
+        *state.action_history.last_mut().unwrap() =
+            ActionRecord::new(1, ActionActor::Human(FactionId(1)), GameAction::EndTurn);
+        let before = state.clone();
+        assert_eq!(
+            crate::transition::undo_delta(&mut state, transition.delta()),
+            Err(SimulationError::InvalidPatch(
+                "action history tail mismatch"
+            ))
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn end_turn_advances_phase_clears_history_and_keeps_the_ordinal() {
         let mut state = bootstrapped();
         let original = state.clone();
@@ -1502,6 +1702,71 @@ mod action_tests {
             Err(SimulationError::InvalidPhase)
         );
         assert_eq!(deploying, deploying_original);
+    }
+
+    #[test]
+    fn store_step_checks_target_before_spending() {
+        use crate::RuleRejection;
+        use uoc_domain::{ForcePoolIdentifier, UnitId};
+        for elite in [false, true] {
+            for (id, steps, supply, identifier, expected) in [
+                (
+                    9,
+                    1,
+                    3,
+                    "step__x__n",
+                    Some(RuleRejection::UnknownUnit(UnitId(9))),
+                ),
+                (
+                    1,
+                    0,
+                    2,
+                    "step__0__n__eq__1",
+                    Some(RuleRejection::UnknownUnit(UnitId(1))),
+                ),
+                (1, 1, 2, "step__x__n", Some(RuleRejection::UnitIneligible)),
+                (1, 1, 3, "step__x__n", None),
+                (9, 1, 2, "step__x__n__eq", None),
+                (9, 1, 2, "spec__x__s", None),
+            ] {
+                let mut state = bootstrapped();
+                state.turn.phase_kind = PhaseKind::Deployment;
+                let unit = state.units.get_mut(&UnitId(1)).unwrap();
+                unit.active_steps = steps;
+                unit.suppressed_steps = 0;
+                unit.supply_level = supply;
+                let before = state.clone();
+                let unit_id = UnitId(id);
+                let fp_identifier = ForcePoolIdentifier(identifier.into());
+                let action = if elite {
+                    GameAction::EliteStoreDeployUnit {
+                        unit_id,
+                        fp_identifier,
+                    }
+                } else {
+                    GameAction::StoreDeployUnit {
+                        unit_id,
+                        fp_identifier,
+                    }
+                };
+                let fallback = SimulationError::NotImplemented(if elite {
+                    "action_elite_store_deploy_to_unit"
+                } else {
+                    "deployment_store_deploy_to_unit"
+                });
+                assert_eq!(
+                    run(
+                        &mut state,
+                        FactionId(1),
+                        action,
+                        &LegacyRulesUnderReconstruction
+                    )
+                    .unwrap_err(),
+                    expected.map(SimulationError::Rejected).unwrap_or(fallback)
+                );
+                assert_eq!(state, before);
+            }
+        }
     }
 
     #[test]

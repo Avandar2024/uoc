@@ -12,11 +12,15 @@ use uoc_spatial::HexMap;
 /// Values mirror verified legacy field names; semantics and ranges are still TODO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitState {
+    pub recovery_movement: Option<uoc_scenario::RecoveryMovement>,
     pub id: UnitId,
     pub type_tag: String,
     pub faction: FactionId,
     pub at: Option<HexId>,
     pub hq: Option<HqId>,
+    pub has_equipment: bool,
+    pub has_defense_flag: bool,
+    pub motor_pool: Option<MotorPoolState>,
     pub active_steps: i32,     // legacy act_st
     pub suppressed_steps: i32, // legacy sup_st
     pub experience: i32,       // legacy xp
@@ -30,11 +34,48 @@ pub struct UnitState {
     pub hidden_defense: bool,  // legacy hidden_defense
     pub retreated: i32,
     pub specialists: Vec<SpecialistState>,
+    pub(crate) recovery_queue: Option<RecoveryQueue>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MotorPoolState {
+    Available,
+    Used,
 }
 /// Legacy `factions[faction].deployed`; player-slot assignment belongs to the trusted host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactionState {
     pub deployed: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryLoss {
+    Step,
+    Specialist(usize),
+}
+/// Inactive subsequence of the loss queue. Specialist slots reference the supplied
+/// roster in original dictionary iteration order (not legacy dictionary keys).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryQueue {
+    pub inactive: Vec<RecoveryLoss>,
+    pub tow_blocked: BTreeSet<usize>,
+}
+impl RecoveryQueue {
+    pub(crate) fn matches(&self, steps: usize, specialists: &[SpecialistState]) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut ordinary = 0;
+        for loss in &self.inactive {
+            match loss {
+                RecoveryLoss::Step => ordinary += 1,
+                RecoveryLoss::Specialist(i) => {
+                    if !specialists.get(*i).is_some_and(|s| !s.active) || !seen.insert(*i) {
+                        return false;
+                    }
+                }
+            }
+        }
+        ordinary == steps
+            && seen.len() == specialists.iter().filter(|s| !s.active).count()
+            && self.tow_blocked.iter().all(|i| *i < specialists.len())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecialistState {
@@ -43,11 +84,27 @@ pub struct SpecialistState {
     pub captured: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmergencyHqInputs {
+    /// None denotes a verified absent template action, not an unknown catalog.
+    pub action: Option<HqActionTerms>,
+    pub area: BTreeSet<HexId>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HqActionTerms {
+    pub level: u8,
+    pub required_level: u8,
+    pub cost: u16,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HqState {
     pub id: HqId,
     pub faction: FactionId,
     pub at: Option<HexId>,
     pub command_points: i32,
+    pub max_cp: i32,
+    pub motor_pool_branch: Option<(u8, u8)>,
+    pub motor_pool_flag: bool,
+    pub supply: u8,
     pub force_pool: Vec<ForcePoolEntry>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +170,7 @@ pub struct VisibilityState {
     /// Explicitly modeled rather than assuming any absent hex is visible.
     pub hidden_hexes: BTreeMap<FactionId, BTreeSet<HexId>>,
     pub intel_markers: BTreeMap<FactionId, BTreeSet<HexId>>,
+    pub intel_positions: BTreeMap<FactionId, BTreeSet<HexId>>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InfrastructureState {
@@ -141,20 +199,105 @@ pub enum WeatherKind {
     Mud,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardState {
-    pub type_tag: String,
-    pub unit: Option<UnitId>,
+pub struct PendingCardInput {
+    /// Resolved card catalog entry and optional reward unit.
+    pub card: BattleDeckCard,
+    /// Resolved campaign document defaults for a not-yet-created reward unit.
+    pub new_unit: Option<CardUnitRecord>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardUnitRecord {
+    pub unit_type: String,
+    pub name_brief: String,
+    pub name_full: String,
+    pub active_steps: u8,
+    pub xp: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCardBudget {
+    pub deck_limit: usize,
+    pub pending: Vec<PendingCardInput>,
+    pub units: BTreeMap<UnitId, CardUnitRecord>,
+    pub used_units_by_type: BTreeMap<String, Vec<UnitId>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TheaterAssetState {
     pub type_tag: String,
-    pub uses_remaining: i32,
+    pub uses_total: Option<u32>,
+    pub uses_turn: u32,
+    pub to_use: u32,
+    pub to_use_not_used: Option<u32>,
 }
+/// Card fields carried into this battle. Position is the deck map key (never
+/// duplicated on the card). `recoup` is the selected type catalog's amount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BattleDeckCard {
+    pub card_type: uoc_domain::CardTypeTag,
+    /// Effective catalog properties, distinct from the card type identifier.
+    pub meta_type: String,
+    pub persistent: bool,
+    /// Resolved primary and optional complete secondary reward/asset pairs.
+    pub reward: Option<AssetCardReward>,
+    pub secondary_reward: Option<AssetCardReward>,
+    pub unit: Option<UnitId>,
+    pub used: bool,
+    pub is_free: bool,
+    pub recoup: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetCardReward {
+    pub reward_type: String,
+    pub asset: String,
+}
+
+/// A row in the conference store schema (spec and equipment are exclusive).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreItem {
+    Step,
+    Equipment(String),
+    Specialist(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreOffer {
+    pub item: StoreItem,
+    pub nationality: uoc_domain::NationalityCode,
+    pub quantity: std::num::NonZeroU32,
+    pub price: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConferenceInventory {
+    pub store: Vec<StoreOffer>,
+    pub elite_store: Option<Vec<StoreOffer>>,
+}
+/// Only participating fronts that declare the current conference belong here.
+/// NoFront is the explicit source no-op, distinct from missing campaign input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BattleConferenceStores {
+    NoFront,
+    Active(BTreeMap<String, ConferenceInventory>),
+}
+
+/// Explicit battle-local input from the campaign, not a persistent campaign.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BattleCardBudget {
+    pub deck: BTreeMap<uoc_domain::CardPosition, BattleDeckCard>,
+    pub prestige: i64,
+    /// Active player's phase-zero theater asset counters, in declaration order.
+    pub player_assets: Vec<TheaterAssetState>,
+    pub pending_rewards: Option<PendingCardBudget>,
+    pub conference_stores: Option<BattleConferenceStores>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BattleResources {
+    /// None for a standalone battle with no attached campaign deck.
+    pub(crate) cards: Option<BattleCardBudget>,
+    /// Stocks not represented by the attached phase-zero campaign budget.
+    pub(crate) theater_assets: BTreeMap<FactionId, Vec<TheaterAssetState>>,
+    /// Game.new starts without the artillery preparation flag.
+    pub(crate) arty_prep: bool,
     pub scores: BTreeMap<String, i64>, // original keys include objectives, enemy_kia, casualties
-    pub pending_cards: Vec<CardState>,
-    pub theater_assets: Vec<TheaterAssetState>,
     pub enroute_units: BTreeSet<UnitId>,
     /// Effective supply values are absent when the scenario inputs are unknown.
     pub(crate) phase_supply_values: BTreeMap<FactionId, u8>,
@@ -193,6 +336,11 @@ impl ActionRecord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameState {
     pub(crate) static_map: Arc<HexMap>,
+    /// Router area and resolved action row from revision zero only.
+    pub(crate) hq_network: Option<Arc<crate::supply_search::HqNetwork>>,
+    pub(crate) emergency_hqs: BTreeMap<HqId, EmergencyHqInputs>,
+    pub(crate) relief: Arc<BTreeMap<HexId, uoc_scenario::terrain_supply::TerrainRelief>>,
+    pub(crate) recon_grid: Option<uoc_spatial::legacy_grid::LegacyGrid>,
     /// Immutable scenario playable mask; does not itself imply land or ownership.
     pub(crate) playable_hexes: BTreeSet<HexId>,
     /// None means the map-object baseline is not known to be complete.
@@ -238,6 +386,10 @@ impl GameState {
     pub(crate) fn empty_for_tests(map: Arc<HexMap>, turn: TurnState) -> Self {
         Self {
             static_map: map,
+            hq_network: None,
+            emergency_hqs: Default::default(),
+            relief: Default::default(),
+            recon_grid: None,
             playable_hexes: BTreeSet::new(),
             map_object_baseline: None,
             units: BTreeMap::new(),
