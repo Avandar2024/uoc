@@ -249,7 +249,9 @@ fn air_supply_unopposed_recovery_and_refusals() {
         let before = s.clone();
         assert_eq!(
             submit(&mut s, action.clone()),
-            Err(SimulationError::NotImplemented("action_air_supply"))
+            Err(SimulationError::MissingActionInputs(
+                uoc_domain::ActionKind::AirSupply
+            ))
         );
         assert_eq!(s, before);
         s.units.get_mut(&id).unwrap().suppressed_steps = 0;
@@ -301,7 +303,9 @@ fn air_supply_unopposed_recovery_and_refusals() {
             } else {
                 assert_eq!(
                     result,
-                    Err(SimulationError::NotImplemented("action_air_supply"))
+                    Err(SimulationError::MissingActionInputs(
+                        uoc_domain::ActionKind::AirSupply
+                    ))
                 );
             }
             assert_eq!(s, before);
@@ -1271,4 +1275,90 @@ fn deck_refusals_follow_source_order_and_are_atomic() {
         assert_eq!(submit(&mut state, action), Err(error));
         assert_eq!(state, before);
     }
+}
+
+#[test]
+fn air_supply_from_faction_stock_restores_the_ordered_queue_and_undoes() {
+    use uoc_domain::{ActionIntent, FactionId};
+    let id = UnitId(1);
+    let actor = FactionId(1);
+    let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+    scenario.initial_units[0].recovery_movement = Some(uoc_scenario::RecoveryMovement::Mountain);
+    let stock = crate::TheaterAssetState {
+        type_tag: "air_supply".into(),
+        uses_total: Some(1),
+        uses_turn: 1,
+        to_use: 1,
+        to_use_not_used: None,
+    };
+    let mut session = SimulationSession::from_scenario(&scenario)
+        .unwrap()
+        .with_theater_stocks([(actor, vec![stock])].into())
+        .unwrap()
+        .with_supply_conditions(
+            Default::default(),
+            [(
+                id,
+                crate::InitialSupplyCondition {
+                    level: 0,
+                    xp: 100,
+                    ap: 0,
+                    mp: 2,
+                },
+            )]
+            .into(),
+        )
+        .unwrap()
+        .with_unit_losses(
+            id,
+            1,
+            vec![crate::SpecialistState {
+                type_tag: "engineer".into(),
+                active: false,
+                captured: false,
+            }],
+            crate::RecoveryQueue {
+                inactive: vec![
+                    crate::RecoveryLoss::Specialist(0),
+                    crate::RecoveryLoss::Step,
+                    crate::RecoveryLoss::Step,
+                ],
+                tow_blocked: Default::default(),
+            },
+        )
+        .unwrap();
+    let before = session.state_for_tests().clone();
+    let action = GameAction::AirSupply { unit_id: id };
+    let t = session
+        .player_seat(actor)
+        .submit(ActionIntent::new(0, action.clone()))
+        .unwrap();
+    let mut after = session.state_for_tests().clone();
+    let u = &after.units[&id];
+    assert_eq!(
+        (
+            u.active_steps,
+            u.suppressed_steps,
+            u.move_points,
+            u.action_points,
+            u.supplied_by
+        ),
+        (2, 1, 3, 3, 2)
+    );
+    assert!(u.specialists[0].active);
+    assert_eq!(
+        u.recovery_queue.as_ref().unwrap().inactive,
+        [crate::RecoveryLoss::Step]
+    );
+    let stock = &after.battle_resources.theater_assets[&actor][0];
+    assert_eq!((stock.to_use, stock.uses_total), (0, Some(0)));
+    assert_eq!(
+        session
+            .player_seat(actor)
+            .submit(ActionIntent::new(1, action)),
+        Err(RuleRejection::InsufficientResources.into())
+    );
+    assert_eq!(session.state_for_tests(), &after);
+    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
+    assert_eq!(after, before);
 }

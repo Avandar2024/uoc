@@ -93,10 +93,87 @@ impl SimulationSession {
         scenario: &uoc_scenario::ScenarioDefinition,
         cards: crate::BattleCardBudget,
     ) -> Result<Self, SimulationError> {
-        let mut session = Self::from_scenario(scenario)?;
-        session.state.battle_resources.cards = Some(cards);
-        Ok(session)
+        Self::from_scenario(scenario)?.with_card_budget(cards)
     }
+
+    /// Attach a conference budget to a fresh battle, including routed sessions.
+    pub fn with_card_budget(
+        mut self,
+        cards: crate::BattleCardBudget,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0
+            || self.state.battle_resources.cards.is_some()
+            || self
+                .state
+                .turn_sequence
+                .first()
+                .is_some_and(|f| self.state.battle_resources.theater_assets.contains_key(f))
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "conflicting battle budget".into(),
+            ));
+        }
+        self.state.battle_resources.cards = Some(cards);
+        Ok(self)
+    }
+    /// Bind the active conference and decoded catalog once, before play.
+    pub fn with_store_catalog(
+        mut self,
+        catalog: crate::StoreCatalog,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0
+            || self.state.store_catalog.is_some()
+            || catalog.front.is_empty()
+            || catalog.units.iter().any(|(id, terms)| {
+                self.state
+                    .units
+                    .get(id)
+                    .is_none_or(|u| u.has_equipment != terms.equipment.is_some())
+                    || terms.nationality.0.is_empty()
+                    || terms
+                        .equipment
+                        .as_ref()
+                        .is_some_and(|(name, _)| name.is_empty() || name == "infantry")
+            })
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "invalid store catalog".into(),
+            ));
+        }
+        self.state.store_catalog = Some(std::sync::Arc::new(catalog));
+        Ok(self)
+    }
+
+    /// Complete prepositioned asset inventory for new supply hub placement.
+    pub fn with_initial_prepositioned_assets(
+        mut self,
+        entries: impl IntoIterator<Item = crate::PrepositionedAssetState>,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0 || self.state.assets_complete {
+            return Err(SimulationError::UnsupportedAction(
+                "asset inventory already sealed".into(),
+            ));
+        }
+        let mut occupied = std::collections::BTreeSet::new();
+        for entry in entries {
+            if entry
+                .at
+                .is_some_and(|at| !self.state.map().has_hex(at) || !occupied.insert(at))
+                || self
+                    .state
+                    .prepositioned_assets
+                    .insert(entry.id, entry)
+                    .is_some()
+            {
+                return Err(SimulationError::UnsupportedAction(
+                    "invalid prepositioned asset".into(),
+                ));
+            }
+        }
+        self.state.assets_complete = true;
+        Ok(self)
+    }
+
     /// Attach a verified initial HQ router area and template lookup. Never reuse
     /// the area across commits: live HQ routing is not yet ported.
     pub fn with_emergency_hq_inputs(
@@ -118,6 +195,34 @@ impl SimulationSession {
         self.state.emergency_hqs.insert(id, inputs);
         Ok(self)
     }
+    /// Attach one complete initial aggregate per occupied hex. An explicitly
+    /// empty inventory proves absence. Omission leaves truck sites unknown.
+    pub fn with_initial_stragglers(
+        mut self,
+        entries: impl IntoIterator<Item = crate::StragglersState>,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0 || self.state.stragglers_complete {
+            return Err(SimulationError::UnsupportedAction(
+                "initial stragglers already sealed".into(),
+            ));
+        }
+        let mut inventory = std::collections::BTreeMap::new();
+        for entry in entries {
+            if !self.state.map().has_hex(entry.at)
+                || !self.state.factions.contains_key(&entry.faction)
+                || !(1..=3).contains(&entry.steps)
+                || inventory.insert(entry.at, entry).is_some()
+            {
+                return Err(SimulationError::UnsupportedAction(
+                    "invalid initial straggler aggregate".into(),
+                ));
+            }
+        }
+        self.state.stragglers = inventory;
+        self.state.stragglers_complete = true;
+        Ok(self)
+    }
+
     /// Install decoded battle-start weather and unit supply counters. Omitted
     /// weather stays unknown; omitted units retain their scenario defaults.
     pub fn with_supply_conditions(
@@ -185,6 +290,27 @@ impl SimulationSession {
         unit.recovery_queue = Some(queue);
         Ok(self)
     }
+    /// Air supply needs stock even in sessions without reconnaissance geometry.
+    pub fn with_theater_stocks(
+        mut self,
+        stocks: std::collections::BTreeMap<FactionId, Vec<crate::TheaterAssetState>>,
+    ) -> Result<Self, SimulationError> {
+        if self.revision() != 0
+            || stocks.keys().any(|f| {
+                !self.state.turn_sequence.contains(f)
+                    || self.state.battle_resources.theater_assets.contains_key(f)
+                    || (self.state.battle_resources.cards.is_some()
+                        && self.state.turn_sequence.first() == Some(f))
+            })
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "conflicting theater stock".into(),
+            ));
+        }
+        self.state.battle_resources.theater_assets.extend(stocks);
+        Ok(self)
+    }
+
     /// Attach verified raster geometry and phase stocks before issuing any commands.
     /// When a deck is attached its phase-zero asset list is authoritative.
     pub fn with_recon_inputs(
@@ -201,19 +327,13 @@ impl SimulationSession {
                     usize::try_from(c.coord.u) == Ok(uv.u) && usize::try_from(c.coord.v) == Ok(uv.v)
                 }) || (self.state.playable_hexes.contains(id) && c.land_sea.is_none())
             })
-            || stocks.keys().any(|f| {
-                !self.state.turn_sequence.contains(f)
-                    || (self.state.battle_resources.cards.is_some()
-                        && self.state.turn_sequence.first() == Some(f))
-            })
         {
             return Err(SimulationError::UnsupportedAction(
                 "incompatible recon inputs".into(),
             ));
         }
         self.state.recon_grid = Some(grid);
-        self.state.battle_resources.theater_assets = stocks;
-        Ok(self)
+        self.with_theater_stocks(stocks)
     }
     /// Bootstrap with the explicitly selected legacy map and effective supply rules.
     /// Unlike `from_scenario`, this requires enough input to resolve every active
@@ -289,6 +409,49 @@ mod tests {
     use std::sync::Arc;
     use uoc_domain::{HexId, PhaseKind};
     use uoc_spatial::HexMap;
+    #[test]
+    fn initial_stragglers_require_one_valid_aggregate_per_hex() {
+        let fresh =
+            || SimulationSession::from_scenario(&uoc_scenario::fixtures::synthetic_duel()).unwrap();
+        let entry = crate::StragglersState {
+            at: HexId(1),
+            faction: FactionId(1),
+            steps: 3,
+        };
+        assert!(!fresh().state.stragglers_complete);
+        let session = fresh().with_initial_stragglers([entry.clone()]).unwrap();
+        assert_eq!(session.state.stragglers[&entry.at], entry);
+        assert!(session.with_initial_stragglers([]).is_err());
+        for invalid in [
+            crate::StragglersState {
+                at: HexId(999),
+                ..entry.clone()
+            },
+            crate::StragglersState {
+                faction: FactionId(999),
+                ..entry.clone()
+            },
+            crate::StragglersState {
+                steps: 0,
+                ..entry.clone()
+            },
+            crate::StragglersState {
+                steps: 4,
+                ..entry.clone()
+            },
+        ] {
+            assert!(fresh().with_initial_stragglers([invalid]).is_err());
+        }
+        assert!(
+            fresh()
+                .with_initial_stragglers([entry.clone(), entry])
+                .is_err()
+        );
+        let mut started = fresh();
+        started.state.revision = 1;
+        assert!(started.with_initial_stragglers([]).is_err());
+    }
+
     #[test]
     fn unauthorized_faction_is_rejected_before_unimplemented_rules() {
         let state = GameState::empty_for_tests(

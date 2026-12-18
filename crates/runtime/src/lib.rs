@@ -93,6 +93,7 @@ fn public_error_code(error: &SimulationError) -> UiRejectCode {
         | SimulationError::Rejected(_) => UiRejectCode::InvalidAction,
         SimulationError::InvalidPatch(_)
         | SimulationError::InvariantViolation { .. }
+        | SimulationError::MissingActionInputs(_)
         | SimulationError::RevisionOverflow
         | SimulationError::Logistics(_)
         | SimulationError::Spatial(_)

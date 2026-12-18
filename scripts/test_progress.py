@@ -39,6 +39,8 @@ STATIC = [
 
 
 def test_command(mode: str, show_test_output: bool = False) -> list[str]:
+    if mode == "simulation":
+        return ["cargo", "test", "-p", "uoc-simulation", *(["--", "--nocapture"] if show_test_output else [])]
     if mode == "logistics":
         return ["cargo", "test", *([] if show_test_output else ["--quiet"]), "-p", "uoc-logistics", *(["--", "--nocapture"] if show_test_output else [])]
     if mode == "strategy":
@@ -119,7 +121,7 @@ def terminate(process: subprocess.Popen[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "features", "parquet", "verus", "full"), default="quick")
+    parser.add_argument("--mode", choices=("simulation", "static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "features", "parquet", "verus", "full"), default="quick")
     parser.add_argument("--heartbeat", type=int, default=10, help="seconds between activity messages")
     parser.add_argument("--show-test-output", action="store_true", help="show successful test output and detailed test status")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per command; zero disables")
@@ -162,7 +164,7 @@ def main() -> int:
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "control_raster::tests"])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-scenario", "installed_initial_control_loads_both_phase_owners", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-simulation", "installed_initial_control_drives_owned_search", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
-            for package, test in [("uoc-scenario", "installed_st_vith_declared_sources"), ("uoc-scenario", "installed_nordwind_imports_playable_objects"), ("uoc-scenario", "installed_st_vith_imports_pontoon_and_destroyed_bridges"), ("uoc-scenario", "installed_bridge_override_marks_matching_map_bridge_destroyed"), ("uoc-simulation", "installed_destroyed_bridge_drives_owned_search"), ("uoc-simulation", "installed_st_vith_pontoon_reaches_supply"), ("uoc-simulation", "installed_overlord_ship_supplies_owned_beach")]:
+            for package, test in [("uoc-scenario", "installed_st_vith_declared_sources"), ("uoc-scenario", "installed_nordwind_imports_playable_objects"), ("uoc-scenario", "installed_st_vith_imports_pontoon_and_destroyed_bridges"), ("uoc-scenario", "installed_bridge_override_marks_matching_map_bridge_destroyed"), ("uoc-simulation", "installed_destroyed_bridge_drives_owned_search"), ("uoc-simulation", "installed_st_vith_pontoon_reaches_supply"), ("uoc-simulation", "installed_st_vith_trucks_use_live_routes"), ("uoc-simulation", "installed_overlord_ship_supplies_owned_beach")]:
                 steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", package, test, "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
             steps.append([sys.executable, "scripts/test_city_overlay.py"])
         elif args.mode == "features":

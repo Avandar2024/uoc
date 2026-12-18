@@ -401,6 +401,127 @@ pub(crate) enum HubConnection {
     Disconnected,
 }
 
+/// Only validated static inputs survive bootstrap. Resolve all mutable facts
+/// against the command's original state, including bridges and source ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HubRoutes {
+    pub(crate) topology: CsrTopology,
+    pub(crate) terrain: LegacyTerrainGrid,
+    pub(crate) vectors: LegacyVectorGrid,
+    pub(crate) table: TerrainSupplyTable,
+    pub(crate) config: SupplyConfig,
+}
+
+impl HubRoutes {
+    pub(crate) fn sites(&self, state: &GameState) -> Result<HubSites, SimulationError> {
+        let turn = state.turn();
+        if state.turn_sequence().get(turn.phase_index) != Some(&turn.active_faction) {
+            return Err(SimulationError::InvariantViolation {
+                reason: "active faction does not match the supply phase",
+            });
+        }
+        let value = *state
+            .battle_resources()
+            .phase_supply_values
+            .get(&turn.active_faction)
+            .ok_or(SimulationError::NotImplemented(
+                "effective phase supply value",
+            ))?;
+        let policy = BattleEdgePolicy {
+            state,
+            terrain: &self.terrain,
+            vectors: &self.vectors,
+            table: &self.table,
+            config: &self.config,
+            infrastructure: &StateInfrastructure(state),
+        };
+        let network = policy.hub_supply_network(turn.phase_index, &self.topology, value)?;
+        let roots = network
+            .rail
+            .keys()
+            .copied()
+            .chain(
+                network
+                    .sources
+                    .iter()
+                    .filter(|source| source.connects_road())
+                    .map(|source| source.at),
+            )
+            .collect();
+        let connected = network
+            .hubs
+            .into_iter()
+            .filter_map(|(id, connection)| {
+                (!matches!(connection, HubConnection::Disconnected)).then_some(id)
+            })
+            .collect();
+        Ok(HubSites {
+            connected,
+            roots,
+            traffic: None,
+        })
+    }
+}
+
+/// Command-local snapshot. Only new sites need the bounded forward search.
+/// router_supply.py:231–247, router_traffic.py:36–47. Unlike the reverse
+/// hub connection search, each destination must be playable and owned.
+pub(crate) struct HubSites {
+    pub(crate) connected: BTreeSet<SupplyHubId>,
+    roots: BTreeSet<HexId>,
+    traffic: Option<BTreeSet<HexId>>,
+}
+impl HubSites {
+    pub(crate) fn reaches(
+        &mut self,
+        state: &GameState,
+        routes: &HubRoutes,
+        hex: HexId,
+    ) -> Result<bool, SimulationError> {
+        if self.roots.contains(&hex) {
+            return Ok(true);
+        }
+        if let Some(cells) = &self.traffic {
+            return Ok(cells.contains(&hex));
+        }
+        let actor = state.turn().active_faction;
+        let policy = BattleEdgePolicy {
+            state,
+            terrain: &routes.terrain,
+            vectors: &routes.vectors,
+            table: &routes.table,
+            config: &routes.config,
+            infrastructure: &StateInfrastructure(state),
+        };
+        let mut seen = self.roots.clone();
+        let mut pending: VecDeque<_> = seen.iter().map(|&at| (at, 0)).collect();
+        while let Some((from, distance)) = pending.pop_front() {
+            let Some(next) =
+                next_bounded_distance(distance, routes.config.supply_hub_road_connection)
+            else {
+                continue;
+            };
+            let neighbors =
+                routes
+                    .topology
+                    .neighbors(from)
+                    .ok_or(LogisticsError::InvalidNetwork {
+                        reason: "traffic origin outside topology",
+                    })?;
+            for (to, edge) in neighbors {
+                if !seen.contains(&to)
+                    && controlled_destination(state, actor, to)?
+                    && policy.road_connection_step(from, to, edge, actor)?
+                {
+                    seen.insert(to);
+                    pending.push_back((to, next));
+                }
+            }
+        }
+        Ok(self.traffic.insert(seen).contains(&hex))
+    }
+}
+
 pub(crate) struct HubSupplyNetwork {
     pub(crate) hubs: BTreeMap<SupplyHubId, HubConnection>,
     pub(crate) rail: BTreeMap<HexId, TrafficSupplyLabel>,
@@ -1930,6 +2051,168 @@ mod tests {
             costs,
             config,
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Ardennes scenario and matching rasters"]
+    fn installed_st_vith_trucks_use_live_routes() {
+        use uoc_domain::{ActionActor, ActionIntent, GameAction, TruckAllocation};
+        installed_fixture_with(
+            "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
+            true,
+            |scenario, layers, table, config| {
+                let mut scenario = scenario.clone();
+                let actor = scenario.turn_sequence[0];
+                // Explicit fixture inputs. The installed scenario has no spare trucks.
+                scenario.initial_truck_queues.insert(actor, vec![3]);
+                scenario.deployment_enabled.insert(actor, true);
+                let mut session = crate::SimulationSession::from_scenario_with_supply_network(
+                    &scenario, layers, table, config,
+                )
+                .unwrap()
+                .with_initial_stragglers([])
+                .unwrap();
+                let ids = [SupplyHubId(1), SupplyHubId(2)];
+                let [a, b] = ids.map(|id| session.state_for_tests().supply_hubs[&id].at);
+                assert!(
+                    session
+                        .state_for_tests()
+                        .supply_sources
+                        .values()
+                        .all(|s| s.at != a && s.at != b)
+                );
+                let deploy = GameAction::DeployTruck { uv: a };
+                let batch = GameAction::SetTrucks {
+                    trucks: vec![
+                        TruckAllocation { hex: a, change: 1 },
+                        TruckAllocation { hex: b, change: 1 },
+                    ],
+                };
+                let original = session.state_for_tests().clone();
+                let first = session
+                    .player_seat(actor)
+                    .submit(ActionIntent::new(0, deploy.clone()))
+                    .unwrap();
+                let second = session
+                    .player_seat(actor)
+                    .submit(ActionIntent::new(1, batch.clone()))
+                    .unwrap();
+                let mut state = session.state_for_tests().clone();
+                assert_eq!(ids.map(|id| state.supply_hubs[&id].trucks), [3, 2]);
+                assert_eq!(state.battle_resources.truck_queues[&actor].available(0), 0);
+                crate::transition::undo_delta(&mut state, second.delta()).unwrap();
+                crate::transition::undo_delta(&mut state, first.delta()).unwrap();
+                assert_eq!(state, original);
+                // Remove the two Axis sites to exercise forward placement on
+                // actual traffic edges. Keep the three Allied IDs, including 5.
+                let mut placement = scenario.clone();
+                placement
+                    .initial_supply_hubs
+                    .as_mut()
+                    .unwrap()
+                    .retain(|hub| hub.faction != actor);
+                let fresh = || {
+                    crate::SimulationSession::from_scenario_with_supply_network(
+                        &placement, layers, table, config,
+                    )
+                    .unwrap()
+                    .with_initial_stragglers([])
+                    .unwrap()
+                };
+                let mut build = fresh().with_initial_prepositioned_assets([]).unwrap();
+                let empty = build.state_for_tests().clone();
+                for relief in [TerrainRelief::Alpine, TerrainRelief::Mountain] {
+                    let mut blocked = empty.clone();
+                    std::sync::Arc::make_mut(&mut blocked.relief).insert(a, relief);
+                    let before = blocked.clone();
+                    let cmd = crate::session::IssuedCommand::for_tests(
+                        0,
+                        ActionActor::Human(actor),
+                        deploy.clone(),
+                    );
+                    assert_eq!(
+                        crate::rules::execute_with(
+                            &mut blocked,
+                            cmd,
+                            &crate::rules::LegacyRulesUnderReconstruction
+                        ),
+                        Err(crate::RuleRejection::TruckPositionNotSupplied.into())
+                    );
+                    assert_eq!(blocked, before);
+                }
+                let create = build
+                    .player_seat(actor)
+                    .submit(ActionIntent::new(0, deploy.clone()))
+                    .unwrap();
+                let id = SupplyHubId(6);
+                let created = &build.state_for_tests().supply_hubs[&id];
+                assert_eq!(
+                    (
+                        created.at,
+                        created.faction,
+                        created.trucks,
+                        created.value,
+                        created.in_supply
+                    ),
+                    (a, actor, 1, 100, Some(true))
+                );
+                let replace = GameAction::SetTrucks {
+                    trucks: vec![
+                        TruckAllocation { hex: a, change: -1 },
+                        TruckAllocation { hex: b, change: 3 },
+                    ],
+                };
+                let swap = build
+                    .player_seat(actor)
+                    .submit(ActionIntent::new(1, replace))
+                    .unwrap();
+                let mut rebuilt = build.state_for_tests().clone();
+                assert_eq!(rebuilt.supply_hubs[&id].at, b);
+                assert_eq!(rebuilt.supply_hubs[&id].trucks, 3);
+                assert_eq!(
+                    rebuilt.battle_resources.truck_queues[&actor].available(0),
+                    0
+                );
+                crate::transition::undo_delta(&mut rebuilt, swap.delta()).unwrap();
+                crate::transition::undo_delta(&mut rebuilt, create.delta()).unwrap();
+                assert_eq!(rebuilt, empty);
+                let mut occupied = fresh()
+                    .with_initial_prepositioned_assets([crate::PrepositionedAssetState {
+                        id: uoc_domain::AssetId(1),
+                        at: Some(b),
+                        kind: "fixture".into(),
+                    }])
+                    .unwrap();
+                let prior = occupied.state_for_tests().clone();
+                assert_eq!(
+                    occupied
+                        .player_seat(actor)
+                        .submit(ActionIntent::new(0, batch.clone())),
+                    Err(crate::RuleRejection::TruckPositionNotSupplied.into())
+                );
+                assert_eq!(occupied.state_for_tests(), &prior);
+                // Simulate loss of sources without refreshing start-of-turn flags.
+                state.supply_sources.clear();
+                assert_eq!(state.supply_hubs[&ids[0]].in_supply, Some(true));
+                let before = state.clone();
+                for action in [deploy, batch] {
+                    let cmd = crate::session::IssuedCommand::for_tests(
+                        0,
+                        ActionActor::Human(actor),
+                        action,
+                    );
+                    assert_eq!(
+                        crate::rules::execute_with(
+                            &mut state,
+                            cmd,
+                            &crate::rules::LegacyRulesUnderReconstruction
+                        ),
+                        Err(crate::RuleRejection::TruckPositionNotSupplied.into())
+                    );
+                    assert_eq!(state, before);
+                }
+            },
+        );
     }
 
     #[test]

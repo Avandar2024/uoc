@@ -122,6 +122,43 @@ class ActionInventoryTests(unittest.TestCase):
         self.assertIn('action_debug_end_game: expected ActionAccess::TrustedDebug', result.stdout)
         self.assertIn('deployment_start: expected ActionAccess::PlayerOrAi', result.stdout)
 
+    def test_swapped_handler_parameters(self):
+        path = self.root / 'crates/simulation/src/action_rules/combat.rs'
+        source = path.read_text()
+        path.write_text(re.sub(r'_(att|dfe)_id:', lambda m: '_dfe_id:' if m[1] == 'att'
+                               else '_att_id:', source))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('action_combat: handler parameters', result.stdout)
+
+    def test_dispatch_preserves_argument_identity(self):
+        path = self.root / 'crates/simulation/src/rules.rs'
+        original = path.read_text()
+        for before, after, diagnostic in [
+            ('command, att_id, dfe_id)', 'command, dfe_id, att_id)', 'expected dispatcher arguments'),
+            ('command, att_id, dfe_id)', 'command, att_id, att_id)', 'expected dispatcher arguments'),
+            ('Combat { att_id, dfe_id }', 'Combat { att_id: dfe_id, dfe_id: att_id }',
+             'Combat must bind fields directly'),
+        ]:
+            with self.subTest(after=after):
+                path.write_text(original.replace(before, after, 1))
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'action_combat: {diagnostic}', result.stdout)
+
+    def test_undecorated_phase_policy_without_reference_file(self):
+        path = self.root / 'crates/domain/src/action_catalog.rs'
+        original = path.read_text()
+        for method, phase in [('action_start_turn', 'StartTurnOnly'),
+                              ('action_debug_end_game', 'PlayingOnly')]:
+            with self.subTest(method=method):
+                head, tail = original.split(f'source_method: "{method}"', 1)
+                path.write_text(head + f'source_method: "{method}"' +
+                                tail.replace('::' + phase, '::DeploymentOnly', 1))
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'{method}: project policy requires {phase}', result.stdout)
+
     def test_swapped_dispatch_targets(self):
         path = self.root / 'crates/simulation/src/rules.rs'
         deploy = 'action_rules::logistics::action_deploy_truck'
@@ -140,6 +177,26 @@ class ActionInventoryTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('action_deploy: unported handler is not an unconditional stub', result.stdout)
+
+    def test_completed_handlers_cannot_revert_to_named_stubs(self):
+        for module, methods in [
+            ('deployment', ['deployment_store_deploy_to_unit', 'action_elite_store_deploy_to_unit']),
+            ('logistics', ['action_deploy_truck', 'action_reorg_truck', 'action_set_trucks',
+                           'action_air_supply']),
+        ]:
+            path = self.root / f'crates/simulation/src/action_rules/{module}.rs'
+            source = path.read_text()
+            for method in methods:
+                with self.subTest(method=method):
+                    start = source.index('{', source.index(f'fn {method}('))
+                    end = source.index('\n}', start)
+                    path.write_text(source[:start + 1] +
+                                    f'\n    Err(SimulationError::NotImplemented("{method}"))' +
+                                    source[end:])
+                    result = self.check()
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f'{method}: port reverted to an unconditional stub', result.stdout)
+            path.write_text(source)
 
     def test_swapped_stub_labels(self):
         path = self.root / 'crates/simulation/src/action_rules/reinforcements.rs'

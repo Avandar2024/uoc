@@ -121,7 +121,7 @@ impl LegacyControlGrid {
 
 /// Validated static edge data for one grid. Samples retain source line IDs and
 /// ambiguity markers; they do not include live bridge or traffic changes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyVectorGrid {
     grid: LegacyGrid,
     river: RiverRaster,

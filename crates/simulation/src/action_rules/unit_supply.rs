@@ -68,21 +68,7 @@ pub(super) fn emergency_resupply(
                 RecoveryLoss::Specialist(i) => next.specialists[i].active = true,
             }
         }
-        // set_loss_queue() reconstructs the inactive subsequence: suppressed steps
-        // first, then inactive specialists in stable descending type order.
-        let mut specs: Vec<_> = next
-            .specialists
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.active)
-            .collect();
-        specs.sort_by(|(_, a), (_, b)| b.type_tag.cmp(&a.type_tag));
-        next.recovery_queue = Some(crate::state::RecoveryQueue {
-            inactive: std::iter::repeat_n(RecoveryLoss::Step, steps - ordinary)
-                .chain(specs.into_iter().map(|(i, _)| RecoveryLoss::Specialist(i)))
-                .collect(),
-            tow_blocked: queue.tow_blocked.clone(),
-        });
+        rebuild_losses(&mut next, steps - ordinary, queue.tow_blocked.clone());
         ordinary
     } else {
         if unit.specialists.iter().any(|s| !s.active) {
@@ -110,4 +96,26 @@ pub(super) fn emergency_resupply(
         SupplySource::Air => 2,
     };
     Ok(next)
+}
+
+// unit.py:433–469. Only the inactive subsequence belongs to recovery.
+pub(super) fn rebuild_losses(
+    unit: &mut UnitState,
+    steps: usize,
+    tow_blocked: std::collections::BTreeSet<usize>,
+) {
+    use crate::RecoveryLoss;
+    let mut specs: Vec<_> = unit
+        .specialists
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.active)
+        .collect();
+    specs.sort_by(|(_, a), (_, b)| b.type_tag.cmp(&a.type_tag));
+    unit.recovery_queue = Some(crate::RecoveryQueue {
+        inactive: std::iter::repeat_n(RecoveryLoss::Step, steps)
+            .chain(specs.into_iter().map(|(i, _)| RecoveryLoss::Specialist(i)))
+            .collect(),
+        tow_blocked,
+    });
 }

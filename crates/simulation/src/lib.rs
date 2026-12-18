@@ -14,9 +14,9 @@ pub use state::{
     AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard, BattleResources,
     CardUnitRecord, ConferenceInventory, DeterministicRandomState, EmergencyHqInputs, FactionState,
     GameState, HqActionTerms, HqState, ObjectiveState, PendingCardBudget, PendingCardInput,
-    RecoveryLoss, RecoveryQueue, SpecialistState, StoreItem, StoreOffer, StragglersState,
-    SupplyHubState, SupplySourceState, TheaterAssetState, TurnState, UnitState, WeatherKind,
-    WeatherState,
+    PrepositionedAssetState, RecoveryLoss, RecoveryQueue, SpecialistState, StoreCatalog, StoreItem,
+    StoreOffer, StoreUnitTerms, StragglersState, SupplyHubState, SupplySourceState,
+    TheaterAssetState, TurnState, UnitState, WeatherKind, WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 
@@ -31,3 +31,6 @@ mod card_action_tests;
 mod error_tests;
 #[cfg(test)]
 mod legacy_terrain_search_tests;
+
+#[cfg(test)]
+mod store_action_tests;

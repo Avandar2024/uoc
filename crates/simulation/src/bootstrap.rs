@@ -67,7 +67,6 @@ pub(crate) fn initialize_hub_network(
     config: &uoc_scenario::supply_config::SupplyConfig,
     hqs: BTreeMap<uoc_domain::HqId, (u32, Option<crate::HqActionTerms>)>,
 ) -> Result<(), SimulationError> {
-    use crate::supply_search::{BattleEdgePolicy, HubConnection, StateInfrastructure};
     let grid = layers.terrain.grid();
     let (w, h) = grid.shape();
     let mismatch = SimulationError::InvariantViolation {
@@ -108,22 +107,14 @@ pub(crate) fn initialize_hub_network(
             reason: "could not construct supply topology",
         })?;
     let actor = state.turn.active_faction;
-    let value = *state
-        .battle_resources
-        .phase_supply_values
-        .get(&actor)
-        .ok_or(SimulationError::NotImplemented(
-            "effective phase supply value",
-        ))?;
-    let policy = BattleEdgePolicy {
-        state,
-        terrain: &layers.terrain,
-        vectors: &layers.vectors,
-        table,
-        config,
-        infrastructure: &StateInfrastructure(state),
-    };
-    let network = policy.hub_supply_network(state.turn.phase_index, &topology, value)?;
+    let routes = Arc::new(crate::supply_search::HubRoutes {
+        topology,
+        terrain: layers.terrain.clone(),
+        vectors: layers.vectors.clone(),
+        table: table.clone(),
+        config: config.clone(),
+    });
+    let connected = routes.sites(state)?.connected;
     let mut ranges = BTreeMap::new();
     let mut areas = BTreeMap::new();
     for (id, (range, action)) in hqs {
@@ -144,9 +135,13 @@ pub(crate) fn initialize_hub_network(
     }
     if !ranges.is_empty() {
         state.hq_network = Some(Arc::new(crate::supply_search::HqNetwork::load(
-            topology, layers, table, ranges,
+            routes.topology.clone(),
+            layers,
+            table,
+            ranges,
         )?));
     }
+    state.hub_routes = Some(routes);
     state.emergency_hqs = areas;
     // Game.set_supply_hubs_data updates only the active faction, including
     // owned-by-the-enemy sites omitted from the connected-hub table.
@@ -155,10 +150,7 @@ pub(crate) fn initialize_hub_network(
         .values_mut()
         .filter(|hub| hub.faction == actor)
     {
-        hub.in_supply = Some(matches!(
-            network.hubs.get(&hub.id),
-            Some(HubConnection::Road { .. } | HubConnection::Direct { .. })
-        ));
+        hub.in_supply = Some(connected.contains(&hub.id));
     }
     Ok(())
 }
@@ -214,6 +206,7 @@ pub(crate) fn state_from_scenario(
 
     Ok(GameState {
         static_map: Arc::new(scenario.map.clone()),
+        hub_routes: None,
         hq_network: None,
         emergency_hqs: Default::default(),
         relief: Default::default(),
@@ -306,6 +299,8 @@ pub(crate) fn state_from_scenario(
             .collect(),
         stragglers: BTreeMap::new(),
         stragglers_complete: false,
+        store_catalog: None,
+        assets_complete: false,
         prepositioned_assets: BTreeMap::new(),
         ownership: OwnershipState {
             hex_owner: scenario.initial_ownership.clone(),

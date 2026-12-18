@@ -1,7 +1,7 @@
 //! Logistics domain: source-informed, transactional action handlers.
-use crate::rules::{HistoryEffect, ProposedAction};
+use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
-use crate::transition::{Change, StateDelta, StatePatch};
+use crate::transition::{Change, StatePatch};
 use crate::{GameState, RuleRejection, SimulationError};
 use std::collections::BTreeSet;
 use uoc_domain::*;
@@ -50,57 +50,142 @@ fn hub_has_direct_source(state: &GameState, hub: &crate::SupplyHubState) -> bool
             })
 }
 
+// The source orders ownership, terrain and capacity differently for each
+// operation. Keep those priorities explicit while sharing the predicates.
+#[derive(Clone, Copy)]
+enum TruckOperation {
+    Deploy,
+    Reorganize,
+    Allocate,
+    Withdraw,
+}
+
+impl TruckOperation {
+    fn target<'a>(
+        self,
+        state: &'a GameState,
+        snapshot: &mut Option<crate::supply_search::HubSites>,
+        hex: HexId,
+    ) -> Result<Option<&'a crate::SupplyHubState>, SimulationError> {
+        use TruckOperation::*;
+        let missing = || {
+            SimulationError::MissingActionInputs(match self {
+                Deploy => ActionKind::DeployTruck,
+                Reorganize => ActionKind::ReorganizeTruck,
+                Allocate | Withdraw => ActionKind::SetTrucks,
+            })
+        };
+        let actor = state.turn().active_faction;
+        let owned = || match state.ownership().hex_owner.get(&hex) {
+            Some(Some(owner)) if *owner == actor => Ok(()),
+            Some(_) => Err(RuleRejection::TruckPositionNotOwned.into()),
+            None => Err(missing()),
+        };
+        let site = || match check_truck_site(state, hex)? {
+            true => Ok(()),
+            false => Err(missing()),
+        };
+        let existing = || match unique_hub_at(state, hex)? {
+            Some(h) => Ok(h),
+            None if state.supply_hubs_complete => Err(RuleRejection::NoSupplyHub.into()),
+            None => Err(missing()),
+        };
+        match self {
+            Reorganize => {
+                let hub = existing()?;
+                owned()?;
+                return Ok(Some(hub));
+            }
+            Withdraw => {
+                owned()?;
+                return existing().map(Some);
+            }
+            Deploy => {
+                site()?;
+                owned()?;
+            }
+            Allocate => {
+                owned()?;
+                site()?;
+            }
+        }
+
+        let Some(h) = unique_hub_at(state, hex)? else {
+            use uoc_scenario::terrain_supply::TerrainRelief;
+            if !state.supply_hubs_complete {
+                return Err(missing());
+            }
+            if state
+                .prepositioned_assets
+                .values()
+                .any(|asset| asset.at == Some(hex))
+                || matches!(
+                    state.relief.get(&hex),
+                    Some(TerrainRelief::Alpine | TerrainRelief::Mountain)
+                )
+            {
+                return Err(RuleRejection::TruckPositionNotSupplied.into());
+            }
+            if !state.assets_complete || !state.relief.contains_key(&hex) {
+                return Err(missing());
+            }
+            let routes = state.hub_routes.as_ref().ok_or_else(&missing)?;
+            let sites = match snapshot {
+                Some(s) => s,
+                None => snapshot.insert(routes.sites(state)?),
+            };
+            if !sites.reaches(state, routes, hex)? {
+                return Err(RuleRejection::TruckPositionNotSupplied.into());
+            }
+            return Ok(None);
+        };
+        if h.trucks >= MAX_HUB_TRUCKS {
+            return Err(match self {
+                Deploy => RuleRejection::SupplyHubFull,
+                _ => RuleRejection::TruckPositionNotSupplied,
+            }
+            .into());
+        }
+        if h.faction != actor {
+            return Err(RuleRejection::TruckPositionNotSupplied.into());
+        }
+        // router_supply.py:231–247: existing hubs use live connectivity.
+        // Cache only for this command, never across a commit or undo.
+        if let Some(routes) = &state.hub_routes {
+            let sites = match snapshot {
+                Some(ids) => ids,
+                None => snapshot.insert(routes.sites(state)?),
+            };
+            if !sites.connected.contains(&h.id) {
+                return Err(RuleRejection::TruckPositionNotSupplied.into());
+            }
+        } else if !hub_has_direct_source(state, h) {
+            return Err(missing());
+        }
+        Ok(Some(h))
+    }
+}
+
 /// `Game.action_deploy_truck(self, uv)`, decompiled_game.py:896.
 /// Check current availability first (decompiled_supply_hubs.py:11–15;
-/// decompiled_gamelike.py:592–599). Only direct-source existing hubs can commit.
+/// decompiled_gamelike.py:592–599). Existing hubs require a live route or direct source.
 pub(crate) fn action_deploy_truck(
     state: &GameState,
     _command: &IssuedCommand,
     uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
+    let missing = || SimulationError::MissingActionInputs(ActionKind::DeployTruck);
+    let actor = state.turn().active_faction;
     let queue = state
         .battle_resources()
         .truck_queues
-        .get(&state.turn().active_faction)
-        .ok_or(SimulationError::NotImplemented("action_deploy_truck"))?;
+        .get(&actor)
+        .ok_or_else(missing)?;
     if queue.available(0) == 0 {
         return Err(RuleRejection::InsufficientResources.into());
     }
-    if check_truck_site(state, *uv)? {
-        match state.ownership().hex_owner.get(uv) {
-            Some(Some(owner)) if *owner == state.turn().active_faction => {
-                // Deploy checks capacity before supply eligibility (supply_hubs.py:24–30).
-                if let Some(hub) = unique_hub_at(state, *uv)? {
-                    if hub.trucks >= MAX_HUB_TRUCKS {
-                        return Err(RuleRejection::SupplyHubFull.into());
-                    }
-                    if hub.faction != *owner {
-                        return Err(RuleRejection::TruckPositionNotSupplied.into());
-                    }
-                    if hub_has_direct_source(state, hub) {
-                        if hub.trucks < 1 {
-                            return Err(SimulationError::InvariantViolation {
-                                reason: "invalid supply hub truck count",
-                            });
-                        }
-                        let mut after = state.battle_resources().clone();
-                        let current = after.truck_queues.get_mut(owner).ok_or(
-                            SimulationError::InvariantViolation {
-                                reason: "validated truck queue missing",
-                            },
-                        )?;
-                        current.remove(0, 1);
-                        let mut updated = hub.clone();
-                        updated.trucks += 1;
-                        return propose_hub_change(state, hub, Some(updated), after);
-                    }
-                }
-            }
-            Some(_) => return Err(RuleRejection::TruckPositionNotOwned.into()),
-            None => {}
-        }
-    }
-    Err(SimulationError::NotImplemented("action_deploy_truck"))
+    let hub = TruckOperation::Deploy.target(state, &mut None, *uv)?;
+    prepare_trucks(state, ActionKind::DeployTruck, &[(*uv, hub, 1)])
 }
 
 fn unique_hub_at(
@@ -126,95 +211,85 @@ pub(crate) fn action_reorg_truck(
     _command: &IssuedCommand,
     uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    let hub = match unique_hub_at(state, *uv)? {
-        Some(hub) => hub,
-        None if state.supply_hubs_complete => return Err(RuleRejection::NoSupplyHub.into()),
-        None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
-    };
-    match state.ownership().hex_owner.get(uv) {
-        Some(Some(owner)) if *owner == state.turn().active_faction => {}
-        Some(_) => return Err(RuleRejection::TruckPositionNotOwned.into()),
-        None => return Err(SimulationError::NotImplemented("action_reorg_truck")),
-    }
-    let delay = withdrawal_delay(state.turn().phase_kind, hub, "action_reorg_truck")?;
-    if !(1..=MAX_HUB_TRUCKS).contains(&hub.trucks) {
-        return Err(SimulationError::InvariantViolation {
-            reason: "invalid supply hub truck count",
-        });
-    }
-    let mut after = state.battle_resources().clone();
-    let queue = after
-        .truck_queues
-        .get_mut(&state.turn().active_faction)
-        .ok_or(SimulationError::NotImplemented("action_reorg_truck"))?;
-    queue.add(delay, 1)?;
-    let next_hub = if hub.trucks == 1 {
-        None
-    } else {
-        let mut updated = hub.clone();
-        updated.trucks -= 1;
-        Some(updated)
-    };
-    let mut proposed = propose_hub_change(state, hub, next_hub, after)?;
-    // SuppyHubReorg._changes: first increased queue slot, relative to the current turn.
-    proposed.events.push(DomainEvent::TruckReorganized {
-        faction: state.turn().active_faction,
-        available_turn: u64::from(state.turn().turn) + delay as u64,
-    });
-    Ok(proposed)
+    let hub = TruckOperation::Reorganize.target(state, &mut None, *uv)?;
+    prepare_trucks(state, ActionKind::ReorganizeTruck, &[(*uv, hub, -1)])
 }
 
 fn withdrawal_delay(
     phase: PhaseKind,
     hub: &crate::SupplyHubState,
-    action: &'static str,
+    action: ActionKind,
 ) -> Result<usize, SimulationError> {
     match phase {
         PhaseKind::Deployment => Ok(0),
         PhaseKind::Playing => hub
             .in_supply
             .map(|supplied| if supplied { 1 } else { 2 })
-            .ok_or(SimulationError::NotImplemented(action)),
+            .ok_or(SimulationError::MissingActionInputs(action)),
         _ => Err(SimulationError::InvalidPhase),
     }
 }
 
-fn propose_hub_change(
-    state: &GameState,
-    hub: &crate::SupplyHubState,
-    next_hub: Option<crate::SupplyHubState>,
-    after: crate::BattleResources,
-) -> Result<ProposedAction, SimulationError> {
-    Ok(ProposedAction {
-        delta: StateDelta {
-            before_revision: state.revision(),
-            after_revision: state
-                .revision()
-                .checked_add(1)
-                .ok_or(SimulationError::RevisionOverflow)?,
-            patches: vec![
-                StatePatch::SupplyHub {
-                    id: hub.id,
-                    value: Change {
-                        before: Some(hub.clone()),
-                        after: next_hub,
-                    },
+// gamelike.py:259–261,652–663 and entities/supply.py:117–125.
+// The ID set follows request order, including reuse after removing the maximum.
+fn hub_patch(
+    ids: &mut BTreeSet<SupplyHubId>,
+    actor: FactionId,
+    at: HexId,
+    hub: Option<&crate::SupplyHubState>,
+    change: i32,
+) -> Result<StatePatch, SimulationError> {
+    let mut next = match hub {
+        Some(h) if (1..=MAX_HUB_TRUCKS).contains(&h.trucks) => h.clone(),
+        Some(_) => {
+            return Err(SimulationError::InvariantViolation {
+                reason: "invalid supply hub truck count",
+            });
+        }
+        None => {
+            let id = SupplyHubId(ids.last().map_or(0, |id| id.0).checked_add(1).ok_or(
+                SimulationError::InvariantViolation {
+                    reason: "supply hub id overflow",
                 },
-                StatePatch::BattleResources(Change {
-                    before: state.battle_resources().clone(),
-                    after,
-                }),
-            ],
+            )?);
+            ids.insert(id);
+            crate::SupplyHubState {
+                id,
+                at,
+                faction: actor,
+                trucks: 0,
+                value: 100,
+                in_supply: Some(true),
+            }
+        }
+    };
+    let id = next.id;
+    // The Python checker only tests the original count. Reject malformed bulk
+    // requests outside the entity schema (supply.py:129–138) before patching.
+    let count = i64::from(next.trucks) + i64::from(change);
+    if count < 0 {
+        return Err(RuleRejection::InsufficientResources.into());
+    }
+    if count > i64::from(MAX_HUB_TRUCKS) {
+        return Err(RuleRejection::SupplyHubFull.into());
+    }
+    next.trucks = count as i32;
+    if count == 0 {
+        ids.remove(&id);
+    }
+    Ok(StatePatch::SupplyHub {
+        id,
+        value: Change {
+            before: hub.cloned(),
+            after: (count != 0).then_some(next),
         },
-        events: vec![DomainEvent::SupplyInvalidated],
-        history: HistoryEffect::Record,
     })
 }
 
 /// `Game.action_set_trucks(self, trucks)`, decompiled_game.py:902.
 /// `SetTrucks.check_action` rejects duplicate positions before other checks
 /// (`decompiled_supply_hubs.py:113-116`). Existing-hub effects follow verified
-/// `SetTrucks.apply` bytecode; new sites and unresolved routes fail closed.
+/// `SetTrucks.apply` bytecode; site eligibility is read from the pre-action network.
 pub(crate) fn action_set_trucks(
     state: &GameState,
     _command: &IssuedCommand,
@@ -230,59 +305,41 @@ pub(crate) fn action_set_trucks(
     // Validate the *whole* request against the pre-action state. In particular,
     // a removal cannot change the eligibility of a later addition.
     let mut changes = Vec::new();
-    let unsupported = SimulationError::NotImplemented("action_set_trucks");
-    let actor = state.turn().active_faction;
+    let mut sites = None;
     for allocation in trucks.iter().filter(|allocation| allocation.change != 0) {
-        match state.ownership().hex_owner.get(&allocation.hex) {
-            Some(owner) if *owner != Some(state.turn().active_faction) => {
-                return Err(RuleRejection::TruckPositionNotOwned.into());
-            }
-            // Negative allocations require an existing hub (source lines 125–128).
-            // Missing data cannot establish absence, or even ownership.
-            Some(_) if allocation.change < 0 => {
-                if let Some(hub) = unique_hub_at(state, allocation.hex)? {
-                    changes.push((hub, allocation.change));
-                    continue;
-                }
-                if state.supply_hubs_complete {
-                    return Err(RuleRejection::NoSupplyHub.into());
-                }
-                return Err(unsupported);
-            }
-            Some(_) => {
-                if !check_truck_site(state, allocation.hex)? {
-                    return Err(unsupported);
-                }
-                let Some(hub) = unique_hub_at(state, allocation.hex)? else {
-                    return Err(unsupported);
-                };
-                if hub.trucks >= MAX_HUB_TRUCKS || hub.faction != actor {
-                    return Err(RuleRejection::TruckPositionNotSupplied.into());
-                }
-                if !hub_has_direct_source(state, hub) {
-                    return Err(unsupported);
-                }
-                changes.push((hub, allocation.change));
-            }
-            None => return Err(unsupported),
-        }
+        let operation = if allocation.change < 0 {
+            TruckOperation::Withdraw
+        } else {
+            TruckOperation::Allocate
+        };
+        let hub = operation.target(state, &mut sites, allocation.hex)?;
+        changes.push((allocation.hex, hub, allocation.change));
     }
-    if changes.is_empty() {
-        return Err(unsupported);
-    }
+    prepare_trucks(state, ActionKind::SetTrucks, &changes)
+}
+
+// The three commands differ in target validation. Once validated they share
+// the same ordered hub changes, refund schedule, single debit and undo data.
+fn prepare_trucks(
+    state: &GameState,
+    kind: ActionKind,
+    changes: &[(HexId, Option<&crate::SupplyHubState>, i32)],
+) -> Result<ProposedAction, SimulationError> {
+    let actor = state.turn().active_faction;
     let mut after = state.battle_resources().clone();
-    let Some(queue) = after.truck_queues.get_mut(&actor) else {
-        return Err(unsupported);
-    };
+    let queue = after
+        .truck_queues
+        .get_mut(&actor)
+        .ok_or(SimulationError::MissingActionInputs(kind))?;
     let additions: u128 = changes
         .iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(_, n)| *n as u128)
+        .filter(|(_, _, n)| *n > 0)
+        .map(|(_, _, n)| *n as u128)
         .sum();
     let refunds: u128 = changes
         .iter()
-        .filter(|(_, n)| *n < 0)
-        .map(|(_, n)| u128::from(n.unsigned_abs()))
+        .filter(|(_, _, n)| *n < 0)
+        .map(|(_, _, n)| u128::from(n.unsigned_abs()))
         .sum();
     let immediate = if state.turn().phase_kind == PhaseKind::Deployment {
         refunds
@@ -293,54 +350,47 @@ pub(crate) fn action_set_trucks(
         return Err(RuleRejection::InsufficientResources.into());
     }
     let mut patches = Vec::new();
-    for (hub, n) in changes {
-        let Some(count) = hub.trucks.checked_add(n) else {
-            return Err(unsupported);
-        };
-        // Out-of-range bulk counts are not interpreted as saturation or clamping.
-        if !(1..=MAX_HUB_TRUCKS).contains(&hub.trucks) || !(0..=MAX_HUB_TRUCKS).contains(&count) {
-            return Err(unsupported);
-        }
+    let mut ids = state.supply_hubs.keys().copied().collect();
+    let mut first_refund: Option<(usize, u32)> = None;
+    for &(at, hub, n) in changes {
+        patches.push(hub_patch(&mut ids, actor, at, hub, n)?);
         if n < 0 {
-            queue.add(
-                withdrawal_delay(state.turn().phase_kind, hub, "action_set_trucks")?,
-                n.unsigned_abs(),
+            let delay = withdrawal_delay(
+                state.turn().phase_kind,
+                hub.ok_or(RuleRejection::NoSupplyHub)?,
+                kind,
             )?;
+            if first_refund.is_none_or(|(first, _)| delay < first) {
+                first_refund = Some((delay, queue.available(delay)));
+            }
+            queue.add(delay, n.unsigned_abs())?;
         }
-        let next = (count != 0).then(|| {
-            let mut next = hub.clone();
-            next.trucks = count;
-            next
-        });
-        patches.push(StatePatch::SupplyHub {
-            id: hub.id,
-            value: Change {
-                before: Some(hub.clone()),
-                after: next,
-            },
-        });
     }
     // All refunds precede the single debit (SetTrucks.apply offsets 720–788).
     let debit = u32::try_from(additions).map_err(|_| SimulationError::InvariantViolation {
         reason: "truck debit exceeds queue representation",
     })?;
-    queue.remove(0, debit);
-    patches.push(StatePatch::BattleResources(Change {
-        before: state.battle_resources().clone(),
-        after,
-    }));
-    Ok(ProposedAction {
-        delta: StateDelta {
-            before_revision: state.revision(),
-            after_revision: state
-                .revision()
-                .checked_add(1)
-                .ok_or(SimulationError::RevisionOverflow)?,
-            patches,
-        },
-        events: vec![DomainEvent::SupplyInvalidated],
-        history: HistoryEffect::Record,
-    })
+    let refund = first_refund.map(|(delay, before)| (delay, queue.available(delay) - before));
+    if queue.remove(0, debit) != debit {
+        return Err(SimulationError::InvariantViolation {
+            reason: "validated truck debit exceeds current slot",
+        });
+    }
+    let mut events = vec![DomainEvent::SupplyInvalidated];
+    if let Some((delay, trucks)) = refund {
+        events.push(DomainEvent::TruckReorganized {
+            faction: actor,
+            trucks,
+            available_turn: u64::from(state.turn().turn) + delay as u64,
+        });
+    }
+    if &after != state.battle_resources() {
+        patches.push(StatePatch::BattleResources(Change {
+            before: state.battle_resources().clone(),
+            after,
+        }));
+    }
+    super::propose_patches(state, patches, events)
 }
 
 /// `HQUnitAction.check_action` + `SupplyEmergency._apply`: HQ terms and live
@@ -374,11 +424,7 @@ pub(crate) fn action_supply_emergency(
     if hq.command_points < cost {
         return Err(RuleRejection::InsufficientResources.into());
     }
-    let unit = state
-        .units
-        .get(unit_id)
-        .filter(|u| u.active_steps != 0 || u.suppressed_steps != 0)
-        .ok_or(RuleRejection::UnknownUnit(*unit_id))?;
+    let unit = super::living_unit(state, *unit_id)?;
     if unit.hq != Some(*hq_id) || hq.at.is_none() {
         return Err(RuleRejection::UnitIneligible.into());
     }
@@ -432,7 +478,7 @@ pub(crate) fn action_supply_dump(
 }
 
 /// `Game.action_air_supply(self, unit_id)`, decompiled_game.py:998.
-/// The signature is confirmed; rule semantics remain unverified.
+/// theater_assets.py:22–47. Stock and ordered recovery commit together.
 pub(crate) fn action_air_supply(
     state: &GameState,
     _command: &IssuedCommand,
@@ -440,13 +486,9 @@ pub(crate) fn action_air_supply(
 ) -> Result<ProposedAction, SimulationError> {
     let faction = state.turn().active_faction;
     let asset = super::theater_asset::available(state, "air_supply", || {
-        SimulationError::NotImplemented("action_air_supply")
+        SimulationError::MissingActionInputs(ActionKind::AirSupply)
     })?;
-    let unit = state
-        .units
-        .get(unit_id)
-        .filter(|u| u.active_steps != 0 || u.suppressed_steps != 0)
-        .ok_or(RuleRejection::UnknownUnit(*unit_id))?;
+    let unit = super::living_unit(state, *unit_id)?;
     if unit.faction != faction || unit.supply_level == 3 {
         return Err(RuleRejection::UnitIneligible.into());
     }
@@ -455,7 +497,7 @@ pub(crate) fn action_air_supply(
         unit,
         super::unit_supply::SupplySource::Air,
         vec![asset.spend()?],
-        || SimulationError::NotImplemented("action_air_supply"),
+        || SimulationError::MissingActionInputs(ActionKind::AirSupply),
     )
 }
 

@@ -35,8 +35,9 @@ pub enum DomainEvent {
     },
     PrestigeChanged,
     SupplyInvalidated,
-    /// A single truck was returned to this faction's availability queue.
+    /// First increased return slot, before any same-command deployment debit.
     TruckReorganized {
+        trucks: u32,
         faction: FactionId,
         available_turn: u64,
     },

@@ -15,10 +15,12 @@ errors=[]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source', type=Path, help='also verify inventory definitions against decompiled_game.py (read as text only)')
 source = parser.parse_args().source
+# Explicit project policy for the two undecorated entry points.
+special_phases = {'action_start_turn': 'StartTurnOnly', 'action_debug_end_game': 'PlayingOnly'}
 source_phases = {}
 phase_decorators = {'@action': 'PlayingOnly', '@deployment_phase': 'DeploymentOnly',
                     '@action_and_deployment': 'DeploymentOrPlaying'}
-undecorated = {'action_start_turn', 'action_debug_end_game'}
+undecorated = set(special_phases)
 if source is not None:
     try:
         lines = source.read_text(encoding='utf-8').splitlines()
@@ -58,6 +60,14 @@ if source is not None:
             errors.append(f'{name}: unexpected source decorators {decorators!r}')
         else:
             source_phases[name] = phase_decorators[decorators[0]]
+
+def identifiers(raw):
+    return [part.strip() for part in raw.strip().removesuffix(',').split(',')] if raw.strip() else []
+
+parameters = {
+    row['method']: [p.partition('=')[0].strip() for p in identifiers(row['parameters'])[1:]]
+    for row in rows
+}
 # The rustfmt-formatted top-level handlers end at an unindented closing brace.
 # Keep labels local: a matching error in a different function is not evidence.
 handler_labels = {}
@@ -68,7 +78,11 @@ for path in handlers:
             errors.append('duplicate typed handler ' + name)
         # An unported handler must *only* return its named error. A fallback
         # below a successful branch is not an unconditional stub.
-        _, _, implementation = body.partition('{')
+        signature, _, implementation = body.partition('{')
+        # Ignore the unused-parameter prefix in fail-closed handlers.
+        bindings = re.findall(r'(?:^|,)\s*_?(\w+)\s*:', signature.partition(')')[0])
+        if name in parameters and bindings[2:] != parameters[name]:
+            errors.append(f'{name}: handler parameters {bindings[2:]}, expected {parameters[name]}')
         if re.fullmatch(r'\s*Err\(SimulationError::NotImplemented\(\s*"' + re.escape(name)
                         + r'"\s*,?\s*\)\)\s*', implementation):
             strict_stubs.add(name)
@@ -77,12 +91,22 @@ for path in handlers:
 # whitespace removed so these checks stay formatting-independent.
 # Bind each direct handler call to its match arm rather than checking that
 # a call exists somewhere in rules.rs (two same-typed handlers can swap).
-route_pairs = re.findall(
-    r'GameAction::(\w+)\s*(?:\{[^{}]*\})?\s*=>\s*\{?\s*'
-    r'action_rules::\w+::(\w+)\s*\(\s*state\s*,\s*command\s*[,)]',
+dispatch = re.findall(
+    r'GameAction::(\w+)\s*(?:\{([^{}]*)\})?\s*=>\s*\{?\s*'
+    r'action_rules::\w+::(\w+)\s*\(([^)]*)\)',
     rules.split('#[cfg(test)]\nmod tests', 1)[0],
 )
-routes = dict(route_pairs)
+routes = {variant: method for variant, _, method, _ in dispatch}
+# Same-typed arguments can be swapped without any compiler diagnostic.
+for variant, fields, name, args in dispatch:
+    if name not in parameters:
+        continue  # Catalog comparison below reports unknown targets.
+    params = parameters[name]
+    if sorted(identifiers(fields)) != sorted(params):
+        errors.append(f'{name}: {variant} must bind fields directly by name: {params}')
+    if identifiers(args) != ['state', 'command', *params]:
+        errors.append(f'{name}: expected dispatcher arguments state, command followed by {params}')
+
 variants = re.findall(r'^\s+([A-Z][A-Za-z0-9]+)(?:\s*\{|,)',
                       actions.split('pub enum GameAction {', 1)[1].split('\n}', 1)[0], re.M)
 # GameAction::spec() looks up metadata through kind(), independently of the
@@ -93,7 +117,7 @@ if sorted(name for name, _ in kind_pairs) != sorted(variants):
 for name, kind in kind_pairs:
     if name != kind:
         errors.append(f'GameAction::{name} maps to ActionKind::{kind}')
-if len(routes) != len(route_pairs) or set(routes) != set(variants):
+if len(routes) != len(dispatch) or set(routes) != set(variants):
     errors.append('dispatcher variants missing, duplicated or unexpected')
 if len(rows)!=63:errors.append(f'expected 63 inventory rows, got {len(rows)}')
 if len({r['method'] for r in rows})!=len(rows):errors.append('duplicate source method')
@@ -112,7 +136,10 @@ for block in re.findall(r'\bActionSpec\s*\{([^{}]*)\}', cat):
     if method is None:  # e.g. the ActionSpec struct definition
         continue
     name = method[1]
-    if name in source_phases and re.findall(r'\bphase\s*:\s*ActionPhaseFamily::(\w+)\s*,', block) != [source_phases[name]]:
+    phases = re.findall(r'\bphase\s*:\s*ActionPhaseFamily::(\w+)\s*,', block)
+    if name in special_phases and phases != [special_phases[name]]:
+        errors.append(f'{name}: project policy requires {special_phases[name]}')
+    if name in source_phases and phases != [source_phases[name]]:
         errors.append(f'{name}: source decorator requires {source_phases[name]}')
     expected_access = 'TrustedDebug' if name == 'action_debug_end_game' else 'PlayerOrAi'
     if re.findall(r'\baccess\s*:\s*ActionAccess::(\w+)\s*,', block) != [expected_access]:
@@ -151,22 +178,31 @@ if seen != expected.keys():
     errors.append(f'ActionSpec source methods differ: {sorted(seen ^ expected.keys())}')
 # Ported actions must have fixtures in uoc-simulation; every other action must fail closed.
 # Keep this list in sync with docs/ACTION_CONTRACTS.md and the changelog.
-implemented={'action_supply_emergency','action_end_turn','deployment_end','action_change_card_position','action_recoup_card','action_card_arty_prep','action_play_card','action_power_hq','action_add_pending_card','action_card_elite_store','action_card_truck','action_card_espionage','action_long_range_recon'}
-partial={'action_air_supply','deployment_store_deploy_to_unit','action_elite_store_deploy_to_unit','action_deploy_truck','action_reorg_truck','action_set_trucks'}
-for r in rows:
- m=r['method']
- if m not in handler_labels:
-  errors.append('missing typed handler ' + m)
- # A fully routed HQ command is playable at any revision. Lightweight
- # sessions may lack its catalog/router/recovery inputs, not its rule logic.
- elif m == 'action_supply_emergency' and m in strict_stubs:
-  errors.append(f'{m}: implemented handler reverted to an unconditional stub')
- elif handler_labels[m] != (set() if m in implemented and m != 'action_supply_emergency' else {m}):
-  errors.append(f'{m}: unexpected NotImplemented labels {sorted(handler_labels[m])}')
- elif m not in implemented | partial and m not in strict_stubs:
-  errors.append(f'{m}: unported handler is not an unconditional stub')
- elif m in partial and m in strict_stubs:
-  errors.append(f'{m}: partial handler reverted to an unconditional stub')
+implemented = {
+    'action_add_pending_card', 'action_air_supply', 'action_card_arty_prep',
+    'action_card_elite_store', 'action_card_espionage', 'action_card_truck',
+    'action_change_card_position', 'action_deploy_truck', 'action_elite_store_deploy_to_unit',
+    'action_end_turn', 'action_long_range_recon', 'action_play_card', 'action_power_hq',
+    'action_recoup_card', 'action_reorg_truck', 'action_set_trucks', 'action_supply_emergency',
+    'deployment_end', 'deployment_store_deploy_to_unit',
+}
+partial = set()
+if implemented & partial or (implemented | partial) - expected.keys():
+    errors.append('invalid or overlapping action implementation status')
+for row in rows:
+    name = row['method']
+    if name not in handler_labels:
+        errors.append('missing typed handler ' + name)
+        continue
+    # Emergency HQ still uses its named error for absent lightweight inputs.
+    labels = set() if name in implemented and name != 'action_supply_emergency' else {name}
+    if handler_labels[name] != labels:
+        errors.append(f'{name}: unexpected NotImplemented labels {sorted(handler_labels[name])}')
+    if name in implemented | partial:
+        if name in strict_stubs:
+            errors.append(f'{name}: port reverted to an unconditional stub')
+    elif name not in strict_stubs:
+        errors.append(f'{name}: unported handler is not an unconditional stub')
 if 'LegacyUnmapped' in actions or 'LegacyUnmapped' in rules:errors.append('legacy escape hatch still present')
 if errors:
  print('FAIL action inventory:')

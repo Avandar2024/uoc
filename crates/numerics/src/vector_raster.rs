@@ -31,7 +31,7 @@ pub struct VectorSample {
     pub undefined_line_id: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RiverRaster {
     lines: Array3<u32>,
     kinds: Array3<u8>,
@@ -44,7 +44,7 @@ pub enum TrafficRasterKind {
     Rail,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrafficRaster {
     lines: Array3<u32>,
     kinds: Array3<u8>,
@@ -52,7 +52,7 @@ pub struct TrafficRaster {
 }
 
 /// Beach identifiers on the three stored sides of each cell. Zero is absent.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BeachRaster(Array3<u32>);
 
 impl BeachRaster {

@@ -251,6 +251,26 @@ pub struct AssetCardReward {
     pub asset: String,
 }
 
+/// Resolved unit type and nationality rows, keyed by the battle's unit IDs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreUnitTerms {
+    pub nationality: uoc_domain::NationalityCode,
+    pub parent: Option<uoc_domain::NationalityCode>,
+    pub equipment: Option<(String, std::num::NonZeroU32)>,
+    pub max_steps: std::num::NonZeroU32,
+    pub max_specialists: u32,
+}
+
+/// Current campaign front and effective constants, never supplied by an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreCatalog {
+    pub front: String,
+    pub standard_xp_loss: u16,
+    pub elite_xp_loss: u16,
+    pub units: BTreeMap<UnitId, StoreUnitTerms>,
+    pub specialists: BTreeMap<String, (FactionId, uoc_domain::NationalityCode)>,
+}
+
 /// A row in the conference store schema (spec and equipment are exclusive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreItem {
@@ -336,7 +356,8 @@ impl ActionRecord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameState {
     pub(crate) static_map: Arc<HexMap>,
-    /// Router area and resolved action row from revision zero only.
+    /// Immutable routing inputs shared across transactional snapshots.
+    pub(crate) hub_routes: Option<Arc<crate::supply_search::HubRoutes>>,
     pub(crate) hq_network: Option<Arc<crate::supply_search::HqNetwork>>,
     pub(crate) emergency_hqs: BTreeMap<HqId, EmergencyHqInputs>,
     pub(crate) relief: Arc<BTreeMap<HexId, uoc_scenario::terrain_supply::TerrainRelief>>,
@@ -365,6 +386,8 @@ pub struct GameState {
     pub(crate) stragglers: BTreeMap<HexId, StragglersState>,
     /// Only a complete imported list can establish that a cell has no stragglers.
     pub(crate) stragglers_complete: bool,
+    pub(crate) store_catalog: Option<Arc<StoreCatalog>>,
+    pub(crate) assets_complete: bool,
     pub(crate) prepositioned_assets: BTreeMap<AssetId, PrepositionedAssetState>,
     pub(crate) ownership: OwnershipState,
     pub(crate) weather: WeatherState,
@@ -386,6 +409,7 @@ impl GameState {
     pub(crate) fn empty_for_tests(map: Arc<HexMap>, turn: TurnState) -> Self {
         Self {
             static_map: map,
+            hub_routes: None,
             hq_network: None,
             emergency_hqs: Default::default(),
             relief: Default::default(),
@@ -406,6 +430,8 @@ impl GameState {
             supply_sources: BTreeMap::new(),
             stragglers: BTreeMap::new(),
             stragglers_complete: false,
+            store_catalog: None,
+            assets_complete: false,
             prepositioned_assets: BTreeMap::new(),
             ownership: OwnershipState::default(),
             weather: WeatherState::default(),

@@ -39,10 +39,10 @@
 - Verify `action_start_turn(complete=False)` is replay/internal-only when `complete=true`; currently public seats reject `complete=true`.
 - Determine actual `uvt` shape/orientation and implement a lossless parser; do not conflate it with `HexEdge`.
 - Recover debug `objectives` schema before allowing the debug command through an internal capability.
-- Confirm signed `set_trucks` deltas and source mapping of `fp_identifier`.
+- Signed truck deltas and canonical force-pool identifiers are mapped in `docs/ACTION_CONTRACTS.md`. Invalid out-of-range bulk input behavior remains UNVERIFIED (`decompiled_supply_hubs.py:155–176`).
 - `SetTrucks` duplicate-position rejection follows
   `decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:113-116`;
-  UV-to-HexId identity remains UNVERIFIED. The damaged `apply` nesting was resolved by read-only bytecode inspection (see `docs/ACTION_CONTRACTS.md`). Existing-hub batch transfers with known withdrawal delay and proven direct-source additions are implemented; new sites and general routing remain open.
+  UV-to-HexId identity remains UNVERIFIED. The damaged `apply` nesting was resolved by read-only bytecode inspection (see `docs/ACTION_CONTRACTS.md`). Existing hubs use live connectivity and new sites use the bounded forward traffic search on validated scenario rasters.
 - Truck reorganization requires a hub and owned location
   (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:62-71`).
   Deployment return at delay zero and playing return at delay one/two for

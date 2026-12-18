@@ -8,6 +8,8 @@ pub enum RuleRejection {
     InvalidPhase,
     #[error("unit is not eligible for this action")]
     UnitIneligible,
+    #[error("invalid force pool identifier")]
+    InvalidForcePoolIdentifier,
     #[error("route is not legal")]
     IllegalRoute,
     #[error("no hidden playable land in the recon area")]
@@ -62,6 +64,8 @@ pub enum RuleRejection {
 pub enum SimulationError {
     #[error("unimplemented rule: {0}")]
     NotImplemented(&'static str),
+    #[error("missing battle inputs for {0:?}")]
+    MissingActionInputs(uoc_domain::ActionKind),
     #[error("unsupported action: {0}")]
     UnsupportedAction(String),
     #[error("action is invalid in the current phase")]
