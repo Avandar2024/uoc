@@ -12,17 +12,47 @@ This extends the source-informed 63-action v0.6.1 skeleton with an executable EC
 - `uoc-rendering`: read-only ECS adapter consuming view components.
 - `BridgeStage`: `CollectInput → Commit → PublishObservation → Project → Animate`.
 
-**Validation:**
+### Stable development environment on x86-64 Linux
+
+Use the repository's locked Nix shell from the project root. Nix needs the
+`nix-command` and `flakes` features. The first run needs a writable Nix cache,
+daemon access on multi-user installations, and access to any missing packages.
 
 ```bash
-python3 scripts/check_architecture.py
-python3 scripts/check_error_contracts.py
-python3 scripts/check_action_inventory.py
-python3 scripts/check_bridge_contracts.py
-cargo check --workspace
-cargo test --workspace
-cargo fmt --all --check
+./scripts/dev cargo --version
+./scripts/dev pkg-config --modversion wayland-client alsa libudev
+./scripts/dev cargo fmt --all --check
+./scripts/dev cargo check --workspace --locked
+./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 5
 ```
+
+Run `./scripts/dev` without arguments for an interactive shell. For focused
+tests use `--mode simulation`. With both local asset trees available, use
+`--mode control`. The wrapper defaults `UOC_SOURCE_ROOT` to `local-game-assets`
+and `UOC_PARQUET_ROOT` to `generated-parquet-assets` and respects overrides.
+
+For a memory-constrained Bevy build, limit Cargo parallelism and omit test
+debug symbols for this invocation. This is the full workspace test suite.
+
+```bash
+CARGO_BUILD_JOBS=4 CARGO_PROFILE_TEST_DEBUG=0 ./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 10
+```
+
+The wrapper uses `nix print-dev-env --profile` with `.#default`. Nix keeps the
+toolchain and native libraries alive through a local profile. Command runs
+reuse the generated Bash environment in ignored `target/nix-dev/` without
+contacting the daemon. Changes to `flake.nix`, `flake.lock` or `scripts/dev`
+trigger a refresh. A default `cargo clean` also removes this cache. To force
+a refresh without clearing Rust artifacts, remove only `target/nix-dev/inputs`.
+Treat the generated shell file as local executable code and never copy it
+between machines or restore it from untrusted build caches.
+
+If initialization reports a read-only Nix cache or a denied daemon socket,
+run `./scripts/dev cargo --version` once in a normal host terminal. Avoid
+`--offline` until the shell has been realized. To diagnose the flake directly,
+run `nix develop --no-write-lock-file .#default -c cargo --version`. The shell
+already provides native dependencies. Avoid manually selecting store paths,
+writing pkg-config files, or exporting machine-specific linker settings.
 
 Unit tests cover projection creation / update / removal, stale and wrong-faction observations, failed-visibility clearing, action rejection without initialized authority and a trusted *test-only* mock of the whole bridge pipeline. The scenario adapter imports supported legacy fields, and simulation can prepare certified supply data from a battle snapshot. The public `StartTurn` command still returns `NotImplemented` while its remaining effects are open.
 

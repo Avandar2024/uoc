@@ -1,5 +1,17 @@
 **Action API gate:** Before implementing any command, read `docs/ACTION_CONTRACTS.md`. Preserve every entry in `docs/action_inventory.csv`; do not bypass typed command dispatch. `python3 scripts/check_action_inventory.py` is mandatory.
 
+## Repository development shell
+
+On this x86-64 NixOS workspace, run build and test commands through `./scripts/dev`
+(e.g. `./scripts/dev cargo check --workspace --locked` and
+`./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 5`).
+Use the existing locked default flake. Never scan /nix/store for individual tools,
+hand-write pkg-config files or pin absolute store paths. If the sandbox denies
+the Nix cache or daemon, run `./scripts/dev cargo --version` with the required
+host access once to populate the cache, then resume sandboxed commands. See the
+README for refresh instructions. Keep explicit Cranelift and Verus shells for
+their respective workflows.
+
 # Type safety and numerical boundaries are non-negotiable gates
 
 **Before implementing any mathematical, graph or raster code, read `docs/NUMERICAL_ARCHITECTURE.md`. Never introduce `petgraph`; use the project-owned typed CSR topology. The chosen computing backend is `uoc-numerics` (`ndarray`, `nalgebra`, optional `faer`). No unverified gameplay formulas.**

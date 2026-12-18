@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Keep the locked dev shell alive across Nix GC and reuse it between commands.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export UOC_SOURCE_ROOT="${UOC_SOURCE_ROOT:-$PWD/local-game-assets}"
+export UOC_PARQUET_ROOT="${UOC_PARQUET_ROOT:-$PWD/generated-parquet-assets}"
+
+cache="$PWD/target/nix-dev"
+mkdir -p "$cache"
+profile="$cache/default"
+key=$(sha256sum flake.nix flake.lock scripts/dev)
+env_file="$cache/environment.bash"
+if [[ ! -e "$profile" || ! -s "$env_file" || ! -f "$cache/inputs" || $(<"$cache/inputs") != "$key" ]]; then
+    # Only environment creation needs the Nix daemon. Keep partial output private.
+    tmp=$(mktemp "$cache/env.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    nix print-dev-env --no-write-lock-file --profile "$profile" .#default > "$tmp"
+    mv "$tmp" "$env_file"
+    printf '%s\n' "$key" > "$cache/inputs"
+    trap - EXIT
+fi
+
+if (( $# == 0 )); then
+    exec nix develop "$profile"
+fi
+# Nix generates Bash setup hooks that may read unset variables.
+set +u
+source "$env_file"
+# print-dev-env creates a fresh temporary directory for each shell.
+trap 'rmdir -- "$NIX_BUILD_TOP" 2>/dev/null || true' EXIT
+"$@"
