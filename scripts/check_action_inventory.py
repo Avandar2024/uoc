@@ -179,6 +179,17 @@ if seen != expected.keys():
 # Ported actions must have fixtures in uoc-simulation; every other action must fail closed.
 # Keep this list in sync with docs/ACTION_CONTRACTS.md and the changelog.
 implemented = {
+    'action_motor_pool',
+    'action_supply_dump',
+    'action_entrenchment',
+    'action_no_retreat',
+    'action_rearguard',
+    'action_elastic_defense',
+    'action_bridge_repair',
+    'action_bridge_create',
+    'action_hq_upgrade',
+    'action_enroute_unit',
+
     'action_add_pending_card', 'action_air_supply', 'action_card_arty_prep',
     'action_card_elite_store', 'action_card_espionage', 'action_card_truck',
     'action_change_card_position', 'action_deploy_truck', 'action_elite_store_deploy_to_unit',

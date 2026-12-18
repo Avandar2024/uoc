@@ -535,3 +535,59 @@ impl SimulationSession {
         ))
     }
 }
+
+impl SimulationSession {
+    /// Initial effective catalogs are independent of player command payloads.
+    pub fn with_order_inputs(
+        mut self,
+        inputs: crate::OrderInputs,
+    ) -> Result<Self, SimulationError> {
+        let state = &mut self.state;
+        if state.revision() != 0
+            || state.battle_resources.orders.inputs.is_some()
+            || inputs.terms.keys().any(|(h, _)| !state.hqs.contains_key(h))
+            || inputs
+                .oversupply
+                .iter()
+                .any(|id| !state.hqs.contains_key(id))
+            || inputs
+                .specializations
+                .keys()
+                .any(|key| !inputs.terms.contains_key(key))
+            || inputs.rivers.iter().any(|e| {
+                e.low >= e.high || !state.map().has_hex(e.low) || !state.map().has_hex(e.high)
+            })
+            || inputs
+                .elastic_terrain
+                .iter()
+                .any(|h| !state.map().has_hex(*h))
+            || inputs.enemy_zoc.iter().any(|(f, area)| {
+                !state.factions.contains_key(f) || area.iter().any(|h| !state.map().has_hex(*h))
+            })
+            || inputs.upgrades.keys().any(|h| !state.hqs.contains_key(h))
+            || inputs.arrivals.iter().any(|(id, a)| {
+                a.unit.id != *id
+                    || a.unit.active_steps < 0
+                    || u16::try_from(a.unit.suppressed_steps).is_err()
+                    || !(0..=399).contains(&a.unit.experience)
+                    || state.units.contains_key(id)
+                    || !inputs.movement.contains_key(id)
+                    || !state.factions.contains_key(&a.unit.faction)
+                    || a.unit.hq.is_some_and(|h| {
+                        !state
+                            .hqs
+                            .get(&h)
+                            .is_some_and(|hq| hq.faction == a.unit.faction)
+                    })
+                    || a.positions.iter().any(|h| !state.map().has_hex(*h))
+            })
+        {
+            return Err(SimulationError::UnsupportedAction(
+                "invalid initial order inputs".into(),
+            ));
+        }
+        state.battle_resources.enroute_units = inputs.arrivals.keys().copied().collect();
+        state.battle_resources.orders.inputs = Some(std::sync::Arc::new(inputs));
+        Ok(self)
+    }
+}

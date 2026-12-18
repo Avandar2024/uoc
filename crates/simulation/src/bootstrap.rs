@@ -24,6 +24,34 @@ use crate::{GameState, SimulationError};
 /// Unit fields follow `UnitState.__init__` defaults (`decompiled_unit.py:52-69`).
 /// `mp` deliberately stays 0: the real value is `unit_type.move`, and no unit-type
 /// catalog is loaded yet. `ap_full` is 3 from `state/decompiled_constants.py:16-17`.
+pub(crate) fn initial_unit(unit: &uoc_scenario::InitialUnit) -> UnitState {
+    UnitState {
+        recovery_movement: unit.recovery_movement.clone(),
+        id: unit.legacy_id,
+        type_tag: unit.type_name.clone(),
+        faction: unit.faction,
+        at: Some(unit.at),
+        hq: unit.hq,
+        has_equipment: unit.has_equipment,
+        has_defense_flag: unit.has_defense_flag,
+        motor_pool: None,
+        active_steps: 1,
+        suppressed_steps: 0,
+        experience: 0,
+        entrenchment: 0,
+        supply_level: SUPPLY_FULL,
+        move_points: 0,
+        action_points: AP_FULL,
+        losses: 0,
+        ap_start_turn: true,
+        supplied_by: 0,
+        hidden_defense: true,
+        retreated: 0,
+        specialists: Vec::new(),
+        recovery_queue: None,
+    }
+}
+
 const AP_FULL: i32 = 3;
 const SUPPLY_FULL: i32 = 3;
 
@@ -175,31 +203,7 @@ pub(crate) fn state_from_scenario(
         .initial_units
         .iter()
         .map(|unit| {
-            let state = UnitState {
-                recovery_movement: unit.recovery_movement.clone(),
-                id: unit.legacy_id,
-                type_tag: unit.type_name.clone(),
-                faction: unit.faction,
-                at: Some(unit.at),
-                hq: unit.hq,
-                has_equipment: unit.has_equipment,
-                has_defense_flag: unit.has_defense_flag,
-                motor_pool: None,
-                active_steps: 1,
-                suppressed_steps: 0,
-                experience: 0,
-                entrenchment: 0,
-                supply_level: SUPPLY_FULL,
-                move_points: 0,
-                action_points: AP_FULL,
-                losses: 0,
-                ap_start_turn: true,
-                supplied_by: 0,
-                hidden_defense: true,
-                retreated: 0,
-                specialists: Vec::new(),
-                recovery_queue: None,
-            };
+            let state = initial_unit(unit);
             (unit.legacy_id, state)
         })
         .collect();

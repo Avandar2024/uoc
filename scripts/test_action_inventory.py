@@ -182,7 +182,11 @@ class ActionInventoryTests(unittest.TestCase):
         for module, methods in [
             ('deployment', ['deployment_store_deploy_to_unit', 'action_elite_store_deploy_to_unit']),
             ('logistics', ['action_deploy_truck', 'action_reorg_truck', 'action_set_trucks',
-                           'action_air_supply']),
+                           'action_air_supply', 'action_motor_pool', 'action_supply_dump']),
+            ('headquarters', ['action_hq_upgrade', 'action_entrenchment', 'action_no_retreat',
+                              'action_rearguard', 'action_elastic_defense']),
+            ('infrastructure', ['action_bridge_create', 'action_bridge_repair']),
+            ('movement', ['action_enroute_unit']),
         ]:
             path = self.root / f'crates/simulation/src/action_rules/{module}.rs'
             source = path.read_text()

@@ -78,5 +78,58 @@ The trusted host attaches a battle-local budget and a `StoreCatalog` with the se
 
 - `LegacyUvt.t`: do not interpret as HexEdge direction without evidence.
 - `DebugObjectivesUnresolved`: no public constructor; development tools must first recover its schema and create a privileged entry point.
-- `UpgradeDescription`, `ForcePoolIdentifier` and `CardTypeTag`: wrapped strings pending validation against original catalogs.
+- `ForcePoolIdentifier` and `CardTypeTag`: wrapped strings pending validation against original catalogs.
 - `uv` conversion and route shape: Rust uses validated logical hex IDs, original serializations need explicit adapters.
+
+## HQ orders, bridges, upgrades and enroute units
+
+The trusted host attaches effective catalog data once via `SimulationSession::with_order_inputs`.
+Sets are complete classifications. An omitted faction ZOC, movement allowance required
+by a decision, or HQ area is unknown. Live command areas use the routed network.
+The lightweight area provided by `with_emergency_hq_inputs` expires after revision zero.
+The dispatcher's phase policy remains authoritative. All prices, flags, units and queue
+effects commit and undo together. Source paths below are relative to `decompiled/uoc2/state`.
+
+- `game/actions/decompiled_hq_action.py:10–64` and `decompiled_hq_unit.py:14–130`
+  establish the phasing HQ, branch level, CP, attachment and range checks.
+  Motor pool either grants availability or immediately consumes it at conversion AP.
+  Supply dump preserves AP and MP only with oversupply. Entrenchment increments
+  once below level two. The deployment exception skips only movement and full AP.
+  Checked the short-circuit jumps in `lib/uoc2/state/entities/unit.pyc` as data
+  because `entities/decompiled_unit.py:638–640` has a control-flow warning.
+- No retreat, rearguard and elastic defense share the supplied, experienced,
+  non-weak and unflagged predicates. Elastic defense additionally requires mobile
+  armor on CLR, DES or HIL. The three orders remain distinct after commit.
+  See `entities/decompiled_unit.py:81–103,607–640` and
+  `entities_view/decompiled_unit.py:35–52`.
+- Bridge repair and creation check both banks, including ownership-based enemy
+  occupancy, ZOC and playable land. The UVT decoder uses validated raster geometry.
+  Repair leaves the permanent crossing destroyed with a pending repair. Creation
+  adds a pontoon under construction on river type 1 or 2. See
+  `entities/decompiled_hq.py:1021–1034`, `game/decompiled_game.py:578–579`,
+  `game/actions/decompiled_hq_bridge.py:10–51,93–112`,
+  `gamelike/decompiled_map_objects.py:202–214,229–235` and
+  `../tools/map/decompiled_vector_map_base.py:453–454`.
+- HQ upgrade consumes the first group. CP upgrades increase current and maximum
+  CP together. Specialization reduces the selected action cost and increments
+  its counter. Free specialization requires zero prior uses. Prestige is offered
+  only with fewer than three other choices. The host resolves eligible branch
+  candidates and effective cost tables. The simulation indexes them using live
+  counters. See `entities/decompiled_hq.py:546–580`,
+  `game/actions/decompiled_hq_action.py:160–230` and
+  `game/decompiled_game.py:1178–1198`. The jumps after pop(0) in
+  `lib/uoc2/state/game/game.pyc` skip dictionary removal for a nonempty queue.
+  Rejecting unaffordable choices follows the source enabled flag. The legacy
+  command handler itself does not repeat that UI check.
+- Enroute unit consumes a resolved record at an allowed, owned, playable vacant
+  land cell. It resets supply, supplier, AP and MP and rebuilds inactive losses.
+  New campaign membership is tracked within the battle. The host resolves
+  campaign HQ allocation, renames and unit type changes before bootstrap.
+  See `game/actions/decompiled_enroute.py:9–45` and
+  `gamelike/decompiled_gamelike.py:334–368`.
+
+UNVERIFIED for installed scenarios: automatic catalog and campaign import, ZOC
+refresh after future enemy movement, objective notifications for repairs
+(`game/actions/decompiled_hq_bridge.py:35–46`), and start-turn completion of
+construction (`gamelike/decompiled_map_objects.py:236ff`). The tested scope is
+one battle with explicit inputs, not campaign persistence or turn-start processing.

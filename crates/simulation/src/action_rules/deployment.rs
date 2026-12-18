@@ -124,22 +124,9 @@ fn check_elite_range(state: &GameState, unit: &crate::UnitState) -> Result<(), S
         .filter(|hq| hq.at.is_some())
         .ok_or(UnitIneligible)?;
     let at = unit.at.ok_or(UnitIneligible)?;
-    let in_range = match state
-        .hq_network
-        .as_ref()
-        .and_then(|net| net.ranges.get(&id).map(|&range| (net, range)))
-    {
-        Some((net, range)) => net.area(state, hq, range)?.contains(&at),
-        None => state
-            .emergency_hqs
-            .get(&id)
-            .filter(|_| state.revision() == 0)
-            .ok_or(SimulationError::MissingActionInputs(
-                ActionKind::EliteStoreDeployUnit,
-            ))?
-            .area
-            .contains(&at),
-    };
+    let in_range = super::orders::in_area(state, hq, &[at], || {
+        SimulationError::MissingActionInputs(ActionKind::EliteStoreDeployUnit)
+    })?;
     if !in_range {
         return Err(UnitIneligible.into());
     }

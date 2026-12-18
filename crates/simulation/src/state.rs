@@ -311,6 +311,7 @@ pub struct BattleCardBudget {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BattleResources {
+    pub(crate) orders: Orders,
     /// None for a standalone battle with no attached campaign deck.
     pub(crate) cards: Option<BattleCardBudget>,
     /// Stocks not represented by the attached phase-zero campaign budget.
@@ -524,4 +525,63 @@ impl GameState {
     pub fn rng(&self) -> &DeterministicRandomState {
         &self.rng
     }
+}
+
+/// Effective HQ catalog and pending offers supplied by the trusted scenario host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OrderInputs {
+    pub terms: BTreeMap<(HqId, uoc_domain::ActionKind), HqActionTerms>,
+    pub motor_pool_mp: Option<u16>,
+    pub oversupply: BTreeSet<HqId>,
+    pub movement: BTreeMap<UnitId, u16>,
+    pub mobile_armor: BTreeSet<UnitId>,
+    /// CLR, DES and HIL only.
+    pub elastic_terrain: BTreeSet<HexId>,
+    /// Vector river types 1 and 2 only.
+    pub rivers: BTreeSet<HexEdge>,
+    pub enemy_zoc: BTreeMap<FactionId, BTreeSet<HexId>>,
+    pub specializations: BTreeMap<(HqId, uoc_domain::ActionKind), u16>,
+    pub upgrades: BTreeMap<HqId, std::collections::VecDeque<UpgradeOffer>>,
+    pub arrivals: BTreeMap<UnitId, Arrival>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpgradeOffer {
+    /// Effective costs indexed by current max CP, with catalog fallback resolved.
+    pub cp_costs: BTreeMap<i32, u32>,
+    /// Ordered by prior specializations, including the catalog default fallback.
+    pub paid: Option<(uoc_domain::ActionKind, Vec<u32>)>,
+    pub free: Option<uoc_domain::ActionKind>,
+    pub prestige: Option<u32>,
+}
+/// Host resolves campaign renames, type and loss data before entering simulation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub unit: UnitState,
+    pub positions: BTreeSet<HexId>,
+    pub already_in_campaign: bool,
+}
+impl Arrival {
+    /// For campaign veterans, populate the resolved counters and roster before bootstrap.
+    pub fn from_record(
+        record: &uoc_scenario::InitialUnit,
+        positions: BTreeSet<HexId>,
+        already_in_campaign: bool,
+    ) -> Self {
+        let mut unit = crate::bootstrap::initial_unit(record);
+        unit.at = None;
+        Self {
+            unit,
+            positions,
+            already_in_campaign,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Orders {
+    pub inputs: Option<Arc<OrderInputs>>,
+    pub defenses: BTreeMap<UnitId, uoc_domain::ActionKind>,
+    pub dumps: BTreeSet<UnitId>,
+    pub entrenched: BTreeSet<UnitId>,
+    pub repairing: BTreeSet<HexEdge>,
+    pub new_campaign_units: BTreeSet<UnitId>,
 }

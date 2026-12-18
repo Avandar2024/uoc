@@ -44,3 +44,4 @@ fn living_unit(
         .filter(|u| i64::from(u.active_steps) + i64::from(u.suppressed_steps) != 0)
         .ok_or(crate::RuleRejection::UnknownUnit(id))
 }
+mod orders;

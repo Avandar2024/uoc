@@ -4,6 +4,12 @@ use uoc_domain::{HexId, UnitId};
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RuleRejection {
+    #[error("invalid bridge order")]
+    InvalidBridge,
+    #[error("invalid reinforcement location")]
+    InvalidArrival,
+    #[error("HQ upgrade is unavailable")]
+    InvalidUpgrade,
     #[error("action is not valid in the current phase")]
     InvalidPhase,
     #[error("unit is not eligible for this action")]

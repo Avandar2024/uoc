@@ -415,9 +415,13 @@ pub(crate) fn action_supply_emergency(
         .get(hq_id)
         .filter(|_| router.is_some() || state.revision() == 0)
         .ok_or_else(missing)?;
-    let terms = inputs
-        .action
+    let terms = state
+        .battle_resources
+        .orders
+        .inputs
         .as_ref()
+        .and_then(|d| d.terms.get(&(*hq_id, ActionKind::EmergencySupply)))
+        .or(inputs.action.as_ref())
         .filter(|a| a.level >= a.required_level)
         .ok_or(RuleRejection::HqActionUnavailable)?;
     let cost = i32::from(terms.cost);
@@ -429,10 +433,7 @@ pub(crate) fn action_supply_emergency(
         return Err(RuleRejection::UnitIneligible.into());
     }
     let at = unit.at.ok_or(RuleRejection::UnitIneligible)?;
-    let in_range = match router {
-        Some((net, range)) => net.area(state, hq, range)?.contains(&at),
-        None => inputs.area.contains(&at),
-    };
+    let in_range = super::orders::in_area(state, hq, &[at], missing)?;
     if !in_range || unit.supply_level == 3 {
         return Err(RuleRejection::UnitIneligible.into());
     }
@@ -456,25 +457,23 @@ pub(crate) fn action_supply_emergency(
 }
 
 /// `Game.action_motor_pool(self, hq_id, unit_id)`, decompiled_game.py:941.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_motor_pool(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_motor_pool"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_supply_dump(self, hq_id, unit_id)`, decompiled_game.py:944.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_supply_dump(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_supply_dump"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_air_supply(self, unit_id)`, decompiled_game.py:998.

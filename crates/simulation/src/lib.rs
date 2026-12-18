@@ -11,12 +11,13 @@ mod supply_search;
 mod transition;
 pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
 pub use state::{
-    AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard, BattleResources,
-    CardUnitRecord, ConferenceInventory, DeterministicRandomState, EmergencyHqInputs, FactionState,
-    GameState, HqActionTerms, HqState, ObjectiveState, PendingCardBudget, PendingCardInput,
-    PrepositionedAssetState, RecoveryLoss, RecoveryQueue, SpecialistState, StoreCatalog, StoreItem,
-    StoreOffer, StoreUnitTerms, StragglersState, SupplyHubState, SupplySourceState,
-    TheaterAssetState, TurnState, UnitState, WeatherKind, WeatherState,
+    Arrival, AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard,
+    BattleResources, CardUnitRecord, ConferenceInventory, DeterministicRandomState,
+    EmergencyHqInputs, FactionState, GameState, HqActionTerms, HqState, ObjectiveState,
+    OrderInputs, PendingCardBudget, PendingCardInput, PrepositionedAssetState, RecoveryLoss,
+    RecoveryQueue, SpecialistState, StoreCatalog, StoreItem, StoreOffer, StoreUnitTerms,
+    StragglersState, SupplyHubState, SupplySourceState, TheaterAssetState, TurnState, UnitState,
+    UpgradeOffer, WeatherKind, WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 
@@ -32,5 +33,7 @@ mod error_tests;
 #[cfg(test)]
 mod legacy_terrain_search_tests;
 
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod store_action_tests;

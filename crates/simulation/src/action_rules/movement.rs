@@ -1,4 +1,4 @@
-//! Movement domain: source-informed API signatures; no game rule implementations.
+//! Movement domain: typed action handlers.
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
 use crate::{GameState, SimulationError};
@@ -16,14 +16,13 @@ pub(crate) fn action_move(
 }
 
 /// `Game.action_enroute_unit(self, unit_id, uv)`, decompiled_game.py:905.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_enroute_unit(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _unit_id: &UnitId,
-    _uv: &HexId,
+    state: &GameState,
+    command: &IssuedCommand,
+    unit_id: &UnitId,
+    uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_enroute_unit"))
+    super::orders::arrive(state, command, *unit_id, *uv)
 }
 
 /// `Game.action_enroute_hq(self, hq_id, uv)`, decompiled_game.py:908.

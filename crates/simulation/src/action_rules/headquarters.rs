@@ -1,4 +1,4 @@
-//! Headquarters domain: source-informed API signatures; no game rule implementations.
+//! Headquarters domain: typed action handlers.
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
 use crate::{GameState, SimulationError};
@@ -26,58 +26,53 @@ pub(crate) fn action_hq_reorg(
 }
 
 /// `Game.action_hq_upgrade(self, hq_id, desc)`, decompiled_game.py:917.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_hq_upgrade(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _desc: &UpgradeDescription,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    desc: &UpgradeDescription,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_hq_upgrade"))
+    super::orders::upgrade(state, command, *hq_id, desc)
 }
 
 /// `Game.action_entrenchment(self, hq_id, unit_id)`, decompiled_game.py:935.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_entrenchment(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_entrenchment"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_no_retreat(self, hq_id, unit_id)`, decompiled_game.py:956.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_no_retreat(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_no_retreat"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_rearguard(self, hq_id, unit_id)`, decompiled_game.py:959.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_rearguard(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_rearguard"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_elastic_defense(self, hq_id, unit_id)`, decompiled_game.py:962.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_elastic_defense(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_elastic_defense"))
+    super::orders::unit_order(state, command, *hq_id, *unit_id)
 }
 
 /// `Game.action_recon_in_force(self, hq_id, unit_id, uv)`, decompiled_game.py:965.
