@@ -190,3 +190,15 @@
 - **A0 → Scenario（完成）**：已添加确定归属且站点清单完整时的 NoSupplyHub 拒绝；新增三种数据完整性组合的原子性测试。Nix fmt、workspace check、full 11/11 通过。未触碰场景模块。
 
 - **A0（第二批）**：接入四项空海支援、四项地面战斗、侦察与渡河；修改 simulation/action_rules、state、lib、动作清单及契约。
+- **本 Agent（combat 复核）**：依据 `crates/simulation/src/action_rules/combat.rs` 与 `docs/ACTION_CONTRACTS.md` 评估六项战斗动作；确认当前状态模型缺少经验证的战斗赔率、损失队列/撤退路径、河流/交通边事实及确定性 RNG 消耗，暂不猜测规则或伪造 StateDelta。目标文件：combat.rs、RULE_QUESTIONS.md（若补充证据）。
+- **Codex（原创战斗）** 用户授权独立 UNVERIFIED 规则。负责 simulation 原创结算模块、combat 和四项空海支援入口、测试与契约。请保留这些入口，其他工作可独立进行。
+- **Codex（原创战斗交接）** 6 项单位战斗和 4 项支援按显式启用的原创模型提交和撤销。修复动作入口及清单测试。通过 ./scripts/dev 执行 python3 scripts/check_action_inventory.py --source decompiled/uoc2/state/game/decompiled_game.py、python3 -u scripts/test_progress.py --mode simulation --heartbeat 5、python3 -u scripts/test_progress.py --mode full --heartbeat 5 --timeout 480（11/11）、cargo fmt --all --check 和 cargo check --workspace --locked。UNVERIFIED 原版等价性。下一步接入场景战斗配置和视野重算。
+- **Codex（原创战斗场景接入）** 继续 M5，修改 simulation 的 session、战斗准备、supply_search、回归和动作契约。沿用已验证的路由数据。
+- **Codex（控制区）** 用户要求停止测试。继续在 combat.rs、orders.rs、session.rs 与动作契约接入实时威胁判断，保留轻量会话旧接口。
+- **Codex（战后刷新交接）** 接入 with_routed_combat、局部视野与侦察更新、双方站点连通性和 St. Vith 合成对战。用户叫停前 ./scripts/dev python3 -u scripts/test_progress.py --mode control --heartbeat 5 --timeout 180 通过 22/22，--mode simulation --heartbeat 5 通过 10/10。用户叫停后只编辑了控制区查询、共用流标识和文档，未编译或测试这些变更。下一步为场景单位目录与初始视野接入。
+- **Codex（M2/M3）** 原创模式 Move、StartTurn、场景编制输入。涉及 simulation/action_rules、session、scenario、清单和契约。用户已停止测试。
+- **Codex（M2/M3 无界面入口）** 扩展已有 apps/sim-cli，保留 synthetic-duel，使用公开的阵营观察和命令接口。
+- **Codex（M2/M3 交接）** 写入原创 Move、StartTurn、ScenarioRasters::load_battle、SimulationSession::from_battle_document 和本地 --battle 入口。来源为 St. Vith 的场景、战役和 entity_types 行。原创成本、阶段补给和视野规则均为 UNVERIFIED。遵从用户停止测试的要求，本轮没有运行编译、格式检查、静态检查或回归。两项命令暂列 partial。下一步为无界面验收和目标时限、胜负结算。
+- **Codex（验收用例）** session/combat_tests.rs 已补写移动和双方阶段往返用例。均未执行。
+- **Codex（M7 与胜负）** 原创目标计时与战斗奖励、观察驱动的基础 CLI 对手。涉及 scenario、simulation、observation、planning、sim-cli 和契约。按要求不运行测试。
+- **Codex（目标与基础对手交接）** 接入 take/take_hold、阶段结算、本局奖励、投降方、终局结果及 --vs-ai。独立策略使用两个现有任务身份，按观察和真实提交反馈重新决策。原版计时、奖励和偏好均 UNVERIFIED。按用户要求未运行测试、静态检查或 Cargo。后续优先处理实际场景验收、奖励回滚及 AI 观察边界。

@@ -107,3 +107,33 @@ The `legacy_reinit_on` table reproduces class declarations only. The implementat
 ## Fail-closed guard contract
 
 `PlannedStep::new(action)` defaults to `GuardProvenance::Unverified`. `Plan::validate_shape()` rejects an unreviewed action plan. Once the source is inspected, a port may explicitly call `with_reviewed_guards("source path:line")` and populate the three callback categories; this is an auditable claim and **does not** exempt the action from Simulation validation. This blocks weak agents from accidentally using empty guard vectors as proof that `check_play`, `check_skip` and `check_result` were absent.
+
+## Local battle opponent
+
+The terminal's original basic opponent is independent of legacy tactical
+implementations. The order and feedback contracts follow the orchestration
+evidence in state/ai/decompiled_ai.py lines 51–88 and
+state/ai/decompiled_future_state_actions.py lines 35–54 and 68–112.
+The preferences below are original and UNVERIFIED against the source.
+
+The host requests a fresh tactical PlayerObservation after each decision.
+The active player's visible cells, own objective locations, friendly units,
+visible contacts and one-step choices are the complete planning inputs.
+The projection carries no enemy strength, odds, future RNG or fogged occupants.
+The 23-key registry and the competitive policy's missing providers stay intact.
+
+The terminal uses two existing mission identities in order. OpportunisticAttack
+selects the first available adjacent pair by stable IDs. MoveUnitsToBetterPosition
+moves at most once per unit, leaves units on their own objectives and prefers
+a step reducing the UV Manhattan distance to an objective, then to a visible
+contact. UV distance is a preference only. The simulation supplies the allowed
+edges. With no known targets the mission tries one visible neighbor.
+
+The coordinator proposes one step at a time. Guards require the friendly unit
+to be active and the exact choice to remain visible. After a committed move
+check the destination and remaining AP. After a committed attack check the
+attacker's spent AP. Rejection retires only that choice for the current
+revision. The next decision rebuilds the observation board. An exhausted
+budget, missing evidence or infrastructure failure stops the host. Only a
+FinishedTurn pulse lets the terminal choose EndTurn. This policy performs
+no multi-step forward prediction or hidden-state sampling.

@@ -1,0 +1,192 @@
+//! Trusted local hot-seat terminal. Only print the active faction's projection.
+use super::SimulationSession;
+use std::{collections::BTreeMap, io::{self, BufRead}, path::{Path, PathBuf}};
+use uoc_domain::{ActionIntent, FactionId, GameAction, HexId, PhaseKind, ScenarioId, UnitId};
+use uoc_scenario::{
+    scenario_rasters::ScenarioRasters, supply_config::SupplyConfig, terrain_supply::TerrainSupplyTable,
+};
+use uoc_simulation::WeatherKind;
+
+fn root(name: &str) -> io::Result<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing {name}")))
+}
+
+pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let source = root("UOC_SOURCE_ROOT")?;
+    let parquet = root("UOC_PARQUET_ROOT")?;
+    let base = source.join("_packages/base");
+    let factions = BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]);
+    let layers = ScenarioRasters::load(&source, &parquet, Path::new(directory), &factions, 1_000_000)?;
+    let [first, second] = layers.turn_sequence;
+    let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
+    let config = SupplyConfig::load(&base.join("config/game.yml"))?;
+    let doc = layers.load_battle(ScenarioId(1), &terrain, &base.join("data/entity_types"))?;
+    let weather = match doc.scenario.balance.weather_hint.as_deref() {
+        Some("snow") => WeatherKind::Snow,
+        Some("mud") => WeatherKind::Mud,
+        Some("dry") | None => WeatherKind::Dry,
+        Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported weather hint").into()),
+    };
+    // Explicit portfolio defaults for this local host only.
+    let mut session = SimulationSession::from_battle_document(
+        doc, &layers, &terrain, &config, 0, weather, 4, [],
+    )?;
+    println!("Original rules | seed 0 | weather {weather:?} | default HQ range 4");
+    if vs_ai {
+        println!("You control faction {}. The computer controls faction {}.", first.0, second.0);
+    }
+    println!("Commands use numeric unit and hex IDs");
+    println!("show | goals | route UNIT HEX | move UNIT HEX | attack UNIT ENEMY | deploy-end | end | start | surrender | quit");
+    let stdin = io::stdin();
+    let mut lines = stdin.lock().lines();
+    loop {
+        let (turn, side, phase) = session.active_phase();
+        println!("Turn {turn} | faction {} | {phase:?} | revision {}", side.0, session.revision());
+        if phase == PhaseKind::Completed {
+            match session.battle_result() {
+                Some((uoc_simulation::BattleOutcome::Surrender, Some(side))) =>
+                    println!("Faction {} surrendered.", side.0),
+                Some((result, _)) => println!("Faction {} finished with {result:?}.", first.0),
+                None => println!("Battle ended without a scored objective set."),
+            }
+            print_goals(&session, first)?;
+            print_goals(&session, second)?;
+            break;
+        }
+        if vs_ai && side == second {
+            computer_phase(&mut session, side, phase)?;
+            continue;
+        }
+        let Some(line) = lines.next() else { break };
+        let line = line?;
+        let tokens: Vec<_> = line.split_whitespace().collect();
+        let action = match tokens.as_slice() {
+            ["quit"] => break,
+            ["surrender"] => GameAction::Surrender,
+            ["goals"] => {
+                print_goals(&session, side)?;
+                continue;
+            }
+            ["show"] => {
+                let view = session.observe(side)?;
+                for u in view.own_units() {
+                    if let Some(at) = u.at {
+                        println!("unit {} hex {} steps {} suppressed {} AP {} MP {} supply {}",
+                            u.id.0, at.0, u.active_steps, u.suppressed_steps,
+                            u.action_points, u.move_points, u.supply_level);
+                    }
+                }
+                for e in view.enemy_contacts() {
+                    println!("contact {} hex {}", e.id.0, e.last_seen_at.0);
+                }
+                println!("visible {:?}", view.visible_hexes().iter().map(|h| h.0).collect::<Vec<_>>());
+                continue;
+            }
+            ["deploy-end"] => GameAction::DeploymentEnd,
+            ["start"] => GameAction::StartTurn { complete: false },
+            ["end"] => GameAction::EndTurn,
+            [verb, unit, target] if matches!(*verb, "route" | "move" | "attack") => {
+                let (Ok(id), Ok(dest)) = (unit.parse::<u32>(), target.parse::<u32>()) else {
+                    println!("Expected two numeric IDs");
+                    continue;
+                };
+                let unit_id = UnitId(id);
+                if *verb == "attack" {
+                    GameAction::Combat { att_id: unit_id, dfe_id: UnitId(dest) }
+                } else {
+                    let Ok(Some(route)) = session.movement_route(side, unit_id, HexId(dest)) else {
+                        println!("No legal route available");
+                        continue;
+                    };
+                    if *verb == "route" {
+                        println!("{:?}", route.iter().map(|h| h.0).collect::<Vec<_>>());
+                        continue;
+                    }
+                    GameAction::Move { unit_id, route }
+                }
+            }
+            _ => {
+                println!("Unknown command or missing argument");
+                continue;
+            }
+        };
+        let intent = ActionIntent::new(session.revision(), action);
+        if session.player_seat(side).submit(intent).is_err() {
+            println!("Command could not be committed");
+        }
+    }
+    Ok(())
+}
+
+fn print_goals(session: &SimulationSession, side: FactionId) -> Result<(), Box<dyn std::error::Error>> {
+    let view = session.observe(side)?;
+    let mut count = 0;
+    for (id, goal) in session.battle_goals(side) {
+        let at = view.visible_objectives().iter().find(|o| o.id == id).and_then(|o| o.at);
+        let category = if goal.primary { "Primary" } else { "Secondary" };
+        let location = at.map_or_else(|| "unknown".into(), |h| h.0.to_string());
+        println!("{category} goal {} at hex {location} | deadline {} | {:?} | {:?} | reward {:?}",
+            id.0, goal.rule.deadline, goal.rule.hold, goal.status, goal.rule.reward);
+        count += 1;
+    }
+    if count == 0 { println!("No timed objectives for faction {}.", side.0); }
+    Ok(())
+}
+
+fn computer_phase(
+    session: &mut SimulationSession,
+    side: FactionId,
+    phase: PhaseKind,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use uoc_planning::{
+        ActionCommitFeedback, ActionCommitStatus, AiPulse, SearchBudget,
+        basic::BasicOpponent, coordinator::RejectionClass,
+    };
+    use uoc_simulation::SimulationError;
+    let stop = || io::Error::other("computer turn interrupted before completion");
+    let boundary = match phase {
+        PhaseKind::Deployment => GameAction::DeploymentEnd,
+        PhaseKind::AwaitingTurnStart => GameAction::StartTurn { complete: false },
+        PhaseKind::Completed => return Ok(()),
+        PhaseKind::Playing => {
+            let mut opponent = BasicOpponent::begin(side);
+            let budget = SearchBudget::new(250_000, 4096)?;
+            let mut remaining = 4096usize;
+            loop {
+                remaining = remaining.checked_sub(1).ok_or_else(stop)?;
+                let view = session.tactical_observation(side).map_err(|_| stop())?;
+                match opponent.tick(&view, budget)? {
+                    AiPulse::Proposal(p) => {
+                        let intent = ActionIntent::new(p.expected_revision, p.action);
+                        let status = match session.ai_seat(side).submit(intent) {
+                            Ok(_) => ActionCommitStatus::Accepted { revision: session.revision() },
+                            Err(e) => ActionCommitStatus::Rejected {
+                                reason: match e {
+                                    SimulationError::Rejected(_) => RejectionClass::InvalidAction,
+                                    SimulationError::StaleCommand { .. } => RejectionClass::StaleRevision,
+                                    SimulationError::PermissionDenied => RejectionClass::PermissionDenied,
+                                    _ => RejectionClass::InternalFailure,
+                                }
+                            },
+                        };
+                        let fatal = matches!(&status, ActionCommitStatus::Rejected {
+                            reason: RejectionClass::InternalFailure | RejectionClass::PermissionDenied
+                        });
+                        opponent.feedback(ActionCommitFeedback { id: p.id, status })?;
+                        if fatal { return Err(stop().into()); }
+                    }
+                    AiPulse::Interrupted { .. } => continue,
+                    AiPulse::FinishedTurn => break,
+                    AiPulse::AwaitingCommit { .. } | AiPulse::BlockedOnEvidence { .. }
+                        | AiPulse::NeedObservation { .. } => return Err(stop().into()),
+                }
+            }
+            // The host alone decides when a no-candidate result ends the phase.
+            GameAction::EndTurn
+        }
+    };
+    let intent = ActionIntent::new(session.revision(), boundary);
+    session.ai_seat(side).submit(intent).map_err(|_| stop())?;
+    Ok(())
+}

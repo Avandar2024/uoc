@@ -420,10 +420,22 @@ impl HubRoutes {
                 reason: "active faction does not match the supply phase",
             });
         }
+        self.sites_for_phase(state, turn.phase_index)
+    }
+
+    pub(crate) fn sites_for_phase(
+        &self,
+        state: &GameState,
+        phase: usize,
+    ) -> Result<HubSites, SimulationError> {
+        let faction = state
+            .turn_sequence()
+            .get(phase)
+            .ok_or(SimulationError::InvalidPatch("missing supply phase"))?;
         let value = *state
             .battle_resources()
             .phase_supply_values
-            .get(&turn.active_faction)
+            .get(faction)
             .ok_or(SimulationError::NotImplemented(
                 "effective phase supply value",
             ))?;
@@ -435,7 +447,7 @@ impl HubRoutes {
             config: &self.config,
             infrastructure: &StateInfrastructure(state),
         };
-        let network = policy.hub_supply_network(turn.phase_index, &self.topology, value)?;
+        let network = policy.hub_supply_network(phase, &self.topology, value)?;
         let roots = network
             .rail
             .keys()
@@ -2051,6 +2063,140 @@ mod tests {
             costs,
             config,
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Ardennes scenario and matching rasters"]
+    fn installed_st_vith_combat_refreshes_both_networks() {
+        use uoc_domain::{ActionIntent, GameAction, UnitId};
+        installed_fixture_with(
+            "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
+            true,
+            |scenario, layers, table, config| {
+                let mut sc = scenario.clone();
+                let [actor, enemy] = layers.turn_sequence;
+                sc.deployment_enabled.insert(actor, false);
+                // Synthetic combatants on actual cells. Prefer a front-line edge
+                // without a river, so Combat needs no extra HQ catalog.
+                let grid = layers.terrain.grid();
+                let land = |at| {
+                    sc.playable_hexes.contains(&at)
+                        && sc.map.land_sea(at) == Some(uoc_spatial::LandSea::Land)
+                };
+                let (a, d) = sc
+                    .playable_hexes
+                    .iter()
+                    .copied()
+                    .filter(|&h| land(h) && sc.initial_ownership[&h] == Some(actor))
+                    .find_map(|a| {
+                        grid.neighbors(a)
+                            .unwrap()
+                            .into_iter()
+                            .flatten()
+                            .find(|&d| {
+                                land(d)
+                                    && sc.initial_ownership[&d] == Some(enemy)
+                                    && matches!(
+                                        static_edge_features(layers.vectors.edge(a, d).unwrap())
+                                            .unwrap()
+                                            .0,
+                                        Barrier::None
+                                    )
+                            })
+                            .map(|d| (a, d))
+                    })
+                    .unwrap();
+                for (id, faction, at) in [(1, actor, a), (2, enemy, d)] {
+                    sc.initial_units.push(uoc_scenario::InitialUnit {
+                        legacy_id: UnitId(id),
+                        recovery_movement: None,
+                        hq: None,
+                        has_equipment: false,
+                        has_defense_flag: false,
+                        faction,
+                        type_name: "fixture".into(),
+                        at,
+                    });
+                    sc.initial_fow.insert(
+                        faction,
+                        sc.playable_hexes
+                            .iter()
+                            .copied()
+                            .filter(|h| *h != a && *h != d)
+                            .collect(),
+                    );
+                }
+                let cond = crate::InitialSupplyCondition {
+                    level: 3,
+                    xp: 100,
+                    ap: 3,
+                    mp: 4,
+                };
+                let weather = crate::WeatherState {
+                    per_hex: sc
+                        .playable_hexes
+                        .iter()
+                        .map(|&h| (h, crate::WeatherKind::Dry))
+                        .collect(),
+                };
+                let mut session = crate::SimulationSession::from_scenario_with_supply_network(
+                    &sc, layers, table, config,
+                )
+                .unwrap()
+                .with_initial_stragglers([])
+                .unwrap()
+                .with_supply_conditions(weather, [(UnitId(1), cond), (UnitId(2), cond)].into())
+                .unwrap()
+                .with_routed_combat(Default::default(), 0, [])
+                .unwrap();
+                for (id, n) in [(1, 8), (2, 2)] {
+                    session = session
+                        .with_unit_losses(
+                            UnitId(id),
+                            n,
+                            vec![],
+                            crate::RecoveryQueue {
+                                inactive: vec![],
+                                tow_blocked: Default::default(),
+                            },
+                        )
+                        .unwrap();
+                }
+                let before = session.state_for_tests().clone();
+                let t = session
+                    .player_seat(actor)
+                    .submit(ActionIntent::new(
+                        0,
+                        GameAction::Combat {
+                            att_id: UnitId(1),
+                            dfe_id: UnitId(2),
+                        },
+                    ))
+                    .unwrap();
+                let mut after = session.state_for_tests().clone();
+                assert_eq!(after.ownership.hex_owner[&d], Some(actor));
+                assert_ne!(before.visibility, after.visibility);
+                for (phase, f) in after.turn_sequence.iter().enumerate() {
+                    let sites = after
+                        .hub_routes
+                        .as_ref()
+                        .unwrap()
+                        .sites_for_phase(&after, phase)
+                        .unwrap();
+                    let hubs: Vec<_> = after
+                        .supply_hubs
+                        .values()
+                        .filter(|h| h.faction == *f)
+                        .collect();
+                    assert!(!hubs.is_empty());
+                    for h in hubs {
+                        assert_eq!(h.in_supply, Some(sites.connected.contains(&h.id)));
+                    }
+                }
+                crate::transition::undo_delta(&mut after, t.delta()).unwrap();
+                assert_eq!(after, before);
+            },
+        );
     }
 
     #[test]

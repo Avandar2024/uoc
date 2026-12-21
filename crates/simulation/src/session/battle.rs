@@ -1,0 +1,180 @@
+//! Trusted boundary from decoded scenario rows to the opt-in original model.
+use super::SimulationSession;
+use crate::{
+    HqActionTerms, ObjectiveState, OrderInputs, RecoveryLoss, RecoveryQueue, SimulationError,
+    SpecialistState, StragglersState, TheaterAssetState, WeatherKind, WeatherState,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use uoc_domain::ActionKind;
+use uoc_scenario::{
+    scenario_rasters::{ScenarioRasters, battle::BattleDocument},
+    supply_config::SupplyConfig,
+    terrain_supply::TerrainSupplyTable,
+};
+
+impl SimulationSession {
+    /// No command may supply catalog values. The host explicitly chooses the
+    /// weather and range policy for HQ templates with no fixed_range.
+    pub fn from_battle_document(
+        doc: BattleDocument,
+        layers: &ScenarioRasters,
+        terrain: &TerrainSupplyTable,
+        config: &SupplyConfig,
+        seed: u64,
+        weather: WeatherKind,
+        default_hq_range: u32,
+        stragglers: impl IntoIterator<Item = StragglersState>,
+    ) -> Result<Self, SimulationError> {
+        let invalid = || SimulationError::UnsupportedAction("inconsistent battle roster".into());
+        let mut orders = OrderInputs::default();
+        for t in doc.terms {
+            let Some(kind) = ActionKind::ALL.into_iter().find(|kind| {
+                kind.spec().source_method.strip_prefix("action_") == Some(t.action.as_str())
+            }) else {
+                // The source catalog can include abilities outside the action inventory.
+                continue;
+            };
+            let terms = HqActionTerms {
+                level: t.level,
+                required_level: t.required,
+                cost: t.cost,
+            };
+            if orders.terms.insert((t.hq, kind), terms).is_some() {
+                return Err(invalid());
+            }
+        }
+        let ranges = doc.ranges.into_iter().map(|(id, range)| {
+            let emergency = orders.terms.get(&(id, ActionKind::EmergencySupply)).cloned();
+            (id, (range.unwrap_or(default_hq_range), emergency))
+        }).collect();
+        let mut session = Self::from_scenario_with_routed_hqs(
+            &doc.scenario, layers, terrain, config, ranges,
+        )?.with_initial_stragglers(stragglers)?;
+        if session.state.units.len() != doc.strengths.len() {
+            return Err(invalid());
+        }
+        session.state.weather = WeatherState {
+            per_hex: session.state.playable_hexes.iter().map(|&h| (h, weather)).collect(),
+        };
+        for (id, row) in doc.strengths {
+            let unit = session.state.units.get_mut(&id).ok_or_else(invalid)?;
+            if row.experience > 399 || row.supply > 3 || row.entrenchment > 2
+                || (row.active == 0 && row.suppressed == 0) {
+                return Err(invalid());
+            }
+            unit.experience = i32::from(row.experience);
+            unit.supply_level = i32::from(row.supply);
+            unit.entrenchment = i32::from(row.entrenchment);
+            unit.action_points = if row.active == 0 { 0 } else { 3 };
+            unit.ap_start_turn = row.active != 0;
+            unit.move_points = match (row.active, row.supply) {
+                (0, _) => 0,
+                (_, 0) => i32::from(row.movement / 2),
+                _ => i32::from(row.movement),
+            };
+            orders.movement.insert(id, row.movement);
+            orders.specialist_limits.insert(id, row.max_specialists);
+            // Keep explicitly indexed rows in declaration order, followed by
+            // unindexed rows. This fresh scenario has no saved towing exclusions.
+            let mut roster = row.specialists;
+            roster.sort_by_key(|spec| spec.idx.is_none());
+            let specialists: Vec<_> = roster.into_iter().map(|sp| SpecialistState {
+                type_tag: sp.tag,
+                active: sp.active,
+                captured: sp.captured,
+            }).collect();
+            let mut inactive = vec![RecoveryLoss::Step; usize::from(row.suppressed)];
+            inactive.extend(specialists.iter().enumerate()
+                .filter(|(_, sp)| !sp.active)
+                .map(|(slot, _)| RecoveryLoss::Specialist(slot)));
+            session = session.with_unit_losses(id, i32::from(row.active), specialists,
+                RecoveryQueue { inactive, tow_blocked: BTreeSet::new() })?;
+        }
+        if doc.defenses.keys().chain(&doc.dumps).any(|id| !session.state.units.contains_key(id)) {
+            return Err(invalid());
+        }
+        session.state.battle_resources.orders.defenses = doc.defenses;
+        session.state.battle_resources.orders.dumps = doc.dumps;
+        let mut stocks = BTreeMap::new();
+        for (side, rows) in doc.assets {
+            let assets = rows.into_iter().map(|row| TheaterAssetState {
+                type_tag: row.asset,
+                uses_turn: row.uses_turn,
+                uses_total: row.uses_total,
+                to_use: row.uses_total.map_or(row.uses_turn, |n| n.min(row.uses_turn)),
+                to_use_not_used: None,
+            }).collect();
+            stocks.insert(side, assets);
+        }
+        if !doc.objectives.keys().eq(doc.objective_rules.keys()) {
+            return Err(invalid());
+        }
+        for (id, rule) in doc.objective_rules {
+            let &(_, _, primary) = doc.objectives.get(&id).ok_or_else(invalid)?;
+            session.state.battle_resources.goals.insert(id, crate::BattleGoal {
+                primary, rule, status: crate::GoalStatus::Pending,
+            });
+        }
+        let objectives = doc.objectives.into_iter().map(|(id, (at, player, primary))| {
+            ObjectiveState {
+                id, at: Some(at), player_faction: Some(player), primary,
+                controlling_faction: doc.scenario.initial_ownership.get(&at).copied().flatten(),
+            }
+        });
+        session = session.with_recon_inputs(layers.terrain.grid(), stocks)?
+            .with_routed_combat(orders, seed, objectives)?;
+        // Only the original scenario entry point creates initial sight. Ordinary
+        // sessions with no fog input still see no enemy contacts.
+        let state = &mut session.state;
+        let map = state.battle_resources.orders.inputs.as_deref()
+            .and_then(|data| data.combat.as_ref()).ok_or_else(invalid)?;
+        for &faction in &state.turn_sequence {
+            if state.visibility.hidden_hexes.contains_key(&faction) { continue; }
+            let seen = crate::rules::action_rules::combat::refresh::sight(state, map, faction)?;
+            let hidden = state.map().cells().keys().copied().filter(|h| !seen.contains(h)).collect();
+            state.visibility.hidden_hexes.insert(faction, hidden);
+        }
+        Ok(session)
+    }
+}
+
+impl SimulationSession {
+    /// Only expose goals belonging to the current seat until play is over.
+    pub fn battle_goals(&self, viewer: uoc_domain::FactionId)
+        -> impl Iterator<Item = (uoc_domain::ObjectiveId, &crate::BattleGoal)> + '_
+    {
+        self.state.battle_resources.goals.iter().filter_map(move |(&id, goal)| {
+            let obj = self.state.objectives.get(&id)?;
+            (obj.player_faction == Some(viewer) && (viewer == self.state.turn.active_faction
+                || self.state.turn.phase_kind == uoc_domain::PhaseKind::Completed))
+                .then_some((id, goal))
+        })
+    }
+
+    /// Outcome is relative to the first faction. Surrender identifies the conceding seat.
+    pub fn battle_result(&self) -> Option<(crate::BattleOutcome, Option<uoc_domain::FactionId>)> {
+        let resources = &self.state.battle_resources;
+        Some((resources.outcome?, resources.surrendered_by))
+    }
+}
+
+impl SimulationSession {
+    /// Same filtered choices for both human and AI seats. The host must request
+    /// a new projection after each commit.
+    pub fn tactical_observation(
+        &self,
+        side: uoc_domain::FactionId,
+    ) -> Result<uoc_observation::PlayerObservation, SimulationError> {
+        if side != self.state.turn.active_faction {
+            return Err(SimulationError::PermissionDenied);
+        }
+        if self.state.turn.phase_kind != uoc_domain::PhaseKind::Playing
+            || self.state.rng.algorithm_tag != crate::state::COMBAT_STREAM
+        {
+            return Err(SimulationError::InvalidPhase);
+        }
+        let view = self.observe(side).map_err(|_| SimulationError::InvalidPatch("tactical view"))?;
+        let options = crate::rules::action_rules::combat::tactical_options(&self.state, &view)?;
+        Ok(view.with_tactics(options))
+    }
+}

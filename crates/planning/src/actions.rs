@@ -28,6 +28,8 @@ impl SearchBudget {
 pub enum GuardProvenance {
     /// Default for all newly created steps. Plans containing this must not execute.
     Unverified,
+    /// Explicit preflight and postconditions for a project-owned policy.
+    OriginalPolicy { contract: &'static str },
     /// Human/agent traced the source action constructor and documented its callbacks.
     SourceReviewed { source: &'static str },
 }
@@ -94,10 +96,14 @@ impl Plan {
                 reason: "empty action plan",
             });
         }
-        if self
-            .steps
-            .iter()
-            .any(|step| matches!(step.guard_provenance, GuardProvenance::Unverified))
+        if self.steps.iter().any(|step| match &step.guard_provenance {
+            GuardProvenance::Unverified => true,
+            GuardProvenance::SourceReviewed { source } => source.trim().is_empty(),
+            GuardProvenance::OriginalPolicy { contract } => {
+                contract.trim().is_empty() || step.can_play_when.is_empty()
+                    || step.check_after.is_empty()
+            }
+        })
         {
             return Err(PlanningError::InvalidCandidate {
                 reason: "action callback guard contract not source-reviewed",

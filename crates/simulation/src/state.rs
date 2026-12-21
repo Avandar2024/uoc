@@ -186,6 +186,8 @@ pub struct DeterministicRandomState {
     pub state_bytes: Vec<u8>,
 }
 
+pub(crate) const COMBAT_STREAM: &str = "combat-splitmix64-v1";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WeatherState {
     /// An absent entry means unknown, not dry weather.
@@ -311,6 +313,10 @@ pub struct BattleCardBudget {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BattleResources {
+    pub(crate) goals: BTreeMap<ObjectiveId, BattleGoal>,
+    pub(crate) surrendered_by: Option<FactionId>,
+    pub(crate) command_bonus: BTreeMap<FactionId, i32>,
+    pub(crate) specialist_reserves: BTreeMap<FactionId, Vec<String>>,
     /// Outcome for turn_seq[0], independently of the phasing faction.
     pub outcome: Option<BattleOutcome>,
     pub(crate) orders: Orders,
@@ -555,6 +561,8 @@ pub struct SabotageTargets {
 /// Effective HQ catalog and pending offers supplied by the trusted scenario host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrderInputs {
+    pub specialist_limits: BTreeMap<UnitId, u16>,
+    pub combat: Option<CombatMap>,
     pub mobility: BTreeMap<HqId, HqMobility>,
     pub sabotage: BTreeMap<FactionId, SabotageTargets>,
     /// Delay -> physical inventory. HQ rows have zero price.
@@ -616,4 +624,30 @@ pub(crate) struct Orders {
     pub entrenched: BTreeSet<UnitId>,
     pub repairing: BTreeSet<HexEdge>,
     pub new_campaign_units: BTreeSet<UnitId>,
+}
+
+/// Opt-in original rules. Edges are the complete directed combat topology.
+/// A missing cover rating is unknown. An omitted coastal hex is inland.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CombatMap {
+    pub topology: uoc_spatial::topology::CsrTopology,
+    pub cover: BTreeMap<HexId, u8>,
+    pub coast: BTreeSet<HexId>,
+    pub roads: BTreeSet<HexEdge>,
+    pub blocked: BTreeSet<HexEdge>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalStatus {
+    Pending,
+    Holding { since: u32 },
+    Achieved,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BattleGoal {
+    pub primary: bool,
+    pub rule: uoc_scenario::scenario_rasters::battle::ObjectiveRule,
+    pub status: GoalStatus,
 }

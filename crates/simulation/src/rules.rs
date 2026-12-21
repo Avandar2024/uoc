@@ -58,7 +58,7 @@ pub(crate) trait RuleHandler {
     ) -> Result<ProposedAction, SimulationError>;
 }
 #[path = "action_rules/mod.rs"]
-mod action_rules;
+pub(crate) mod action_rules;
 pub(crate) struct LegacyRulesUnderReconstruction;
 impl RuleHandler for LegacyRulesUnderReconstruction {
     fn propose(

@@ -1,5 +1,6 @@
 //! Session owns the sole authoritative state. No `read(&GameState)` public escape hatch.
 mod legacy_losses;
+mod battle;
 use crate::observation::observe;
 use crate::rules::{LegacyRulesUnderReconstruction, execute_with};
 use crate::{GameState, ObservationError, SimulationError, Transition};
@@ -589,5 +590,199 @@ impl SimulationSession {
         state.battle_resources.enroute_units = inputs.arrivals.keys().copied().collect();
         state.battle_resources.orders.inputs = Some(std::sync::Arc::new(inputs));
         Ok(self)
+    }
+}
+
+impl SimulationSession {
+    /// Enable the original battle model only for a fully configured host.
+    pub fn with_combat_seed(
+        mut self,
+        seed: u64,
+        objectives: impl IntoIterator<Item = crate::ObjectiveState>,
+    ) -> Result<Self, SimulationError> {
+        let s = &mut self.state;
+        let invalid = || SimulationError::UnsupportedAction("invalid combat setup".into());
+        let orders = s
+            .battle_resources
+            .orders
+            .inputs
+            .as_ref()
+            .ok_or_else(invalid)?;
+        let map = orders.combat.as_ref().ok_or_else(invalid)?;
+        if s.revision() != 0
+            || s.rng.algorithm_tag != "unconfigured"
+            || !s.supply_hubs_complete
+            || !s.stragglers_complete
+            || s.map_object_baseline.is_none()
+            || map.topology.node_count() != s.map().cells().len()
+            || s.map().cells().keys().any(|h| !map.topology.contains(*h))
+            || s.playable_hexes.iter().any(|h| {
+                !matches!(map.cover.get(h), Some(0..=3)) || !s.ownership.hex_owner.contains_key(h)
+            })
+            || !map.coast.is_subset(&s.playable_hexes)
+            || map
+                .roads
+                .iter()
+                .chain(&map.blocked)
+                .any(|e| e.low >= e.high || !s.map().has_hex(e.low) || !s.map().has_hex(e.high))
+        {
+            return Err(invalid());
+        }
+        for obj in objectives {
+            if !obj.at.is_some_and(|h| s.playable_hexes.contains(&h))
+                || [obj.controlling_faction, obj.player_faction]
+                    .into_iter()
+                    .flatten()
+                    .any(|f| !s.factions.contains_key(&f))
+                || s.objectives.insert(obj.id, obj).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        s.rng = crate::DeterministicRandomState {
+            algorithm_tag: crate::state::COMBAT_STREAM.into(),
+            state_bytes: seed.to_le_bytes().to_vec(),
+        };
+        Ok(self)
+    }
+
+    /// Trusted forecast. Run the same validation and draws on an isolated copy,
+    /// and project only the active faction's observation.
+    pub fn preview_combat(
+        &self,
+        intent: ActionIntent,
+    ) -> Result<PlayerObservation, SimulationError> {
+        use uoc_domain::ActionKind::*;
+        if !matches!(
+            intent.action().kind(),
+            Combat
+                | AssaultCrossing
+                | Pindown
+                | SetPieceAttack
+                | SuppressiveFire
+                | NavalAssault
+                | AirAttack
+                | SaturationStrike
+                | FlyingArtillery
+                | NavalBombardment
+        ) {
+            return Err(crate::RuleRejection::UnitIneligible.into());
+        }
+        let actor = self.state.turn().active_faction;
+        let mut copy = Self {
+            state: self.state.clone(),
+        };
+        copy.player_seat(actor).submit(intent)?;
+        copy.observe(actor)
+            .map_err(|_| SimulationError::InvalidPatch("combat projection failed"))
+    }
+}
+
+#[cfg(test)]
+mod combat_tests;
+
+impl SimulationSession {
+    /// Opt into the portfolio battle model using the geometry and vectors already
+    /// checked by from_scenario_with_supply_network or from_scenario_with_routed_hqs.
+    /// Gameplay catalogs and initial visibility remain explicit host inputs.
+    pub fn with_routed_combat(
+        self,
+        mut orders: crate::OrderInputs,
+        seed: u64,
+        objectives: impl IntoIterator<Item = crate::ObjectiveState>,
+    ) -> Result<Self, SimulationError> {
+        use uoc_logistics::supply_cost::{Barrier, Traffic, static_edge_features};
+        use uoc_scenario::terrain_supply::{TerrainRelief, TerrainSupplyCost};
+        use uoc_spatial::LandSea;
+        let s = &self.state;
+        let invalid = || {
+            SimulationError::UnsupportedAction("incomplete or conflicting combat rasters".into())
+        };
+        let routes = s.hub_routes.as_ref().ok_or_else(invalid)?;
+        if orders.combat.is_some() || !orders.rivers.is_empty() {
+            return Err(invalid());
+        }
+        let mut map = crate::CombatMap {
+            topology: routes.topology.clone(),
+            cover: Default::default(),
+            coast: Default::default(),
+            roads: Default::default(),
+            blocked: Default::default(),
+        };
+        for &at in &s.playable_hexes {
+            let terrain = routes
+                .terrain
+                .code_at(at)
+                .map_err(|_| invalid())?
+                .and_then(|c| routes.table.properties(c))
+                .ok_or_else(invalid)?;
+            let cover = match terrain.relief {
+                TerrainRelief::Other => 0,
+                TerrainRelief::Mountain => 2,
+                TerrainRelief::Alpine => 3,
+            };
+            map.cover.insert(at, cover);
+            if terrain.sea {
+                continue;
+            }
+            for (to, edge) in map.topology.neighbors(at).ok_or_else(invalid)? {
+                if s.map().land_sea(to) == Some(LandSea::Sea) {
+                    map.coast.insert(at);
+                }
+                if !s.playable_hexes.contains(&to) || s.map().land_sea(to) != Some(LandSea::Land) {
+                    continue;
+                }
+                if terrain.movement == TerrainSupplyCost::Blocked {
+                    map.blocked.insert(edge);
+                }
+                if at > to {
+                    continue;
+                }
+                let (barrier, traffic) =
+                    static_edge_features(routes.vectors.edge(at, to).map_err(|_| invalid())?)?;
+                if traffic != Traffic::None {
+                    map.roads.insert(edge);
+                }
+                match barrier {
+                    Barrier::MajorRiver | Barrier::MinorRiver => {
+                        orders.rivers.insert(edge);
+                    }
+                    Barrier::OtherRiver => {
+                        map.blocked.insert(edge);
+                    }
+                    Barrier::Escarpment if traffic == Traffic::None => {
+                        map.blocked.insert(edge);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        orders.combat = Some(map);
+        self.with_order_inputs(orders)?
+            .with_combat_seed(seed, objectives)
+    }
+}
+
+impl SimulationSession {
+    /// The returned path includes the origin. Only the current faction can plan.
+    pub fn movement_route(
+        &self,
+        viewer: FactionId,
+        unit: uoc_domain::UnitId,
+        destination: uoc_domain::HexId,
+    ) -> Result<Option<Vec<uoc_domain::HexId>>, SimulationError> {
+        if viewer != self.state.turn().active_faction {
+            return Err(SimulationError::PermissionDenied);
+        }
+        crate::rules::action_rules::combat::route_to(&self.state, unit, destination)
+    }
+}
+
+impl SimulationSession {
+    /// Public scheduler facts only. Issuing a command still requires a seat
+    /// and the matching revision.
+    pub fn active_phase(&self) -> (u32, FactionId, uoc_domain::PhaseKind) {
+        let turn = self.state.turn();
+        (turn.turn, turn.active_faction, turn.phase_kind)
     }
 }

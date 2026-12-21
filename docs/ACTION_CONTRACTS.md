@@ -129,7 +129,205 @@ effects commit and undo together. Source paths below are relative to `decompiled
   `gamelike/decompiled_gamelike.py:334–368`.
 
 UNVERIFIED for installed scenarios: automatic catalog and campaign import, ZOC
-refresh after future enemy movement, objective notifications for repairs
+refresh in sessions without the combat model, objective notifications for repairs
 (`game/actions/decompiled_hq_bridge.py:35–46`), and start-turn completion of
 construction (`gamelike/decompiled_map_objects.py:236ff`). The tested scope is
 one battle with explicit inputs, not campaign persistence or turn-start processing.
+
+## Opt-in combat for M5
+
+**UNVERIFIED against legacy gameplay.** These ten actions use an original model
+approved for the portfolio project. The inventory confirms method signatures
+at lines 890, 932, 947–953, 983–989, 995 and 1007 of the reference Game.
+The failed reconstruction of _Combat.run at decompiled_combat.py line 468
+supplies no evidence for these numbers. Tests exercise synthetic scenarios.
+
+The trusted host sets OrderInputs.combat with a complete CSR topology, cover
+ratings from 0 through 3, coastal cells, roads and impassable edges. It also
+sets OrderInputs.rivers and per-HQ terms. Attach complete hub, bridge,
+straggler, ownership and fog inputs, supply counters, recovery queues, and the
+applicable HQ area and theater inventories. Call with_combat_seed(seed, objectives)
+at revision zero. A missing queue, geometry or RNG configuration fails closed.
+The session forecast preview_combat takes an ActionIntent, executes on a copy
+and returns the active side's filtered observation. It spends no live resources.
+
+| Action | Power and effects |
+| --- | --- |
+| Combat | Full strength with simultaneous counterfire |
+| AssaultCrossing | 70% across a river without a usable bridge, with HQ authorization |
+| SetPieceAttack | 150% with HQ authorization |
+| Pindown | 80%, suppression only, defender loses movement, requires HQ |
+| SuppressiveFire | 100%, all hits suppress plus one extra, requires HQ |
+| NavalAssault | 120%, adjacent coastal land cells, spends naval_assault |
+| AirAttack | 30, spends air_attack |
+| SaturationStrike | 50 plus one suppression, spends saturation_strike |
+| FlyingArtillery | 25, all hits suppress plus one extra, spends flying_artillery |
+| NavalBombardment | 40, coast only, spends naval_bombardment |
+
+Every unit attack spends full AP. HQ orders use the live branch, attachment,
+range and CP checks. The defender must be a visible enemy. Each active step
+contributes 6 plus experience grade and supply level. Each available specialist
+adds 3. Each cover and entrenchment level adds 10% to defense. Integer odds
+below 1/2, below 1, below 2 and at least 2 select the four rows in combat.rs.
+The top two bits select a column. Each commit advances SplitMix64 four times
+in fixed order for strike, counterfire, defender stragglers and attacker
+stragglers. Unused slots are discarded. Each ordinary killed step uses the
+corresponding hit bit of its side's straggler draw. Aggregates cap at three.
+
+Active uncaptured specialists absorb hits in roster order before ordinary steps.
+Death removes the slot and reindexes recovery and towing. Suppression appends
+to the inactive queue. Only Combat, AssaultCrossing, SetPieceAttack and
+NavalAssault allow counterfire, withdrawal and advance. A surviving defender
+with at least as many suppressed as active steps tries one friendly vacant
+land hex. NoRetreat forbids withdrawal. Rearguard allows threatened destinations
+and blocks pursuit after withdrawal. Prefer safety, then road, then lowest
+HexId. Destroyed bridges and unfinished pontoons cannot carry a retreat.
+An advancing attacker takes ownership, objectives and hubs at the destination.
+Captured hubs keep their trucks and start disconnected pending route resolution.
+Overrun enemy stragglers are removed.
+
+### Routed combat and post-combat state
+
+Use with_routed_combat(orders, seed, objectives) after creating a session with
+from_scenario_with_supply_network or from_scenario_with_routed_hqs. Supply
+the initial stragglers, unit conditions, losses, applicable stocks and HQ terms
+through the ordinary session builders. Leave orders.combat and orders.rivers
+empty. The adapter reuses the validated supply topology and the terrain and
+vector classification in uoc-logistics. Unit rosters, initial fog and catalogs
+remain host inputs.
+
+The following are original choices, UNVERIFIED against legacy rules.
+
+- Cover is 0 on ordinary terrain, 2 in mountains and 3 in alpine terrain.
+  Sea adjacency marks coast. Traffic includes rail, roads and dirt roads.
+  Blocked terrain, OtherRiver and escarpments without traffic block movement.
+  Minor and major rivers require a crossing or an assault.
+- Before commit, stage the combat patches on an isolated snapshot. For each
+  faction with hubs, resolve its rail and road connections against that
+  snapshot. The resulting hub supply status also governs later truck return
+  delays in this mode. Lightweight battles lack the routing data to reconnect
+  a captured hub. Unit resupply remains a separate action.
+- A placed unit with active steps or a placed HQ observes its cell and adjacent
+  playable cells across unblocked edges. Compare the union of each faction's
+  sight before and after combat. Update newly gained or lost cells only.
+  Drop obsolete reconnaissance markers and positions on newly revealed cells.
+  Preserve absent masks and the current action history's espionage reveal.
+- In combat-enabled sessions, bridge orders and retreat selection derive enemy
+  control from active units' outgoing CSR arcs and the current crossings.
+  Destroyed bridges and unfinished pontoons cannot project control across rivers.
+  Reversing a delta restores the inputs to the next query. Without combat
+  enabled, bridge orders continue to require the host's enemy_zoc entry.
+
+The installed St. Vith regression in supply_search.rs uses actual rasters,
+ownership and supply records with two synthetic units, explicit fog and dry
+weather. Run it through the control progress mode. It exercises capture, sight,
+both factions' hub networks and complete rollback. Longer retreats, automatic
+roster import, campaign effects and legacy parity remain outside this model.
+
+## Campaign roster and the original movement and turn rules
+
+The following local terminal uses the existing asset roots configured by
+scripts/dev. The scenario must have its matching generated Parquet rasters.
+
+```sh
+./scripts/dev cargo run -p uoc-sim-cli --locked -- --battle _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
+```
+
+Use `show` for the active faction's units, visible contacts and numeric hex IDs.
+Use `route UNIT HEX` to plan, `move UNIT HEX` to commit, or `attack UNIT ENEMY`
+to fight. Use `deploy-end` during deployment. After `end`, the incoming seat
+uses `start`. The last phase of the final turn ends the session. Use `quit`
+to exit early. This local terminal switches seats and retains scrollback.
+
+### Document inputs
+
+ScenarioRasters::load_battle joins the scenario's units.yml placements with
+the parent campaign's units.yml identities and the selected entity_types
+catalog. A placement can provide its own type. Scenario UVs use the validated
+LegacyGrid. The St. Vith scenario supplies act_st, sup_st, xp, entr, hq_id,
+supply and specs. The campaign row for unit 5 selects ger_pzgr_dlc10. Its
+catalog row specifies axis, mobile, move 5 and max_spec 2. HQ templates
+provide faction. The scenario provides branch costs, levels, suppression
+and maximum CP. Positional objectives use model.uv and player_faction.
+The adapter reads source records as data only.
+
+SimulationSession::from_battle_document consumes the resulting definition
+and battle-local inputs. Unit type allowance, initial counters, specialist
+rosters, HQ terms, objective ownership, faction assets and selected weather
+are installed together. Callers supply initial stragglers and an HQ range
+when the record leaves fixed_range empty. The terminal chooses seed zero,
+range four, empty initial stragglers and the weather hint (dry when absent).
+When no initial mask is attached the adapter explicitly constructs the original
+one-ring sight mask for each side. Fresh inactive queues put ordinary steps
+before specialists in roster order. They have no saved towing exclusions.
+
+### Original gameplay policy
+
+UNVERIFIED against legacy behavior. The API shapes for Move and StartTurn
+come from the inventory at lines 890 and 861. The following choices apply
+to the opt-in battle model.
+
+- Move takes the origin followed by every destination. Deterministic Dijkstra
+  and command preparation use the same directed CSR arcs. A road costs one MP.
+  Other land costs one plus cover. Occupied unit cells, enemy HQs, fog,
+  impassable edges, unusable river crossings, repeated cells and overspending
+  reject the whole route. Visible enemies project control across open edges.
+  Entering control ends movement. Direct travel between controlled cells is
+  forbidden. Moving leaves one AP, which permits a subsequent attack, and
+  removes entrenchment. Captures apply along the route. A single delta also
+  refreshes visibility and hub connections.
+- StartTurn accepts only the incoming faction in AwaitingTurnStart with
+  complete=false. Construction finishes at the next phase boundary. Remove
+  overrun stragglers before computing supply from the staged map. Routed
+  sessions use a one-million candidate search budget. Field membership or
+  a unit supply dump gives full supply. Otherwise lose one supply level.
+  Lightweight sessions keep their initial supply counters. Weather stays
+  fixed. Full supply recovers one eligible loss. At zero supply halve movement
+  and HQ command points. Advance the active truck queue and replenish theater
+  uses within total stock. Refresh defense orders, positional objective control,
+  intel and sight. The regular command pipeline records one action and ordinal.
+- The initial playing phase uses the imported starting counters. Later phases
+  use StartTurn. Scenario variants, delayed reinforcements, objective deadlines
+  and rewards, save reconstruction and automatic weather changes remain outside
+  this entry point. The two commands remain in the inventory's partial category
+  pending execution of the acceptance fixtures.
+
+## Timed objectives and local opposition
+
+Run the terminal against a computer opponent with the same installed data
+roots as the two-player terminal.
+
+```sh
+./scripts/dev cargo run -p uoc-sim-cli --locked -- --vs-ai _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
+```
+
+The first faction belongs to the local player. The second uses the basic
+opponent. Type `goals` to see the active seat's timed objectives, locations,
+deadlines and status. Use `end` to pass control and `start` on your next
+phase. Use `surrender` to concede or `quit` to leave without scoring.
+
+St. Vith objectives.yml records take and take_hold, model.turns, model.hold,
+primary and player_faction. Its rewards include hq_upgrade, supply,
+specialist and a truck_axis card. The following interpretations are original
+and UNVERIFIED against legacy behavior.
+
+- Sample ownership at phase end. Take credits the designated side at its own
+  phase end through the inclusive deadline. A credited take stays achieved.
+  Take_hold starts on the same criterion. Positive holds count consecutive
+  own phase ends, including the capture. A value of -1 requires control
+  through the last phase. Losing control at a phase end resets the hold.
+  A new qualifying capture must still meet the deadline.
+- Settle rewards once on entering Achieved. Add ten to the faction supply
+  value with a ceiling of 100. Convert an axis or allies truck card into one
+  immediately available truck. Each HQ upgrade raises the next phase's
+  placed HQ capacities by one permanently. A specialist enters a FIFO reserve.
+  On later starts each fully supplied active unit with a spare slot may receive
+  one in unit ID order. Unused entries remain in reserve. These conversions
+  do not change any campaign files. Unsupported cards fail during import.
+- On the final phase, the first side wins by achieving all its primary goals.
+  If there are none, use all its goals. When only the second side has goals,
+  the first wins if the second fails to achieve all of them. A battle with
+  no scored objectives can end without an outcome. A surrender records the
+  conceding faction. Timed games reject premature EndGame commands.
+- Status and reward entries share the EndTurn delta. Deferred allocations
+  share the subsequent StartTurn delta. Undo follows reverse commit order.

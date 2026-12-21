@@ -8,6 +8,7 @@ pub(crate) mod force_pool;
 pub(crate) mod headquarters;
 pub(crate) mod infrastructure;
 pub(crate) mod lifecycle;
+mod objectives;
 pub(crate) mod logistics;
 pub(crate) mod movement;
 mod recovery;

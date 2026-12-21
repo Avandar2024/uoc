@@ -22,8 +22,8 @@ use crate::state::*;
 use crate::{GameState, SimulationError};
 
 /// Unit fields follow `UnitState.__init__` defaults (`decompiled_unit.py:52-69`).
-/// `mp` deliberately stays 0: the real value is `unit_type.move`, and no unit-type
-/// catalog is loaded yet. `ap_full` is 3 from `state/decompiled_constants.py:16-17`.
+/// Structural sessions start at zero MP. The battle document adapter installs
+/// the catalog allowance. Full AP is 3 from `state/decompiled_constants.py:16-17`.
 pub(crate) fn initial_unit(unit: &uoc_scenario::InitialUnit) -> UnitState {
     UnitState {
         recovery_movement: unit.recovery_movement.clone(),

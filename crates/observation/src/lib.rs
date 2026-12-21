@@ -41,6 +41,7 @@ pub struct VisibleObjective {
 /// A sanitized, owned snapshot. No `&GameState`, mutable world handle, or hidden enemy fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerObservation {
+    tactics: Option<TacticalOptions>,
     viewer: FactionId,
     state_revision: u64,
     visible_hexes: BTreeSet<HexId>,
@@ -66,6 +67,7 @@ impl PlayerObservation {
     pub fn from_filtered_parts(viewer: FactionId, revision: u64, parts: VisibleParts) -> Self {
         Self {
             viewer,
+            tactics: None,
             state_revision: revision,
             visible_hexes: parts.visible_hexes,
             own_units: parts.own_units,
@@ -110,3 +112,30 @@ impl PlayerObservation {
 /// plan(&game_state);
 /// ```
 pub fn observation_api_boundary(_view: &PlayerObservation) {}
+
+/// Optional single-step choices available to the active side. No predicted
+/// outcomes, enemy strength, hidden positions or arbitrary route queries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TacticalOptions {
+    pub attacks: BTreeSet<(UnitId, UnitId)>,
+    pub moves: BTreeSet<(UnitId, HexId)>,
+    pub coordinates: std::collections::BTreeMap<HexId, (i32, i32)>,
+}
+
+impl PlayerObservation {
+    pub fn tactics(&self) -> Option<&TacticalOptions> {
+        self.tactics.as_ref()
+    }
+
+    pub fn with_tactics(mut self, mut options: TacticalOptions) -> Self {
+        let own: BTreeSet<_> = self.own_units.iter().map(|u| u.id).collect();
+        let contacts: BTreeSet<_> = self.enemy_contacts.iter()
+            .filter(|c| self.visible_hexes.contains(&c.last_seen_at)).map(|c| c.id).collect();
+        options.attacks.retain(|(a, d)| own.contains(a) && contacts.contains(d));
+        options.moves.retain(|(u, h)| own.contains(u) && self.visible_hexes.contains(h));
+        options.coordinates.retain(|h, _| self.visible_hexes.contains(h)
+            || self.visible_objectives.iter().any(|o| o.at == Some(*h)));
+        self.tactics = Some(options);
+        self
+    }
+}

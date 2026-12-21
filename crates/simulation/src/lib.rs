@@ -12,12 +12,13 @@ mod transition;
 pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
 pub use state::{
     Arrival, AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard,
-    BattleOutcome, BattleResources, CardUnitRecord, ConferenceInventory, DeterministicRandomState,
-    EmergencyHqInputs, FactionState, GameState, HqActionTerms, HqMobility, HqState, ObjectiveState,
-    OrderInputs, PendingCardBudget, PendingCardInput, PrepositionedAssetState, RecoveryLoss,
-    RecoveryQueue, SabotageTargets, SpecialistState, StoreCatalog, StoreItem, StoreOffer,
-    StoreUnitTerms, StragglersState, SupplyHubState, SupplySourceState, TheaterAssetState,
-    TurnState, UnitState, UpgradeOffer, WeatherKind, WeatherState,
+    BattleGoal, GoalStatus, BattleOutcome, BattleResources, CardUnitRecord, CombatMap, ConferenceInventory,
+    DeterministicRandomState, EmergencyHqInputs, FactionState, GameState, HqActionTerms,
+    HqMobility, HqState, ObjectiveState, OrderInputs, PendingCardBudget, PendingCardInput,
+    PrepositionedAssetState, RecoveryLoss, RecoveryQueue, SabotageTargets, SpecialistState,
+    StoreCatalog, StoreItem, StoreOffer, StoreUnitTerms, StragglersState, SupplyHubState,
+    SupplySourceState, TheaterAssetState, TurnState, UnitState, UpgradeOffer, WeatherKind,
+    WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 

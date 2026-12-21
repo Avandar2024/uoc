@@ -271,7 +271,8 @@ impl ScenarioDefinition {
 }
 
 /// TODO: main.yml, playable/own/fow npz, map vector data, variants, validation.
-/// Real legacy assets are not bundled, so only the synthetic fixture path exists.
+/// For campaign-backed inputs use ScenarioRasters::load_battle with explicit
+/// raster, faction and catalog selection. This single-path API remains unavailable.
 pub fn import_legacy_scenario(
     _root: &std::path::Path,
 ) -> Result<ScenarioDefinition, ScenarioImportError> {

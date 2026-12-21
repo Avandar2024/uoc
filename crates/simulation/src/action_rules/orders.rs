@@ -274,8 +274,7 @@ fn bridge_order(
     let mut patches = authorize(s, c, h, &ends)?;
     let data = inputs(s, c)?;
     let actor = s.turn().active_faction;
-    let zoc = data.enemy_zoc.get(&actor).ok_or_else(|| missing(c))?;
-    if ends.iter().all(|at| zoc.contains(at)) {
+    if super::combat::both_banks_threatened(s, data, kind, ends)? {
         return Err(Reject::InvalidBridge.into());
     }
     for at in ends {

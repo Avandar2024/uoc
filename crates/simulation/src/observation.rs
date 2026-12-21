@@ -7,8 +7,8 @@
 //! - objectives are exposed only for the viewer's own `player_faction`.
 //! - intel markers are exposed only to the currently phasing faction.
 //!
-//! This projects the *current* authoritative mask. Fog propagation on movement, start
-//! turn and combat is NOT implemented, so the mask only changes when a rule says so.
+//! Project the current authoritative mask. Movement, combat and turn rules own
+//! any mask changes, including the opt-in original sight policy.
 
 use std::collections::BTreeSet;
 

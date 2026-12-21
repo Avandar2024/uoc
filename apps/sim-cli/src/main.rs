@@ -1,16 +1,22 @@
-//! Headless inspection of the structural slice.
-//!
-//! Only the explicitly synthetic fixture is supported. Legacy scenario import
-//! (`main.yml`, `own/fow/playable.npz`, vector maps) is still unimplemented, so no
-//! real scenario is accepted here.
+//! Local headless host for the synthetic fixture and original battle model.
+mod battle;
 use uoc_scenario::fixtures;
 use uoc_simulation::SimulationSession;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, directory] = args.as_slice()
+        && matches!(flag.as_str(), "--battle" | "--vs-ai")
+    {
+        if let Err(error) = battle::run(directory, flag == "--vs-ai") {
+            eprintln!("Could not run the local battle ({error})");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.as_slice() != ["--fixture", "synthetic-duel"] {
         eprintln!("usage: uoc-sim-cli --fixture synthetic-duel");
-        eprintln!("legacy scenario import remains unimplemented (see docs/RULE_QUESTIONS.md)");
+        eprintln!("       uoc-sim-cli --battle|--vs-ai <relative campaign scenario directory>");
         std::process::exit(2);
     }
 

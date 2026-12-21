@@ -1,4 +1,5 @@
 //! Static raster inputs for one explicitly selected map/scenario pair.
+pub mod battle;
 use crate::{
     InitialSupplyHub, ScenarioImportError, initial_control::InitialControl,
     map_metadata::MapMetadata,

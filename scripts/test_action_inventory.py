@@ -125,7 +125,7 @@ class ActionInventoryTests(unittest.TestCase):
     def test_swapped_handler_parameters(self):
         path = self.root / 'crates/simulation/src/action_rules/combat.rs'
         source = path.read_text()
-        path.write_text(re.sub(r'_(att|dfe)_id:', lambda m: '_dfe_id:' if m[1] == 'att'
+        path.write_text(re.sub(r'(att|dfe)_id:', lambda m: '_dfe_id:' if m[1] == 'att'
                                else '_att_id:', source))
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -172,14 +172,18 @@ class ActionInventoryTests(unittest.TestCase):
 
     def test_stub_cannot_hide_extra_behavior_before_named_error(self):
         path = self.root / 'crates/simulation/src/action_rules/reinforcements.rs'
-        marker = 'Err(SimulationError::NotImplemented("action_deploy"))'
+        marker = 'Err(SimulationError::NotImplemented("action_transfer"))'
         path.write_text(path.read_text().replace(marker, 'if true { panic!() }\n    ' + marker))
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('action_deploy: unported handler is not an unconditional stub', result.stdout)
+        self.assertIn('action_transfer: unported handler is not an unconditional stub', result.stdout)
 
     def test_completed_handlers_cannot_revert_to_named_stubs(self):
         for module, methods in [
+            ('combat', ['action_combat', 'action_pindown', 'action_assault_crossing',
+                        'action_set_piece_attack', 'action_suppressive_fire', 'action_naval_assault']),
+            ('air_naval_support', ['action_air_attack', 'action_saturation_strike',
+                                   'action_flying_artillery', 'action_naval_bombardment']),
             ('deployment', ['deployment_store_deploy_to_unit', 'action_elite_store_deploy_to_unit']),
             ('logistics', ['action_deploy_truck', 'action_reorg_truck', 'action_set_trucks',
                            'action_air_supply', 'action_motor_pool', 'action_supply_dump']),
@@ -204,12 +208,12 @@ class ActionInventoryTests(unittest.TestCase):
 
     def test_swapped_stub_labels(self):
         path = self.root / 'crates/simulation/src/action_rules/reinforcements.rs'
-        deploy, reorganize = '"action_deploy"', '"action_reorg"'
+        deploy, reorganize = '"action_transfer"', '"action_security_unit"'
         text = path.read_text().replace(deploy, '__SWAP__')
         path.write_text(text.replace(reorganize, deploy).replace('__SWAP__', reorganize))
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stderr)
-        for name in ('action_deploy', 'action_reorg'):
+        for name in ('action_transfer', 'action_security_unit'):
             self.assertIn(f'{name}: unexpected NotImplemented labels', result.stdout)
 
     def test_changed_default(self):
