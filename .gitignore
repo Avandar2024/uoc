@@ -9,3 +9,4 @@
 /generated-parquet-assets/
 lib/
 decompiled/
+__pycache__/
