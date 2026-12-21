@@ -304,8 +304,7 @@ The line numbers below refer to `.py` files INSIDE the archive. Do not silently 
 4. Compare observable results between baseline reference and Rust for action eligibility, action record, state delta, visibility, turn progress, save/load.
 5. Only promote a rule after a fixture; changes must include negative/edge cases and a reversible transition test.
 
-Original game assets under `local-game-assets/` are tracked separately through
-Git LFS and retain their original licensing status. See `docs/source_audit.csv`
+Original game assets under `local-game-assets/` stay outside Git and retain their original licensing status. See `docs/source_audit.csv`
 and `docs/action_inventory.csv` for file-level failure counts.
 # Legacy hexside raster indices
 

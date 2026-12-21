@@ -2,7 +2,13 @@
 # Keep the locked dev shell alive across Nix GC and reuse it between commands.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export UOC_SOURCE_ROOT="${UOC_SOURCE_ROOT:-$PWD/local-game-assets}"
+if [[ -z "${UOC_SOURCE_ROOT:-}" ]]; then
+    UOC_SOURCE_ROOT="$HOME/Games/Unity of Command 2"
+    if [[ ! -d "$UOC_SOURCE_ROOT/_packages" ]]; then
+        UOC_SOURCE_ROOT="$PWD/local-game-assets"
+    fi
+fi
+export UOC_SOURCE_ROOT
 export UOC_PARQUET_ROOT="${UOC_PARQUET_ROOT:-$PWD/generated-parquet-assets}"
 
 cache="$PWD/target/nix-dev"

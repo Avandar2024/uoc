@@ -1,19 +1,18 @@
-# Local game package copy
+# Local game assets
 
-The user supplied an installed Unity of Command 2 copy. Its `_packages` tree,
-`packages.yml`, third-party license PDF and frozen application license are copied
-under `local-game-assets/` and tracked with Git LFS at the user's request.
-They are not part of this scaffold's MIT/Apache-2.0 license. The original game
-and its assets may have separate rights; the copied third-party notices do not
-establish a license to redistribute the game assets. No remote upload is implied.
+Game assets stay outside Git. For tests requiring game data, point
+`UOC_SOURCE_ROOT` at a licensed installation containing `_packages/` and
+`packages.yml`. For example, run
+`UOC_SOURCE_ROOT="/path/to/game" ./scripts/dev python3 -u scripts/test_progress.py --mode control --heartbeat 5`
+after preparing the required [Parquet derivatives](ASSET_STORAGE_ASSESSMENT.md).
 
-The source installation is at `/home/jyr/Games/Unity of Command 2`.
-The local copy includes package data, artwork, configuration, localization and
-shaders, including `lib/engine/gl/shaders` under `engine/shaders`. It does not
-include the game executable or its Python runtime. No loader
-or Bevy asset integration is implied by the copy. Scenario import, format
-validation, safe visibility projection and rendering integration remain separate
-work. Do not execute extracted or decompiled game code.
+Without an override, `scripts/dev` checks `$HOME/Games/Unity of Command 2`
+for `_packages/` and otherwise uses the ignored `local-game-assets/` copy.
+The installation stores shaders in `lib/engine/gl/shaders/`. The existing
+local copy stores them in `engine/shaders/`.
+
+Original assets retain their own licensing terms. Third-party notices do
+not establish redistribution rights. Do not execute extracted game code.
 
 See [ASSET_STORAGE_ASSESSMENT.md](ASSET_STORAGE_ASSESSMENT.md) for measured
 sizes, duplicate content and a lossless compression trial.

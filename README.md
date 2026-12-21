@@ -28,8 +28,10 @@ daemon access on multi-user installations, and access to any missing packages.
 
 Run `./scripts/dev` without arguments for an interactive shell. For focused
 tests use `--mode simulation`. With both local asset trees available, use
-`--mode control`. The wrapper defaults `UOC_SOURCE_ROOT` to `local-game-assets`
-and `UOC_PARQUET_ROOT` to `generated-parquet-assets` and respects overrides.
+`--mode control`. The wrapper respects `UOC_SOURCE_ROOT`, otherwise it looks for
+`_packages` under `$HOME/Games/Unity of Command 2` and falls back to
+`local-game-assets/`. Set `UOC_PARQUET_ROOT` to override `generated-parquet-assets/`.
+See [local asset setup](docs/LOCAL_GAME_ASSETS.md).
 
 For a memory-constrained Bevy build, limit Cargo parallelism and omit test
 debug symbols for this invocation. This is the full workspace test suite.

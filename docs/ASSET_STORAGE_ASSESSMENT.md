@@ -21,9 +21,8 @@ SHA-256 was computed over every file. MiB means 1,048,576 bytes.
 | YAML | 16,641 | 29.1 | 26.5 |
 | All files | 55,614 | 2,851.4 | 2,250.2 |
 
-Exact duplicates account for approximately 601 MiB in the working tree. Git
-LFS uses content-addressed objects, so identical files are already deduplicated
-in the local LFS object store; they remain separate paths in a checkout.
+Exact duplicates account for approximately 601 MiB in the local copy.
+Unique sizes count identical content once. Assets are excluded from Git.
 
 ## Limited compression trial
 
@@ -76,7 +75,7 @@ and [encoder options](https://imagemagick.org/webp/).
    transcode OGG, PNG or DDS to a lossy format without explicit visual or audio
    acceptance criteria. The trial above did not measure OGG transcoding.
 5. Switch runtime loaders to the derived bundle and verify byte-for-byte
-   round-trips before removing any checkout copy. Keep LFS and licensing
+   round-trips before removing any checkout copy. Keep storage and licensing
    decisions independent of the encoding decision.
 
 ## Whole-PNG conversion result
@@ -87,7 +86,7 @@ Of 8,260 PNG paths, 8,251 produced smaller WebP files with matching decoded
 RGBA16 sample hashes; nine retained PNG because WebP was not smaller. Logical
 PNG bytes went from 410,002,146 to 300,505,707 (26.7% less). Content-identical
 derivatives use hard links; the local derivative tree occupied approximately
-213 MiB in this run. The source LFS assets are unchanged. PNG metadata has not
+213 MiB in this run. The source assets are unchanged. PNG metadata has not
 been certified for use from WebP; originals remain the metadata authority.
 
 The derived directory is ignored and reproducible, and is not a complete game
