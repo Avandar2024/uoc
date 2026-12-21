@@ -92,7 +92,7 @@ The runtime currently binds a local faction at trusted startup; **network authen
 5. Add negative `compile_fail` examples where the contract could regress.
 6. Run checker, fmt, check, tests; record actual results.
 
-## v0.7 executable bridge
+## Executable bridge
 
 The previous `IntentInbox` / `OutcomeInbox` resources are replaced by buffered
 `ActionRequest` / `ActionOutcome` messages. The `VisibleFrame` resource has a

@@ -1,64 +1,67 @@
-**Action API gate:** Before implementing any command, read `docs/ACTION_CONTRACTS.md`. Preserve every entry in `docs/action_inventory.csv`; do not bypass typed command dispatch. `python3 scripts/check_action_inventory.py` is mandatory.
+# Repository instructions for coding agents
 
-## Repository development shell
+This file is the authoritative instruction set. [`docs/README.md`](docs/README.md) indexes human-oriented and technical documentation; [`agent/README.md`](agent/README.md) indexes task contracts. Those indexes do not replace required reading below.
 
-On this x86-64 NixOS workspace, run build and test commands through `./scripts/dev`
-(e.g. `./scripts/dev cargo check --workspace --locked` and
-`./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 5`).
-Use the existing locked default flake. Never scan /nix/store for individual tools,
-hand-write pkg-config files or pin absolute store paths. If the sandbox denies
-the Nix cache or daemon, run `./scripts/dev cargo --version` with the required
-host access once to populate the cache, then resume sandboxed commands. See the
-README for refresh instructions. Keep explicit Cranelift and Verus shells for
-their respective workflows.
+## Workflow and evidence
 
-# Type safety and numerical boundaries are non-negotiable gates
+- Follow the applicable milestone in `agent/tasks.yaml`; do not implement unrelated gameplay. Check the working diff and `agent/COORDINATION.md` before potentially overlapping work.
+- Read the contract documents relevant to files being changed, rather than pre-reading unrelated areas. The type, action, error, ECS, rendering, persistence, numerical, and AI gates below name those documents.
+- Before implementing any command, read `docs/ACTION_CONTRACTS.md`; preserve every entry in `docs/action_inventory.csv` and run `python3 scripts/check_action_inventory.py`.
+- Decompiled files are evidence, not guaranteed-correct source. Ninety of 272 `uoc2` Python files have failure markers. Never execute extracted Python. Do not invent game rules, save schemas, or asset rights; mark uncertainty `UNVERIFIED` and cite evidence.
 
-**Before implementing any mathematical, graph or raster code, read `docs/NUMERICAL_ARCHITECTURE.md`. Never introduce `petgraph`; use the project-owned typed CSR topology. The chosen computing backend is `uoc-numerics` (`ndarray`, `nalgebra`, optional `faer`). No unverified gameplay formulas.**
+## Invariants
 
-**Read `docs/TYPE_BOUNDARIES.md` and `agent/TYPE_SYSTEM_TASK.md` FIRST.** Public facade types are not general shortcuts. Cargo crate boundaries are part of the design. Do not widen private APIs or add forbidden direct dependencies just to make generated code compile.
+- Preserve Game/Scenario/Campaign separation; action record and ordinal; deployment/turn phase; faction visibility; unit/HQ/stragglers/supply; mission-driven AI and future-state overlays.
+- Only `uoc-simulation` owns mutable live battle state. `uoc-planning` has no simulation dependency and only consumes `uoc-observation::PlayerObservation`. Bevy View ECS has no authority over rule results.
+- Rules are transactional: rejection leaves original state unchanged. Applying then undoing a successful delta restores all authoritative state, including revision, fog, stochastic state, and relevant caches.
+- AI must not receive hidden enemy data through raw `GameState`. A debug omniscient viewer is distinct from a faction observer.
+- `ScenarioDefinition` is input data, `GameState` is one battle, and `CampaignState` persists across battles. Do not fuse them.
+- Prefer typed IDs, deterministic iteration where needed, and explicit errors. Avoid `unwrap()`/`todo!()` on active runtime paths. Explicit `NotImplemented` errors are acceptable in unported modules.
+- Bevy is pinned to `0.20.1`; verify unfamiliar APIs against that version. Buffered Messages and observer Events differ; `Commands` are deferred.
+- Do not copy game code/assets into this scaffold. Audit original software/data licenses separately.
 
-# AGENTS — authoritative instruction order
+## Area-specific mandatory gates
 
-1. Read `docs/SOURCE_EVIDENCE.md`, `docs/RULE_QUESTIONS.md`, and `docs/ARCHITECTURE.md` before changing architecture.
-2. Read `docs/CONTRACTS.md`, `docs/BEVY_RUNTIME.md`, and `docs/CODING_GUIDELINES.md` before implementing Rust/Bevy.
-3. Follow `agent/tasks.yaml`; do **not** implement unrelated gameplay when a task requests interfaces/tests only.
-4. The uploaded `decompiled.tar` is evidence, NOT guaranteed correct source. 90 of the 272 `uoc2` Python files have PyLingual failure markers. Do not execute untrusted extracted Python code.
-5. Preserve specific legacy concepts: Game/Scenario/Campaign separation; action record and ordinal; deployment/turn phase; faction visibility; unit/hq/stragglers/supply; mission-driven AI and future-state overlays.
-6. Do not invent combat odds, move costs, supply thresholds, fog rules, turn order, save schemas, or asset licenses. Mark unresolved facts `UNVERIFIED` and link the source path/lines.
-7. Only `uoc-simulation` owns mutable live battle state. `uoc-planning` has NO simulation dependency and only receives `uoc-observation::PlayerObservation`. Bevy View ECS has no authority over rule results.
-8. Rules execute transactionally: reject => original state unchanged; successful delta/undo round trip restores all state, including revision, fog, stochastic state and caches-as-needed.
-9. AI must not receive hidden enemy data via a raw `GameState`. A debug omniscient viewer is explicitly different from a faction observer.
-10. `ScenarioDefinition` is input data, `GameState` is one battle, and `CampaignState` is persistent across battles. Do not fuse them.
-11. Prefer typed IDs, deterministic iteration when needed, explicit errors, no `unwrap()`/`todo!()` on active runtime paths. Explicit NotImplemented errors are acceptable in unported modules.
-12. Bevy pinned `0.20.1`; check official API docs before new API use. Buffered Messages and observer Events are different. Commands are deferred.
-13. Run `python3 scripts/check_architecture.py`, `cargo fmt --all --check`, `cargo check --workspace`, and `cargo test --workspace` if Rust toolchain is available; report if not.
-14. Do not copy redistributable-looking game code/assets into this scaffold. The code here is original interface scaffolding derived from structural analysis. Audit original software/data licenses separately.
-15. Report: modified files; confirmed source evidence; inferred vs verified behavior; tests actually run; open risks; next milestone.
+### Numerical, graph, and raster work
 
-## Error policy (v0.5)
+Read `docs/NUMERICAL_ARCHITECTURE.md` before implementing mathematical, graph, or raster code. Never introduce `petgraph`; use the project-owned typed CSR topology. The selected backend is `uoc-numerics` (`ndarray`, `nalgebra`, optional `faer`). No unverified gameplay formulas.
 
-Read `docs/ERROR_ARCHITECTURE.md` and `agent/ERRORS_TASK.md`. Use crate-specific `thiserror` types; never propagate raw privileged errors to UI/AI. Keep internal invariant failures separate from rule rejections.
+### Errors
 
-## ECS ↔ Pure Rust contract (v0.7)
+Read `docs/ERROR_ARCHITECTURE.md` and `agent/ERRORS_TASK.md`. Use crate-specific `thiserror` types. Never expose privileged raw errors to UI/AI. Keep internal invariant failures separate from rule rejections.
 
-MANDATORY: Read `docs/ECS_SIMULATION_BRIDGE.md` and `agent/ECS_BRIDGE_TASK.md` before editing any ECS, interface, or runtime code. Use `BridgeStage` for scheduling. Do not introduce a competing mutable state mirror in ECS or allow `GameState`, `StateDelta`, `Transition`, `UnitState` into UI/render crates. Only `runtime` imports `SimulationSession`. The `TrustedSimulationPort` is private to runtime and test adapters must stay test-only. Render decisions must derive solely from `PlayerObservation`. A visibility failure clears all projected view objects; never silently reuse a previous frame. Do not re-introduce Inbox resources in place of Bevy 0.20 buffered Messages. Run `scripts/check_bridge_contracts.py` in addition to the existing architecture/error/action checks.
+### ECS, interface, and runtime
 
-## Rendering v0.8 and visible test progress
+Read `docs/ECS_SIMULATION_BRIDGE.md` and `agent/ECS_BRIDGE_TASK.md`. Use `BridgeStage`; do not create a competing mutable ECS state mirror or put `GameState`, `StateDelta`, `Transition`, or `UnitState` into UI/render crates. Only runtime imports `SimulationSession`. `TrustedSimulationPort` is private to runtime; test adapters are test-only. Render decisions derive solely from `PlayerObservation`. Visibility failure clears all projected view objects; never reuse a stale frame. Use Bevy 0.20 buffered Messages, not an Inbox replacement. Run `scripts/check_bridge_contracts.py`.
 
-MANDATORY: Read `docs/RENDERING_ARCHITECTURE.md` before editing `crates/rendering`.
-It may only consume sanitized presentation data and approved static render metadata. There is no `petgraph`, no direct Simulation dependency, no inferred HexId-to-geometry coordinate mapping, and no visibility of partial terrain chunks without a validated fog mask. Do not render unknown coordinates. Reuse shared Bevy mesh/material handles. `DiagnosticRenderingPlugin` is not production visuals.
+### Rendering
 
-Run tests through `python3 -u scripts/test_progress.py --mode static|quick|full` with heartbeat output; prefer focused tests locally, and use full tests at milestones. Do not suppress live progress output. A cold compilation may be slow without being an infinite loop; a bounded timeout and progress output are mandatory.
+Read `docs/RENDERING_ARCHITECTURE.md` before editing `crates/rendering`. Rendering consumes only sanitized presentation data and approved static metadata. No direct Simulation dependency, inferred HexId-to-geometry mapping, unknown coordinates, or partial terrain chunks without a validated fog mask. Reuse shared Bevy mesh/material handles. `DiagnosticRenderingPlugin` is not production visuals.
 
-## Persistence rules (v0.9)
+### Persistence
 
-Before editing any save/replay code, read `docs/PERSISTENCE_ARCHITECTURE.md` and `agent/PERSISTENCE_TASK.md`. Only the authoritative Simulation session may mint committed checkpoint data. Encoded journal records must be derived from committed transitions. Preserve scenario and ruleset fingerprints, RNG and fog-of-war. SQLite + CBOR + zstd + BLAKE3; no direct serde for GameState. Unimplemented persistence operations must fail visibly.
+Before save/replay changes, read `docs/PERSISTENCE_ARCHITECTURE.md` and `agent/PERSISTENCE_TASK.md`. Only authoritative Simulation may mint committed checkpoint data; journal records derive from committed transitions. Preserve scenario/ruleset fingerprints, RNG, and fog-of-war. Use SQLite + CBOR + zstd + BLAKE3; never serialize `GameState` directly with serde. Unimplemented persistence operations must fail visibly.
 
-## Mission-driven AI v1.0 (MANDATORY)
+### AI
 
-Before changing AI, read `docs/AI_BEHAVIOR_SOURCE_MAP.md` and `agent/AI_BEHAVIOR_TASK.md`. Preserve the `AI.tick` lifecycle: ordered configured Missions, active future action sequence, real post-action feedback, conservative cache invalidation and AI-owned reversible *hypotheses*, not authority. Precisely 23 legacy registered mission config keys are mapped; classes absent from that registration map must not be silently added. Do not translate decompiler failure markers into assumed gameplay rules. `uoc-planning` may only consume `uoc-observation` and other pure type/numerics dependencies, never `uoc-simulation`. In `uoc-runtime`, optional `ai-support` provides only a typed protocol adapter, NOT a finished AI player. Test with `python3 -u scripts/test_progress.py --mode ai --heartbeat 5` and include source evidence in changes.
+Before AI changes, read `docs/AI_BEHAVIOR_SOURCE_MAP.md` and `agent/AI_BEHAVIOR_TASK.md`. Preserve `AI.tick`: ordered configured Missions, active future action sequence, real post-action feedback, conservative cache invalidation, and AI-owned reversible hypotheses (not authority). Exactly 23 registered legacy mission config keys are mapped; do not silently register absent classes or infer rules from decompiler failures. `uoc-planning` may depend only on observation and pure type/numerics dependencies, never simulation. Runtime `ai-support` is a typed protocol adapter, not a finished AI player. Run `./scripts/dev python3 -u scripts/test_progress.py --mode ai --heartbeat 5` and cite source evidence.
 
-## v1.1 AI strategy boundary
+Before strategy changes also read `docs/AI_STRATEGY_ARCHITECTURE.md` and `agent/AI_STRATEGY_TASK.md`. Preserve `LegacyFirstFit` and `CompetitiveDecision` behind `DecisionPolicy`. `MissingClaimResolver`, `MissingPlanEvaluator`, `MissingForwardModel`, and `MissingBeliefSampler` remain mandatory fail-closed placeholders, not production algorithms. Keep `--mode strategy` fast and observable; report Cargo status explicitly.
 
-See `docs/AI_STRATEGY_ARCHITECTURE.md` and `agent/AI_STRATEGY_TASK.md`. Preserve both `LegacyFirstFit` and `CompetitiveDecision` behind `DecisionPolicy`. No planning dependency on simulation/Bevy. `MissingClaimResolver`, `MissingPlanEvaluator`, `MissingForwardModel` and `MissingBeliefSampler` are mandatory fail-closed placeholders, not acceptable production algorithms. Keep `--mode strategy` fast and observable, and report Cargo compile/test status explicitly.
+## Verification and reporting
+
+Run commands through `./scripts/dev`. Run the check(s) applicable to changed code and report them; use the progress runner for tests. The static mode runs project contract checkers, while focused and full modes add Rust tests:
+
+```sh
+./scripts/dev python3 -u scripts/test_progress.py --mode static
+./scripts/dev python3 -u scripts/test_progress.py --mode quick --heartbeat 5
+./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 5
+./scripts/dev cargo fmt --all --check
+./scripts/dev cargo check --workspace --locked
+```
+
+Prefer focused tests locally and full tests at milestones. A cold Bevy compile can be slow; use bounded timeouts and retain progress output. Action inventory checking is mandatory for command work; area-specific checkers are mandatory for changes in their area.
+
+Before implementing Verus work, read `docs/KERNEL_SCOPE.md`, `docs/VERUS.md`, and the relevant task. Keep explicit Cranelift and Verus shells for their workflows. If Nix cache/daemon access is denied, initialize with `./scripts/dev cargo --version` in a normal host terminal once, then resume through the wrapper. Never scan `/nix/store` for tools, hand-write pkg-config files, or pin absolute store paths.
+
+Every completion report must state modified files, confirmed source evidence, inferred versus verified behavior, checks actually run, open risks, and the next milestone. If toolchain access is unavailable, say so; never imply Python static checks prove Rust compilation.

@@ -1,4 +1,4 @@
-# Architecture v0.3 — typed authority boundaries
+# Architecture overview — typed authority boundaries
 
 The authoritative dependency and capability contract is [`TYPE_BOUNDARIES.md`](TYPE_BOUNDARIES.md). This diagram is a **reading aid**; restrictions are implemented with crate dependencies, privacy, private capabilities and private transaction types.
 
@@ -24,7 +24,7 @@ flowchart TB
         COMMIT[commit: atomic StateDelta]
         STATE[(GameState / RNG / fog / turn)]
     end
-    SCENARIO[Validated ScenarioDefinition] -.->|bootstrap TODO| STATE
+    SCENARIO[Validated ScenarioDefinition] -->|bootstrap| STATE
     UI --> INTENT
     AI -->|proposed GameAction only| INTENT
     INTENT --> AUTH
@@ -41,7 +41,7 @@ flowchart TB
 - `uoc-domain`: typed IDs, **untrusted** `GameAction` and `ActionIntent`; no execution authority.
 - `uoc-observation`: owned faction-visible DTO; **does not depend on simulation**.
 - `uoc-simulation`: private `GameState`, internal patches, private rule typestate; sole authority.
-- `uoc-planning`: depends only on `domain` and `observation`; cannot import simulation.
+- `uoc-planning`: uses sanitized observations and pure domain/numerical types; cannot import simulation.
 - `uoc-presentation`: depends only on `domain`, `observation`, Bevy; no simulation Resource.
 - `uoc-runtime`: joins trusted simulation with untrusted input and filtered output; keeps `Authority` private.
 - `uoc-persistence`: trusted privileged snapshot layer, explicitly allowed to depend on simulation; codec still TODO.
@@ -53,7 +53,7 @@ flowchart TB
 Source grounding remains in `SOURCE_EVIDENCE.md`, `LEGACY_FEATURE_MATRIX.md` and `RULE_QUESTIONS.md`. Data fields and action names are provisional when the decompilation had failure markers.
 
 
-## Numeric/data-layout boundary (v0.4)
+## Numeric and data-layout boundary
 
 See [`NUMERICAL_ARCHITECTURE.md`](NUMERICAL_ARCHITECTURE.md) for concrete crate and cost types. `uoc-numerics` owns external math crates; `uoc-spatial` owns typed immutable CSR, not an external graph abstraction. 
 

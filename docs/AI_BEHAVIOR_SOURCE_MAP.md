@@ -1,4 +1,4 @@
-# AI behavior — decompiled source map (v1.0)
+# AI behavior — decompiled source map
 
 > **Scope:** source-informed behavior *framework*; no tactical heuristic, routing algorithm, combat probability, supply calculation or hidden-information inference is implemented. Original Python source is decompiled and may be incorrect. File paths below are relative to `decompiled/uoc2/` in the supplied archive. **`file_has_failure_marker` is a file-level warning, not a proof that every method fails.**
 

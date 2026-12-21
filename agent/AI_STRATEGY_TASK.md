@@ -1,22 +1,5 @@
-# Agent task: implement strong AI without bypassing rule boundaries
+# AI strategy task
 
-## Hard rules
-- Keep `AiCoordinator` as the only proposal/feedback lifecycle and `Simulation` as the only authority.
-- `MissionPipeline` produces plans; `ClaimResolver` and `PlanEvaluator` are responsible for evidence. Never replace a missing score/resource with `0`, `Ok(None)` or empty claims.
-- PlanSearch must respect `StrategyLimits`. Never decode hidden enemy data or import simulation into planning.
-- Every plan dispatched must have verified step guards, source-reviewed claims, a permitted bundle and a fresh observation.
-- Every costly search must expose bounded work and diagnostic counts; test with --mode ai --heartbeat 5.
+Read `docs/AI_STRATEGY_ARCHITECTURE.md` and follow `AGENTS.md` plus the applicable milestone. Keep `LegacyFirstFit` and `CompetitiveDecision` behind `DecisionPolicy`; planning remains observation-only with no simulation/Bevy dependency. Missing claim resolution, plan evaluation, forward modeling, and belief sampling must fail closed, never synthesize zero scores or empty claims as success. Preserve proposal/feedback lifecycle and revalidate after committed actions.
 
-## Integration tasks
-1. S0 candidate provenance and resource claims for each of 63 actions.
-2. S1 model-specific Board/evaluator traits and uncertainty model.
-3. S2 constrained beam search and multi-turn rollouts (separate modules).
-4. S3 benchmark runner with trusted simulator and opposing sides swapped.
-5. S4 paired A/B regression against legacy-first-fit baseline, deterministic seeds.
-
-## Acceptance
-- `python3 -u scripts/test_progress.py --mode static`
-- `cargo check --workspace`
-- `cargo test -p uoc-planning -- --nocapture`
-- `python3 -u scripts/test_progress.py --mode ai --heartbeat 5`
-- Test: two plans contend for a unit; test: missing stock returns error; test: dependency order; test: no scoring does not silently produce a plan; test: step needs fresh post-commit observation; test: tie-break deterministic.
+Acceptance: strategy contract checks, focused planning tests, and reproducible observable benchmark behavior pass where implemented. Report Cargo status and commands actually run.

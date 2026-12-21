@@ -1,4 +1,4 @@
-# Type and behavior contracts v0.3
+# Type and behavior contracts
 
 See `TYPE_BOUNDARIES.md` for the normative crate DAG and forbidden APIs.
 
@@ -21,6 +21,6 @@ Internal `StatePatch`, `Change`, `apply_delta`, `undo_delta` are `pub(crate)` or
 Movement route semantics, combat formulas, bridge/traffic, HQ supplies, deployment, player enrollment, observability and scenario/campaign codecs are not yet validated. `ScenarioDefinition`, `GameState`, `CampaignState` remain distinct. No replay guarantee until initial snapshot + patch journal + deterministic RNG are tested together.
 
 
-## Action inventory (v0.6)
+## Action inventory
 
-Read `ACTION_CONTRACTS.md`. All 63 source methods are represented by typed Rust action variants, verified method names/signatures and explicit per-action rule stubs. No gameplay behavior implemented.
+See [action contracts](ACTION_CONTRACTS.md) and the [action inventory](action_inventory.csv). All 63 source methods have typed Rust action variants and verified method names/signatures. Unported actions fail explicitly; implemented actions must include accepted/rejected and apply/undo fixtures.

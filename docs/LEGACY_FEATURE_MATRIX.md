@@ -1,6 +1,6 @@
 # Porting matrix and priority (grounded, not guessed)
 
-Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas not yet reliable; `BROKEN` = decompiler failure(s) in the implementation. The initial implementation is empty unless otherwise noted.
+Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas not yet reliable; `BROKEN` = decompiler failure(s) in the implementation. The table maps legacy source areas and acceptance concerns; it is not a current implementation-status ledger. Current status follows.
 
 | Priority | Source areas | New modules | Invariant / acceptance | Evidence status |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas no
 | P3 | common/world_view, common/animations | `rendering`, `presentation` | tile streaming, overlays, animations consume committed view updates | API, VERIFY |
 | P4 | map_editor, scenario_editor | `editor`, `scenario` | versioned variant export/validation | API, VERIFY |
 
-## Why v0.1 goals were wrong
+## Superseded scaffold assumptions
 
 - A one-hex `Move` omitted route semantics; use `Vec<HexId>` and source-aware edge validation.
 - A `Unit { strength, location }` omitted active vs suppressed strengths, action/movement, supply, experience, specialists and HQ assignment.
@@ -39,13 +39,14 @@ Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas no
 
 All expected values require reference fixtures and must not be guessed from decompiled methods marked Failure.
 
-## v1.2 status note
+## Current implementation status
 
 - P0 scenario/spatial: validated structural map construction, reversible coordinate lookup,
   declared-edge CSR, scenario validation and bootstrap are implemented. Legacy asset file
   import and start-of-game side effects remain TODO.
 - P1 visibility: faction projection is implemented against the explicit fog mask using
   `VisibilityFaction`; fog propagation and `own` boundary recomputation remain TODO.
-- All movement/combat/supply/turn-transition rules remain unimplemented; `EndTurn` and
-  `DeploymentEnd` are ported (v1.3) but `StartTurn`/`StartDeployment` still cannot run
-  because their weather/supply/HQ/objective/fog recomputation is unported.
+- Action APIs are all represented, but most gameplay handlers are still stubs. `EndTurn` and
+  `DeploymentEnd` implement verified scheduler transitions. `StartTurn`/`StartDeployment`
+  remain blocked on unported weather/supply/HQ/objective/fog recomputation.
+- Movement, combat, and complete supply behavior remain unimplemented.

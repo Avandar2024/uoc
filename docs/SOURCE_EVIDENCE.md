@@ -4,8 +4,9 @@
 zero deltas (`decompiled/uoc2/state/game/actions/decompiled_supply_hubs.py:113-116`).
 The Rust boundary checks repeated `HexId`s, conditional on the gateway mapping
 UV positions consistently. The mapping itself is **UNVERIFIED**. The action's
-`apply` contains a decompilation failure marker (lines 155–157), so unique inputs
-still return `NotImplemented` and no truck effects are committed.
+`apply` contains a decompilation failure marker (lines 155–157); the current
+implementation uses the bytecode cross-check and bounds documented in
+[action contracts](ACTION_CONTRACTS.md#trucks-and-supply-hubs), not that damaged nesting.
 The same source checks ownership for nonzero adjustments at lines 121–123.
 The scaffold rejects an explicitly recorded enemy or neutral owner in input order,
 continuing past confirmed owned withdrawal positions with a hub (lines 125–128);

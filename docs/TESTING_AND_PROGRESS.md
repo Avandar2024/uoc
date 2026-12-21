@@ -1,11 +1,11 @@
 # Testing and progress
 
-Use the observable test runner, **not** `cargo test --workspace` as the normal local development command.
+Run commands through `./scripts/dev` on this workspace. Use the observable test runner, **not** raw `cargo test --workspace` as the normal local development command.
 
 ```sh
-python3 -u scripts/test_progress.py --mode static               # dependency/API checks only
-python3 -u scripts/test_progress.py --mode quick --heartbeat 5 # focused rendering + bridge tests
-python3 -u scripts/test_progress.py --mode full --heartbeat 10 # workspace + doctests
+./scripts/dev python3 -u scripts/test_progress.py --mode static               # dependency/API checks only
+./scripts/dev python3 -u scripts/test_progress.py --mode quick --heartbeat 5 # focused rendering + bridge tests
+./scripts/dev python3 -u scripts/test_progress.py --mode full --heartbeat 10 # workspace + doctests
 ```
 
 - Every step prints `[i/N] START/PASS/FAIL` and elapsed seconds. The parent prints `[heartbeat]` every 10 seconds (configurable), including when Cargo is silently compiling shaders or tests.

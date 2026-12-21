@@ -1,4 +1,4 @@
-# Typed ECS ↔ Rust Simulation Contract (v0.7)
+# Typed ECS ↔ Rust simulation contract
 
 ## Binding rule
 

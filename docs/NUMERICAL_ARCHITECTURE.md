@@ -1,4 +1,4 @@
-# Numerical architecture — interfaces only (v0.4)
+# Numerical architecture — interfaces and boundaries
 
 ## Non-negotiable constraints
 

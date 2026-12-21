@@ -1,4 +1,4 @@
-# Persistence Architecture — v0.9
+# Persistence architecture
 
 ## Decision record
 

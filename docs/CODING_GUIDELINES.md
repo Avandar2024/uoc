@@ -1,10 +1,8 @@
-> **v0.3 requirement:** first follow [TYPE_BOUNDARIES.md](TYPE_BOUNDARIES.md). Any older example that imports `GameState` in planning or presentation is invalid.
+# Coding guidelines — Rust and Bevy 0.20.1
 
-# Coding agent prompt — Rust style and Bevy 0.20.1
+Follow these guidelines with the repository [`AGENTS.md`](../AGENTS.md), [`TYPE_BOUNDARIES.md`](TYPE_BOUNDARIES.md), and the applicable task contract. Higher-priority architectural invariants and explicit contracts take precedence. These guidelines govern implementation practice, not unspecified game rules.
 
-> Role: You are a senior Rust/Bevy engineer implementing a deterministic, turn-based hex wargame engine. Follow this document **together with** `AGENTS.md`, `docs/ARCHITECTURE.md`, and `docs/CONTRACTS.md`. If instructions conflict, the architectural invariants in `AGENTS.md` and the contracts in `docs/CONTRACTS.md` take precedence. These instructions govern *how to code*, not the yet-unspecified game rules.
-
-## 0. Project context and version discipline
+## Project context and pinned dependencies
 
 - Rust edition: **2024**. Bevy version: **exactly 0.20.1**, as pinned in the workspace `Cargo.toml`.
 - Never assume an API from Bevy 0.14–0.19 or unreleased `main` still works in 0.20.1. Before writing unfamiliar Bevy APIs, consult the pinned crate's documentation/source or matching official examples. Prefer `https://docs.rs/bevy/0.20.1/bevy/` and Bevy's 0.19 → 0.20 migration guide. If the API cannot be verified, say so and leave a focused TODO rather than inventing it.

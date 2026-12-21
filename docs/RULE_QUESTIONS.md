@@ -15,7 +15,7 @@
 | Reference data formats | `tools/serialization`, `tools/map/*` | Proprietary content/resources may be incomplete | legal miniature imported/exported test fixture |
 
 
-## Resolved by direct source inspection (v1.2)
+## Resolved by direct source inspection
 
 | Item | Source | Verified finding |
 |---|---|---|
@@ -34,7 +34,7 @@
 - Only `base_num_turns` is modelled; the source also has `turn_len`, one-more-turn economics and campaign/variant overrides that are not represented yet.
 - Public action undo is not exposed: source `undo_possible` is false for `EndTurn`/`EndDeployment`, so only the internal delta round trip is guaranteed and tested.
 
-## Action-inventory follow-up (v0.6)
+## Action-inventory follow-up
 
 - Verify `action_start_turn(complete=False)` is replay/internal-only when `complete=true`; currently public seats reject `complete=true`.
 - Determine actual `uvt` shape/orientation and implement a lossless parser; do not conflate it with `HexEdge`.

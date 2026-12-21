@@ -1,12 +1,10 @@
-version: 3
-purpose: Source-informed implementation in small verified vertical slices; not a code translation queue
+version: 4
+purpose: Small, evidence-backed vertical slices with typed boundaries; not a decompiled-code translation queue
 quality_gates:
-- compile_time_capability_surfaces
-- architecture_checker
-- cargo_fmt_check
-- cargo_check_workspace
-- cargo_test_workspace
-- provenance_and_open_questions_updated
+- capability boundaries and architecture checks
+- formatted, compiling Rust workspace
+- focused tests, then full tests at milestones
+- provenance and unresolved rules recorded where behavior is changed
 milestones:
 - id: T0
   title: Enforce Rust capability types before gameplay
@@ -22,281 +20,112 @@ milestones:
   - no GameState Resource and no actor field in ActionIntent
 - id: E0
   title: Preserve typed errors and privileged diagnostics across crate boundaries
-  deps:
-  - T0
+  deps: [T0]
   deliver:
   - maintain per-crate error.rs plus thiserror source chains
   - separate gameplay RuleRejection from simulation invariant failures
-  - explicitly map only sanitized Runtime errors into UiRejectCode
-  - keep normal search exhaustion and route absence as typed results, not generic exceptions
+  - map only sanitized Runtime errors into UiRejectCode
+  - keep route absence as typed result
   accept:
   - static error contract checker passes
-  - source-chain and UI redaction Rust unit tests pass
-  - no new unauthorized dependency edges
-  - error paths never mutate authoritative state
+  - source-chain and UI redaction tests pass
+  - no unauthorized dependency edges
+  - error paths do not mutate authoritative state
 - id: A0
-  title: Preserve full 63-action source-inventory typed API and explicit failing handlers
-  deps:
-  - T0
-  - E0
-  sources:
-  - docs/action_inventory.csv
-  - decompiled/uoc2/state/game/decompiled_game.py:848-1052
+  title: Preserve the typed action inventory and fail-closed dispatch
+  deps: [T0, E0]
+  sources: [docs/action_inventory.csv, decompiled/uoc2/state/game/decompiled_game.py]
   deliver:
-  - Keep 63 GameAction variants and ActionKind specs synchronized to source signatures
-  - Route every variant through exhaustive rule dispatch to category-specific typed stubs
-  - Preserve StartTurn.complete, DebugEndGame guard, signed SetTrucks deltas and distinct Uvt schema
-  - Preserve private IssuedCommand, Validated/Prepared and patch mutation surfaces
+  - keep all 63 GameAction variants and ActionKind specs synchronized
+  - route every variant through exhaustive typed dispatch
+  - preserve source signatures and known special cases
+  - keep capability and mutation surfaces private
   accept:
   - python3 scripts/check_action_inventory.py passes
-  - cargo check --workspace and cargo test --workspace pass (when toolchain available)
-  - Every unported action explicitly returns SimulationError::NotImplemented
-  - No normal player can exercise privileged debug/completion options
-  - NotImplemented commands cannot modify GameState
-- id: M0
-  title: Compile architecture scaffold and audit source claims
-  deps:
-  - T0
-  - E0
+  - unported actions fail explicitly without mutation
+  - privileged options cannot be exercised by normal players
+- M0
+  title: Compile the architecture scaffold and audit claims
+  deps: [T0, E0]
+  deliver: [fix compilation issues, review source audit, document unresolved rules]
+  accept: [workspace compiles, architecture checks pass, stubs fail explicitly]
+- N0
+  title: Establish safe numerical and compact topology interfaces
+  deps: [T0]
   deliver:
-  - fix any Rust compilation issues
-  - source-audit and known failures reviewed
-  - document unresolved rules
-  accept:
-  - cargo check workspace passes
-  - architecture checks pass
-  - all Rust stub errors are explicit
-- id: N0
-  title: Establish safe numerical and compact topology layer before implementing routing
-  deps:
-  - T0
-  deliver:
-  - keep ndarray/nalgebra/optional faer behind numerics adapter
-  - maintain typed CSR adjacency with no petgraph dependency
-  - cost/label interfaces without invented movement formula
-  accept:
-  - architecture checker rejects petgraph and direct numerical backends elsewhere
-  - tests validate CSR structure, identity and invalid edges
-  - all kernels and route search remain explicit NotImplemented until verified
-- id: M1
-  title: Scenario and map topology import (narrow vertical slice)
-  deps:
-  - M0
-  - N0
-  sources:
-  - state/scenario/scenario.py
-  - state/gamelike/gamelike.py
-  - tools/map/vector_map_read.py
-  deliver:
-  - UV-HexId converter validated
-  - map edges/rivers/traffic
-  - main.yml and own/fow/playable loaders
-  - one fixture
-  accept:
-  - round-trip coordinates
-  - reproducible scenario snapshot
-  - no guessed terrain codes
-- id: M2
+  - isolate numerical backends in uoc-numerics
+  - retain typed CSR topology without petgraph
+  - keep unverified kernels and route search unimplemented
+  accept: [CSR structural tests pass, no forbidden graph/backend dependencies]
+- M1
+  title: Scenario and map topology import
+  deps: [M0, N0]
+  sources: [state/scenario/scenario.py, state/gamelike/gamelike.py, tools/map/vector_map_read.py]
+  deliver: [validate UV-HexId conversion, map edges and features, import fixture]
+  accept: [coordinate roundtrip, reproducible fixture, no guessed terrain codes]
+- M2
   title: Deployment and action-record lifecycle
-  deps:
-  - M1
-  - A0
-  sources:
-  - state/game/game.py
-  - state/game/actions/action.py
-  - state/game/actions/turn.py
-  deliver:
-  - phase transitions
-  - actor authorization
-  - ordinal and history
-  - full reversible StatePatch coverage baseline
-  accept:
-  - invalid commands leave state unchanged
-  - apply+undo restores revision and RNG
-  - phase rejection fixtures
-- id: M3
-  title: 'One playable vertical slice: full-route unit move'
-  deps:
-  - M2
-  sources:
-  - state/game/actions/move.py
-  - state/game/router_units.py
-  - state/game/route_positions.py
-  deliver:
-  - route legality and MP/AP
-  - occupancy/ZOC
-  - small headless scenario fixture
-  accept:
-  - accepted and rejected routes match reference fixtures
-  - move+undo exact
-  - no Bevy dependencies
-- id: M4
-  title: Per-faction observation and Bevy map preview
-  deps:
-  - M3
-  sources:
-  - state/proxy/visibility.py
-  - state/proxy/game_proxy.py
-  - common/world_view.py
-  deliver:
-  - visibility-safe PlayerObservation
-  - projector that handles appearance/disappearance
-  - click/route preview
-  accept:
-  - hidden info non-disclosure test
-  - no UI authority
-  - visible movement vertical slice
-- id: M5
+  deps: [M1, A0]
+  sources: [state/game/game.py, state/game/actions/action.py, state/game/actions/turn.py]
+  deliver: [phase transitions, actor authorization, ordinal/history, reversible patch coverage]
+  accept: [rejections are atomic, apply/undo restores revision and RNG, phase fixtures]
+- M3
+  title: Playable full-route unit movement slice
+  deps: [M2]
+  sources: [state/game/actions/move.py, state/game/router_units.py, state/game/route_positions.py]
+  deliver: [verified route legality and MP/AP, occupancy/ZOC, headless fixture]
+  accept: [reference route fixtures, exact undo, no Bevy dependency]
+- M4
+  title: Faction-safe observation and Bevy map preview
+  deps: [M3]
+  sources: [state/proxy/visibility.py, state/proxy/game_proxy.py, common/world_view.py]
+  deliver: [visibility-safe observation, appearance/disappearance projection, route preview]
+  accept: [hidden-info non-disclosure, no UI authority, visible movement slice]
+- M5
   title: Combat and deterministic random results
-  deps:
-  - M3
-  sources:
-  - state/game/combat.py
-  - state/game/actions/combat.py
-  deliver:
-  - odds data contract
-  - combat eligibility
-  - suppression and retreat
-  - seeded roll and reversible effects
-  accept:
-  - differential combat fixtures
-  - known failed decompilation methods individually verified
-  - replay identical
-- id: M6
-  title: Logistics, bridges, trucks, stragglers and HQ support
-  deps:
-  - M3
-  - M5
-  sources:
-  - state/game/router_supply.py
-  - state/entities/supply.py
-  - state/entities/hq.py
-  deliver:
-  - full recompute supply oracle
-  - bridge and weather effects
-  - HQ resources and action budget
-  accept:
-  - supply-route oracle fixtures
-  - dynamic graph invalidation exact
-  - undo cross-system changes
-- id: M7
-  title: Mission AI with observation-only policy and FutureOverlay
-  deps:
-  - M4
-  - M5
-  - M6
-  sources:
-  - state/ai/ai.py
-  - state/ai/future_state.py
-  - state/ai/missions/*
-  - state/ai/evaluation/*
-  deliver:
-  - mission priority
-  - conditional multi-action plans
-  - branch overlay and action retries
-  - benchmark harness
-  accept:
-  - AI never accesses hidden full state
-  - revalidation after each committed action
-  - deterministic tie-break fixtures
-- id: M8
+  deps: [M3]
+  sources: [state/game/combat.py, state/game/actions/combat.py]
+  deliver: [verified combat eligibility and odds, seeded result, reversible effects]
+  accept: [differential fixtures, failed decompilation individually verified, deterministic replay]
+- M6
+  title: Logistics, bridges, trucks, stragglers, and HQ support
+  deps: [M3, M5]
+  sources: [state/game/router_supply.py, state/entities/supply.py, state/entities/hq.py]
+  deliver: [supply oracle, weather/bridge effects, HQ resources and action budget]
+  accept: [route oracle fixtures, exact invalidation and undo]
+- M7
+  title: Mission AI using observation and FutureOverlay
+  deps: [M4, M5, M6]
+  sources: [state/ai/ai.py, state/ai/future_state.py, state/ai/missions/*, state/ai/evaluation/*]
+  deliver: [mission priority, conditional plans, branch overlay, action feedback]
+  accept: [no hidden-state access, revalidation after each committed action]
+- M8
   title: Campaign progression and stable persistence
-  deps:
-  - M5
-  - M6
-  sources:
-  - state/campaign/*
-  - state/scenario/*
-  deliver:
-  - campaign fronts/conferences
-  - outcome carryover
-  - snapshot and action journal format
-  accept:
-  - versioned load/save
-  - cross-scenario state fixtures
-  - replay consistency
-- id: M9
-  title: Full rendering, editor and scalability benchmarks
-  deps:
-  - M4
-  - M7
-  - M8
-  sources:
-  - common/*
-  - game_world/*
-  - map_editor/*
-  - scenario_editor/*
-  deliver:
-  - visible tiles/animation/render UI
-  - scenario/variant editors
-  - end-to-end scenario
-  accept:
-  - full turn without rule/view divergence
-  - scenario editor export/import
-  - measured, nonfabricated perf numbers
-
-# v0.7 integration contract. No rule algorithms are part of this milestone.
-# See agent/ECS_BRIDGE_TASK.md for the binding type-level checklist.
-
-- id: P0
-  title: Versioned, sealed, deterministic saves and event journal
-  deps:
-  - T0
-  - E0
-  - A0
-  sources:
-  - docs/PERSISTENCE_ARCHITECTURE.md
-  - docs/action_inventory.csv
-  deliver:
-  - explicit versioned DTOs for scenario/game/campaign and all 63 committed actions
-  - sealed snapshot export/import and strict restore validation
-  - bounded zstd, BLAKE3 chain and SQLite atomic append
-  - bounded worker, observable progress, corruption and replay tests
-  accept:
-  - snapshot roundtrips with RNG, fog and revision exact
-  - journal replay matches authority state hash and rejects tampering
-  - durable reply only after successful SQLite transaction
-  - no UI/rendering/AI access to raw persistence authority
-
-# v1.0 source-informed AI behavior contracts: no strategy implementation in this milestone.
-- id: AI0
-  title: Preserve legacy mission state machine, policy metadata and feedback gates
-  deps:
-  - T0
-  - A0
-  sources:
-  - decompiled/uoc2/state/ai/decompiled_ai.py
-  - decompiled/uoc2/state/ai/decompiled_future_state_actions.py
-  - decompiled/uoc2/state/ai/missions/decompiled_mission.py
-  deliver:
-  - exactly 23 source-registered Mission handlers and source keys
-  - mission ordering, play-level filtering and per-mission run-once flags
-  - one-pending-action coordinator with post-commit checks and visibility revision barrier
-  - observation-only BoardQuery, RouteService, Playbook, FutureOverlay interfaces
-  - explicit failing stubs for every unported heuristic
-  accept:
-  - scripts/check_ai_contracts.py passes
-  - cargo test -p uoc-planning
-  - cargo test -p uoc-runtime --features ai-support
-  - no untrusted layer imports SimulationSession or raw GameState
-  - no source guess presented as implemented gameplay
-
-# v1.1 improved AI strategy: generic coordination infrastructure only.
-- id: AI1
-  title: Resource-certified cross-mission optimizer and observable benchmarks
-  deps:
-  - AI0
-  sources:
-  - docs/AI_STRATEGY_ARCHITECTURE.md
-  - agent/AI_STRATEGY_TASK.md
-  deliver:
-  - observation-only claim attribution and conflict/dependency reasoning
-  - audited multi-mission scoring and bounded search backends
-  - optional belief and forward prediction without hidden-state access
-  - deterministic paired-match benchmark implementation
-  accept:
-  - scripts/check_strategy_contracts.py passes
-  - cargo test -p uoc-planning --lib
-  - missing stock and missing evaluation cannot silently dispatch
-  - rejected action cannot advance planned sequence
-  - reproducible seat-swapped paired benchmark with actual measured metrics
+  deps: [M5, M6]
+  sources: [state/campaign/*, state/scenario/*]
+  deliver: [campaign transitions, outcome carryover, snapshot and journal format]
+  accept: [versioned save/load fixtures, cross-scenario state, replay consistency]
+- M9
+  title: Rendering, editor, and scalability
+  deps: [M4, M7, M8]
+  sources: [common/*, game_world/*, map_editor/*, scenario_editor/*]
+  deliver: [production visuals, editors, end-to-end scenario]
+  accept: [turn/view consistency, editor roundtrip, measured performance]
+- P0
+  title: Sealed deterministic save and journal contract
+  deps: [T0, E0, A0]
+  sources: [docs/PERSISTENCE_ARCHITECTURE.md, docs/action_inventory.csv]
+  deliver: [versioned wire DTOs, sealed checkpoint, bounded compressed journal, atomic SQLite append]
+  accept: [exact state roundtrip, replay hash match, corruption rejection, durable reply after commit]
+- AI0
+  title: Preserve legacy mission lifecycle and feedback gates
+  deps: [T0, A0]
+  sources: [decompiled/uoc2/state/ai/decompiled_ai.py, decompiled/uoc2/state/ai/decompiled_future_state_actions.py]
+  deliver: [23 registered mission keys, order/filter metadata, one pending action, observation-only interfaces]
+  accept: [AI contract checker passes, focused planning/runtime tests, no hidden state]
+- AI1
+  title: Observation-only cross-mission strategy infrastructure
+  deps: [AI0]
+  sources: [docs/AI_STRATEGY_ARCHITECTURE.md, agent/AI_STRATEGY_TASK.md]
+  deliver: [typed claims, conflict/dependency reasoning, bounded search, observable benchmark scaffolding]
+  accept: [strategy contract checker passes, missing evidence fails closed, reproducible measured benchmark]

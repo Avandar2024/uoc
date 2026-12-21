@@ -1,4 +1,4 @@
-# Error architecture — v0.5
+# Error architecture
 
 ## Design goals
 

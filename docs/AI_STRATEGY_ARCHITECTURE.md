@@ -1,4 +1,4 @@
-# v1.1: Multi-mission strategy framework
+# Multi-mission strategy framework
 
 ## Provenance and departure from original AI
 

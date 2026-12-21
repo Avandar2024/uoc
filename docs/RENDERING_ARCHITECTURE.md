@@ -1,4 +1,4 @@
-# Rendering boundary v0.8 — Bevy 0.20.1 / wgpu
+# Rendering boundary — Bevy 0.20.1 / wgpu
 
 ## Scope and guiding principle
 
