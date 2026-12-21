@@ -188,7 +188,7 @@ pub(crate) fn action_deploy_truck(
     prepare_trucks(state, ActionKind::DeployTruck, &[(*uv, hub, 1)])
 }
 
-fn unique_hub_at(
+pub(super) fn unique_hub_at(
     state: &GameState,
     hex: HexId,
 ) -> Result<Option<&crate::SupplyHubState>, SimulationError> {

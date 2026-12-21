@@ -4,6 +4,7 @@ pub(crate) mod air_naval_support;
 pub(crate) mod cards;
 pub(crate) mod combat;
 pub(crate) mod deployment;
+pub(crate) mod force_pool;
 pub(crate) mod headquarters;
 pub(crate) mod infrastructure;
 pub(crate) mod lifecycle;

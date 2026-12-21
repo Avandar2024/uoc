@@ -311,6 +311,8 @@ pub struct BattleCardBudget {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BattleResources {
+    /// Outcome for turn_seq[0], independently of the phasing faction.
+    pub outcome: Option<BattleOutcome>,
     pub(crate) orders: Orders,
     /// None for a standalone battle with no attached campaign deck.
     pub(crate) cards: Option<BattleCardBudget>,
@@ -527,9 +529,38 @@ impl GameState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BattleOutcome {
+    Victory,
+    Defeat,
+    Surrender,
+}
+
+/// Effective branch levels after the host resolves HQMove's suppression roll.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HqMobility {
+    pub moved: bool,
+    pub destinations: BTreeSet<HexId>,
+    pub enroute_land: BTreeSet<HexId>,
+    pub suppressed_levels: BTreeMap<uoc_domain::ActionKind, u8>,
+}
+
+/// Trusted front-line search output. Target existence is checked live.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SabotageTargets {
+    pub bridges: BTreeSet<HexEdge>,
+    pub hubs: BTreeSet<HexId>,
+}
+
 /// Effective HQ catalog and pending offers supplied by the trusted scenario host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrderInputs {
+    pub mobility: BTreeMap<HqId, HqMobility>,
+    pub sabotage: BTreeMap<FactionId, SabotageTargets>,
+    /// Delay -> physical inventory. HQ rows have zero price.
+    pub pools: BTreeMap<HqId, BTreeMap<u8, Vec<StoreOffer>>>,
+    /// Resolved end-game capture flags, not current hex ownership.
+    pub final_captures: BTreeMap<ObjectiveId, bool>,
     pub terms: BTreeMap<(HqId, uoc_domain::ActionKind), HqActionTerms>,
     pub motor_pool_mp: Option<u16>,
     pub oversupply: BTreeSet<HqId>,
@@ -578,6 +609,7 @@ impl Arrival {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Orders {
+    pub disbanded: BTreeMap<HqId, u32>,
     pub inputs: Option<Arc<OrderInputs>>,
     pub defenses: BTreeMap<UnitId, uoc_domain::ActionKind>,
     pub dumps: BTreeSet<UnitId>,

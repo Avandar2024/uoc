@@ -188,3 +188,5 @@
 - **A0（本轮）**：只在 `action_rules/logistics.rs`、`rules.rs` 测试和 `docs/ACTION_CONTRACTS.md` 处理 SetTrucks 负数项的缺站拒绝；不改场景或状态布局。
 
 - **A0 → Scenario（完成）**：已添加确定归属且站点清单完整时的 NoSupplyHub 拒绝；新增三种数据完整性组合的原子性测试。Nix fmt、workspace check、full 11/11 通过。未触碰场景模块。
+
+- **A0（第二批）**：接入四项空海支援、四项地面战斗、侦察与渡河；修改 simulation/action_rules、state、lib、动作清单及契约。

@@ -197,7 +197,12 @@ implemented = {
     'action_recoup_card', 'action_reorg_truck', 'action_set_trucks', 'action_supply_emergency',
     'deployment_end', 'deployment_store_deploy_to_unit',
 }
-partial = set()
+# Battle-local implementations awaiting accepted/rejected and rollback fixtures.
+partial = {
+    'action_end_game', 'action_surrender_game', 'action_hq_move', 'action_hq_reorg',
+    'action_enroute_hq', 'action_bridge_destroy', 'action_card_sabotage',
+    'action_precision_bombing', 'action_deploy', 'action_reorg',
+}
 if implemented & partial or (implemented | partial) - expected.keys():
     errors.append('invalid or overlapping action implementation status')
 for row in rows:
@@ -206,7 +211,7 @@ for row in rows:
         errors.append('missing typed handler ' + name)
         continue
     # Emergency HQ still uses its named error for absent lightweight inputs.
-    labels = set() if name in implemented and name != 'action_supply_emergency' else {name}
+    labels = set() if name in implemented | partial and name != 'action_supply_emergency' else {name}
     if handler_labels[name] != labels:
         errors.append(f'{name}: unexpected NotImplemented labels {sorted(handler_labels[name])}')
     if name in implemented | partial:

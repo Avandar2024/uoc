@@ -92,12 +92,12 @@ pub(crate) fn deployment_end(
 
 // game.py:854–860 converts every non-specialist identifier to one step.
 // The target type, never the caller's string, determines the equipment debit.
-enum Purchase<'a> {
+pub(super) enum Purchase<'a> {
     Step,
     Specialist(&'a str),
 }
 
-fn decode(fp: &ForcePoolIdentifier) -> Option<Purchase<'_>> {
+pub(super) fn decode(fp: &ForcePoolIdentifier) -> Option<Purchase<'_>> {
     let fields: Vec<_> = fp.0.split("__").collect();
     let delay = *fields.get(1)?;
     if delay != "x" && delay.parse::<i32>().is_err() {
@@ -159,7 +159,7 @@ pub(crate) fn action_elite_store_deploy_to_unit(
 
 // force_pool.py:193–196, 298–318, 402–467. Price lookup prefers the
 // unit's nationality. Physical removal consumes cheapest eligible rows first.
-fn take_stock(
+pub(super) fn take_stock(
     rows: &mut Vec<crate::StoreOffer>,
     terms: &crate::StoreUnitTerms,
     item: crate::StoreItem,

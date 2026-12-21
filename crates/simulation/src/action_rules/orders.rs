@@ -11,7 +11,7 @@ use uoc_domain::*;
 fn missing(cmd: &IssuedCommand) -> Error {
     Error::MissingActionInputs(cmd.action().kind())
 }
-fn inputs<'a>(s: &'a GameState, c: &IssuedCommand) -> Result<&'a OrderInputs, Error> {
+pub(super) fn inputs<'a>(s: &'a GameState, c: &IssuedCommand) -> Result<&'a OrderInputs, Error> {
     s.battle_resources
         .orders
         .inputs
@@ -53,7 +53,7 @@ pub(super) fn in_area(
 
 /// HQAction checks branch and CP before target eligibility. No state changes
 /// until the caller has also validated the target and all resulting effects.
-fn authorize(
+pub(super) fn authorize(
     s: &GameState,
     c: &IssuedCommand,
     id: HqId,
@@ -197,7 +197,7 @@ pub(super) fn unit_order(
     super::propose_patches(s, patches, events)
 }
 
-fn positionable(s: &GameState, c: &IssuedCommand, at: HexId) -> Result<bool, Error> {
+pub(super) fn positionable(s: &GameState, c: &IssuedCommand, at: HexId) -> Result<bool, Error> {
     if s.playable_hexes.is_empty() {
         return Err(missing(c));
     }
@@ -211,6 +211,15 @@ pub(super) fn bridge(
     h: HqId,
     side: &LegacyUvt,
 ) -> Result<ProposedAction, Error> {
+    let edge = decode_edge(s, c, side)?;
+    bridge_order(s, c, h, edge)
+}
+
+pub(super) fn decode_edge(
+    s: &GameState,
+    c: &IssuedCommand,
+    side: &LegacyUvt,
+) -> Result<HexEdge, Error> {
     let grid = s
         .recon_grid
         .or_else(|| s.hub_routes.as_ref().map(|r| r.terrain.grid()))
@@ -223,6 +232,44 @@ pub(super) fn bridge(
             t: coord(side.t)?,
         })
         .map_err(|_| Reject::InvalidBridge)?;
+    Ok(edge)
+}
+
+pub(super) fn demolish(s: &GameState, c: &IssuedCommand, edge: HexEdge) -> Result<Patch, Error> {
+    let permanent = s
+        .map_object_baseline
+        .as_ref()
+        .ok_or_else(|| missing(c))?
+        .permanent_bridges
+        .contains(&edge);
+    if permanent && !s.infrastructure.destroyed_bridges.contains(&edge) {
+        Ok(Patch::DestroyedBridge {
+            edge,
+            value: Change {
+                before: false,
+                after: true,
+            },
+        })
+    } else if !permanent && s.infrastructure.pontoon_bridges.get(&edge) == Some(&false) {
+        Ok(Patch::PontoonBridge {
+            edge,
+            value: Change {
+                before: Some(false),
+                after: None,
+            },
+        })
+    } else {
+        Err(Reject::InvalidBridge.into())
+    }
+}
+
+fn bridge_order(
+    s: &GameState,
+    c: &IssuedCommand,
+    h: HqId,
+    edge: HexEdge,
+) -> Result<ProposedAction, Error> {
+    let kind = c.action().kind();
     let ends = [edge.low, edge.high];
     let mut patches = authorize(s, c, h, &ends)?;
     let data = inputs(s, c)?;
@@ -246,7 +293,7 @@ pub(super) fn bridge(
         .permanent_bridges
         .contains(&edge);
     let mut orders = s.battle_resources.orders.clone();
-    match c.action().kind() {
+    match kind {
         ActionKind::BridgeRepair
             if permanent
                 && s.infrastructure.destroyed_bridges.contains(&edge)
@@ -267,9 +314,13 @@ pub(super) fn bridge(
                 },
             })
         }
+        ActionKind::BridgeDestroy => patches.push(demolish(s, c, edge)?),
         _ => return Err(Reject::InvalidBridge.into()),
     }
-    let events = spending_events(&patches, h);
+    let mut events = spending_events(&patches, h);
+    if kind == ActionKind::BridgeDestroy {
+        events.push(DomainEvent::SupplyInvalidated);
+    }
     super::propose_patches(s, patches, events)
 }
 

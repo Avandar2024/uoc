@@ -15,14 +15,13 @@ pub(crate) fn action_bridge_repair(
 }
 
 /// `Game.action_bridge_destroy(self, hq_id, uvt)`, decompiled_game.py:923.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_bridge_destroy(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _uvt: &LegacyUvt,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    uvt: &LegacyUvt,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_bridge_destroy"))
+    super::orders::bridge(state, command, *hq_id, uvt)
 }
 
 /// `Game.action_bridge_create(self, hq_id, uvt)`, decompiled_game.py:926.

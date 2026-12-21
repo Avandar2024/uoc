@@ -1,31 +1,29 @@
-//! Reinforcements domain: source-informed API signatures; no game rule implementations.
+//! HQ reinforcements.
 use crate::rules::ProposedAction;
 use crate::session::IssuedCommand;
 use crate::{GameState, SimulationError};
 use uoc_domain::*;
 
 /// `Game.action_deploy(self, hq_id, unit_id, fp_identifier)`, decompiled_game.py:968.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_deploy(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
-    _fp_identifier: &ForcePoolIdentifier,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
+    fp_identifier: &ForcePoolIdentifier,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_deploy"))
+    super::force_pool::exchange(state, command, *hq_id, *unit_id, fp_identifier)
 }
 
 /// `Game.action_reorg(self, hq_id, unit_id, fp_identifier)`, decompiled_game.py:972.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_reorg(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _hq_id: &HqId,
-    _unit_id: &UnitId,
-    _fp_identifier: &ForcePoolIdentifier,
+    state: &GameState,
+    command: &IssuedCommand,
+    hq_id: &HqId,
+    unit_id: &UnitId,
+    fp_identifier: &ForcePoolIdentifier,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_reorg"))
+    super::force_pool::exchange(state, command, *hq_id, *unit_id, fp_identifier)
 }
 
 /// `Game.action_transfer(self, hq_id, from_unit_id, to_unit_id, fp_identifier)`, decompiled_game.py:976.

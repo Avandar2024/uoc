@@ -1,0 +1,194 @@
+//! HQ force pools: delay zero is spendable in both phases.
+use super::deployment::{Purchase, decode, take_stock};
+use crate::{
+    GameState, RecoveryLoss, RecoveryQueue, RuleRejection as Reject, SimulationError as Error,
+    StoreItem, StoreOffer,
+    rules::ProposedAction,
+    session::IssuedCommand,
+    transition::{Change, StatePatch as Patch},
+};
+use std::{num::NonZeroU32, sync::Arc};
+use uoc_domain::*;
+
+pub(super) fn exchange(
+    s: &GameState,
+    c: &IssuedCommand,
+    h: HqId,
+    id: UnitId,
+    fp: &ForcePoolIdentifier,
+) -> Result<ProposedAction, Error> {
+    let missing = || Error::MissingActionInputs(c.action().kind());
+    let request = decode(fp).ok_or(Reject::InvalidForcePoolIdentifier)?;
+    let u = super::living_unit(s, id)?;
+    let mut patches = super::orders::authorize(s, c, h, &[u.at.ok_or(Reject::UnitIneligible)?])?;
+    if u.hq != Some(h) || u.faction != s.turn().active_faction || u.supply_level != 3 {
+        return Err(Reject::UnitIneligible.into());
+    }
+    let catalog = s.store_catalog.as_ref().ok_or_else(missing)?;
+    let terms = catalog.units.get(&id).ok_or_else(missing)?;
+    let deployment = s.turn().phase_kind == PhaseKind::Deployment;
+    let deploy = c.action().kind() == ActionKind::Deploy;
+    let mut resources = s.battle_resources().clone();
+    let data = Arc::make_mut(resources.orders.inputs.as_mut().ok_or_else(missing)?);
+    let delay = if deploy || deployment {
+        0
+    } else if !matches!(u.action_points, 2 | 3)
+        || u.move_points < i32::from(*data.movement.get(&id).ok_or_else(missing)?)
+    {
+        2
+    } else {
+        1
+    };
+    let rows = data
+        .pools
+        .get_mut(&h)
+        .ok_or_else(missing)?
+        .entry(delay)
+        .or_default();
+    let mut next = u.clone();
+    let mut queue = match &u.recovery_queue {
+        Some(q) => q.clone(),
+        None if u.specialists.iter().any(|sp| !sp.active) => return Err(missing()),
+        None => RecoveryQueue {
+            inactive: vec![
+                RecoveryLoss::Step;
+                usize::try_from(u.suppressed_steps)
+                    .map_err(|_| Error::InvalidPatch("negative strength"))?
+            ],
+            tow_blocked: Default::default(),
+        },
+    };
+    let mut exchange =
+        |item: StoreItem, nation: &NationalityCode, quantity: NonZeroU32| -> Result<(), Error> {
+            if deploy {
+                take_stock(rows, terms, item, quantity.get())?;
+            } else {
+                rows.push(StoreOffer {
+                    item,
+                    nationality: nation.clone(),
+                    quantity,
+                    price: 0,
+                });
+            }
+            Ok(())
+        };
+    if deploy && u.supplied_by != 0 {
+        return Err(Reject::UnitIneligible.into());
+    }
+    match request {
+        Purchase::Step => {
+            if deploy {
+                if i64::from(u.active_steps) + i64::from(u.suppressed_steps)
+                    >= i64::from(terms.max_steps.get())
+                {
+                    return Err(Reject::UnitIneligible.into());
+                }
+                let count = if deployment {
+                    &mut next.active_steps
+                } else {
+                    queue.inactive.push(RecoveryLoss::Step);
+                    &mut next.suppressed_steps
+                };
+                *count = count
+                    .checked_add(1)
+                    .ok_or(Error::InvalidPatch("strength overflow"))?;
+                if next.experience >= 100 {
+                    next.experience =
+                        (next.experience - i32::from(catalog.standard_xp_loss)).max(100);
+                }
+            } else {
+                if u.active_steps <= 0
+                    || u.experience < 100
+                    || (u.active_steps == 1 && u.suppressed_steps == 0 && !u.specialists.is_empty())
+                {
+                    return Err(Reject::UnitIneligible.into());
+                }
+                next.active_steps -= 1;
+            }
+            exchange(StoreItem::Step, &terms.nationality, NonZeroU32::MIN)?;
+            if let Some((tag, q)) = &terms.equipment {
+                exchange(StoreItem::Equipment(tag.clone()), &terms.nationality, *q)?;
+            }
+        }
+        Purchase::Specialist(tag) => {
+            let (faction, nation) = catalog
+                .specialists
+                .get(tag)
+                .ok_or(Reject::InvalidForcePoolIdentifier)?;
+            if deploy {
+                if *faction != u.faction
+                    || (*nation != terms.nationality && Some(nation) != terms.parent.as_ref())
+                    || u.specialists.len() >= terms.max_specialists as usize
+                {
+                    return Err(Reject::UnitIneligible.into());
+                }
+                if !deployment {
+                    queue
+                        .inactive
+                        .push(RecoveryLoss::Specialist(next.specialists.len()));
+                }
+                next.specialists.push(crate::SpecialistState {
+                    type_tag: tag.into(),
+                    active: deployment,
+                    captured: false,
+                });
+            } else {
+                let slot = next
+                    .specialists
+                    .iter()
+                    .position(|sp| sp.active && sp.type_tag == tag)
+                    .ok_or(Reject::UnitIneligible)?;
+                next.specialists.remove(slot);
+                for loss in &mut queue.inactive {
+                    if let RecoveryLoss::Specialist(i) = loss
+                        && *i > slot
+                    {
+                        *i -= 1;
+                    }
+                }
+                queue.tow_blocked = queue
+                    .tow_blocked
+                    .into_iter()
+                    .filter(|i| *i != slot)
+                    .map(|i| if i > slot { i - 1 } else { i })
+                    .collect();
+            }
+            exchange(StoreItem::Specialist(tag.into()), nation, NonZeroU32::MIN)?;
+        }
+    }
+    if deployment {
+        let suppressed = usize::try_from(next.suppressed_steps)
+            .map_err(|_| Error::InvalidPatch("negative strength"))?;
+        super::unit_supply::rebuild_losses(&mut next, suppressed, queue.tow_blocked);
+    } else {
+        next.recovery_queue = Some(queue);
+    }
+    let mut events = vec![DomainEvent::HqChanged { hq: h }];
+    let removed = next.active_steps == 0 && next.suppressed_steps == 0;
+    if removed {
+        if let Some(deck) = resources.cards.as_mut()
+            && let Some(slot) = deck
+                .deck
+                .iter()
+                .find_map(|(slot, card)| (card.unit == Some(id)).then_some(*slot))
+        {
+            deck.deck.remove(&slot);
+            events.push(DomainEvent::CardDeckChanged);
+        }
+        resources.orders.defenses.remove(&id);
+        resources.orders.entrenched.remove(&id);
+        resources.orders.dumps.remove(&id);
+    }
+    patches.push(Patch::Unit {
+        id,
+        value: Change {
+            before: Some(u.clone()),
+            after: (!removed).then_some(next),
+        },
+    });
+    patches.push(Patch::BattleResources(Change {
+        before: s.battle_resources().clone(),
+        after: resources,
+    }));
+    super::propose_patches(s, patches, events)
+}

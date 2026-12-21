@@ -493,15 +493,89 @@ pub(crate) fn action_card_arty_prep(
 }
 
 /// `Game.action_card_sabotage(self, position, uv=None, uvt=None)`, decompiled_game.py:1040.
-/// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_card_sabotage(
-    _state: &GameState,
-    _command: &IssuedCommand,
-    _position: &CardPosition,
-    _uv: &Option<HexId>,
-    _uvt: &Option<LegacyUvt>,
+    state: &GameState,
+    command: &IssuedCommand,
+    position: &CardPosition,
+    uv: &Option<HexId>,
+    uvt: &Option<LegacyUvt>,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_card_sabotage"))
+    let cards = prepare_meta_card(state, position, "sabotage")?;
+    sabotage(state, command, *uv, uvt.as_ref(), Some(cards))
+}
+
+// Sabotage and PrecisionBombing share targets, but not payment. Apply the
+// resource snapshot before any asset debit so overlapping patches undo in order.
+pub(super) fn sabotage(
+    s: &GameState,
+    c: &IssuedCommand,
+    uv: Option<HexId>,
+    side: Option<&LegacyUvt>,
+    cards: Option<BattleCardBudget>,
+) -> Result<ProposedAction, SimulationError> {
+    let missing = || SimulationError::MissingActionInputs(c.action().kind());
+    let actor = s.turn().active_faction;
+    let targets = super::orders::inputs(s, c)?
+        .sabotage
+        .get(&actor)
+        .ok_or_else(missing)?;
+    let mut after = s.battle_resources().clone();
+    let mut events = vec![DomainEvent::SupplyInvalidated];
+    if let Some(deck) = cards {
+        after.cards = Some(deck);
+        events.push(DomainEvent::CardDeckChanged);
+    }
+    let effect = if let Some(side) = side {
+        let edge = super::orders::decode_edge(s, c, side)?;
+        if !targets.bridges.contains(&edge) {
+            return Err(RuleRejection::InvalidBridge.into());
+        }
+        super::orders::demolish(s, c, edge)?
+    } else {
+        let at = uv
+            .filter(|at| targets.hubs.contains(at))
+            .ok_or(RuleRejection::NoSupplyHub)?;
+        let hub = super::logistics::unique_hub_at(s, at)?.ok_or(RuleRejection::NoSupplyHub)?;
+        if s.turn_sequence().len() != 2 {
+            return Err(missing());
+        }
+        let enemy_index = 1usize
+            .checked_sub(s.turn().phase_index)
+            .ok_or_else(missing)?;
+        let enemy = s.turn_sequence()[enemy_index];
+        if hub.faction != enemy
+            || s.ownership().hex_owner.get(&at).ok_or_else(missing)? != &Some(enemy)
+        {
+            return Err(RuleRejection::NoSupplyHub.into());
+        }
+        if hub.trucks <= 0 {
+            return Err(SimulationError::InvalidPatch("empty supply hub"));
+        }
+        let mut next = hub.clone();
+        let lost = hub.trucks.min(2);
+        next.trucks -= lost;
+        after
+            .truck_queues
+            .get_mut(&enemy)
+            .ok_or_else(missing)?
+            .add(if enemy_index == 0 { 4 } else { 3 }, lost as u32)?;
+        events.push(DomainEvent::TrucksChanged { faction: enemy });
+        StatePatch::SupplyHub {
+            id: hub.id,
+            value: Change {
+                before: Some(hub.clone()),
+                after: (next.trucks > 0).then_some(next),
+            },
+        }
+    };
+    let mut patches = vec![effect];
+    if &after != s.battle_resources() {
+        patches.push(StatePatch::BattleResources(Change {
+            before: s.battle_resources().clone(),
+            after,
+        }));
+    }
+    propose_patches(s, patches, events)
 }
 
 /// `Game.action_tactical_naval_landing(self, position, uv)`, decompiled_game.py:1043.

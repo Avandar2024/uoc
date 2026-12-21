@@ -160,19 +160,96 @@ pub(crate) fn action_end_turn(
 /// `Game.action_end_game(self)`, decompiled_game.py:876.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_end_game(
-    _state: &GameState,
+    state: &GameState,
     _command: &IssuedCommand,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_end_game"))
+    if state.turn().phase_kind == PhaseKind::Completed {
+        return Err(SimulationError::InvalidPhase);
+    }
+    let owner = *state
+        .turn_sequence()
+        .first()
+        .ok_or(SimulationError::InvariantViolation {
+            reason: "empty turn sequence",
+        })?;
+    let objectives: Vec<_> = state
+        .objectives()
+        .values()
+        .filter(|o| o.primary && o.player_faction == Some(owner))
+        .collect();
+    if objectives.iter().any(|o| {
+        !state
+            .battle_resources()
+            .orders
+            .inputs
+            .as_ref()
+            .is_some_and(|i| i.final_captures.contains_key(&o.id))
+    }) {
+        return Err(SimulationError::MissingActionInputs(ActionKind::EndGame));
+    }
+    let outcome = if objectives.is_empty()
+        || objectives.iter().all(|o| {
+            state
+                .battle_resources()
+                .orders
+                .inputs
+                .as_ref()
+                .and_then(|i| i.final_captures.get(&o.id))
+                == Some(&true)
+        }) {
+        crate::state::BattleOutcome::Victory
+    } else {
+        crate::state::BattleOutcome::Defeat
+    };
+    let mut turn = state.turn().clone();
+    turn.phase_kind = PhaseKind::Completed;
+    super::propose_patches(
+        state,
+        vec![
+            StatePatch::Turn(Change {
+                before: state.turn().clone(),
+                after: turn,
+            }),
+            StatePatch::BattleResources(Change {
+                before: state.battle_resources().clone(),
+                after: {
+                    let mut b = state.battle_resources().clone();
+                    b.outcome = Some(outcome);
+                    b
+                },
+            }),
+        ],
+        vec![DomainEvent::TurnBoundary],
+    )
 }
 
 /// `Game.action_surrender_game(self)`, decompiled_game.py:879.
 /// The signature is confirmed; rule semantics remain unverified.
 pub(crate) fn action_surrender_game(
-    _state: &GameState,
+    state: &GameState,
     _command: &IssuedCommand,
 ) -> Result<ProposedAction, SimulationError> {
-    Err(SimulationError::NotImplemented("action_surrender_game"))
+    if state.turn().phase_kind == PhaseKind::Completed {
+        return Err(SimulationError::InvalidPhase);
+    }
+    let mut turn = state.turn().clone();
+    turn.phase_kind = PhaseKind::Completed;
+    let mut resources = state.battle_resources().clone();
+    resources.outcome = Some(crate::state::BattleOutcome::Surrender);
+    super::propose_patches(
+        state,
+        vec![
+            StatePatch::Turn(Change {
+                before: state.turn().clone(),
+                after: turn,
+            }),
+            StatePatch::BattleResources(Change {
+                before: state.battle_resources().clone(),
+                after: resources,
+            }),
+        ],
+        vec![DomainEvent::TurnBoundary],
+    )
 }
 
 /// `Game.action_debug_end_game(self, objectives)`, decompiled_game.py:881.
