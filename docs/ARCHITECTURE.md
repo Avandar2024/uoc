@@ -56,3 +56,10 @@ Source grounding remains in `SOURCE_EVIDENCE.md`, `LEGACY_FEATURE_MATRIX.md` and
 ## Numeric/data-layout boundary (v0.4)
 
 See [`NUMERICAL_ARCHITECTURE.md`](NUMERICAL_ARCHITECTURE.md) for concrete crate and cost types. `uoc-numerics` owns external math crates; `uoc-spatial` owns typed immutable CSR, not an external graph abstraction. 
+
+## Incremental presentation
+
+The [incremental projection bridge](ECS_SIMULATION_BRIDGE.md#approved-migration-plan-for-incremental-projection)
+keeps visibility in simulation and uses Bevy change detection for sanitized display
+components. Runtime publishes full faction observations. Presentation compares
+consecutive filtered views and updates only affected ECS objects.

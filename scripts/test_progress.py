@@ -39,6 +39,9 @@ STATIC = [
 
 
 def test_command(mode: str, show_test_output: bool = False) -> list[str]:
+    if mode == "projection":
+        return ["cargo", "test", "-p", "uoc-simulation", "-p", "uoc-presentation",
+                "--lib", "projection_benchmark", "--", "--ignored", "--nocapture", "--test-threads=1"]
     if mode == "simulation":
         return ["cargo", "test", "-p", "uoc-simulation", *(["--", "--nocapture"] if show_test_output else [])]
     if mode == "logistics":
@@ -121,7 +124,7 @@ def terminate(process: subprocess.Popen[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("simulation", "static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "features", "parquet", "verus", "full"), default="quick")
+    parser.add_argument("--mode", choices=("projection", "simulation", "static", "quick", "persistence", "ai", "strategy", "logistics", "dataflow", "map", "vector", "control", "features", "parquet", "verus", "full"), default="quick")
     parser.add_argument("--heartbeat", type=int, default=10, help="seconds between activity messages")
     parser.add_argument("--show-test-output", action="store_true", help="show successful test output and detailed test status")
     parser.add_argument("--timeout", type=int, default=1200, help="seconds per command; zero disables")

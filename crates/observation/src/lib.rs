@@ -2,9 +2,11 @@
 //! The ONLY view model allowed to cross into AI/UI crates.
 //! Never import `uoc-simulation` here. This type is intentionally NOT a GameState wrapper.
 pub mod error;
+mod update;
 pub use error::*;
 use std::collections::BTreeSet;
 use uoc_domain::{FactionId, HexId, HqId, ObjectiveId, UnitId};
+pub use update::{ObservationUpdate, OrderedObservation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnUnitView {
@@ -51,7 +53,7 @@ pub struct PlayerObservation {
 
 /// This constructor accepts *already filtered* data. The authoritative fog policy belongs
 /// only to `uoc-simulation`. Visibility correctness additionally requires runtime tests.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VisibleParts {
     pub visible_hexes: BTreeSet<HexId>,
     pub own_units: Vec<OwnUnitView>,

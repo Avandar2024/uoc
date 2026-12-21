@@ -3,9 +3,10 @@
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 checks = {
+ 'crates/observation/src/update.rs': ['pub struct ObservationUpdate', 'pub struct OrderedObservation', 'pub fn update_to('],
  'crates/presentation/src/ports.rs': ['pub struct ActionRequest', 'pub struct ActionOutcome', 'pub enum CommandStatus'],
- 'crates/presentation/src/frame.rs': ['pub struct VisibleFrame', 'pub fn accept(', 'pub fn clear('],
- 'crates/presentation/src/projection.rs': ['struct ProjectionIndex', 'pub struct ProjectedObject', 'pub enum PresentationCue', 'fn synchronize('],
+ 'crates/presentation/src/frame.rs': ['pub struct VisibleFrame', 'pub fn accept(', 'pub fn clear(', 'pub fn epoch(', 'pub fn mask_generation('],
+ 'crates/presentation/src/projection.rs': ['struct ProjectionIndex', 'pub struct ProjectedObject', 'pub enum PresentationCue', 'fn synchronize(', 'pub struct ProjectionReset', 'set_if_neq('],
  'crates/runtime/src/lib.rs': ['struct Authority', 'fn commit_requests(', 'fn publish_observation(', 'SimulationSession'],
  'crates/interface/src/lib.rs': ['pub struct UiActionQueue', 'MessageWriter<ActionRequest>', 'pub struct UiFeedback'],
 }

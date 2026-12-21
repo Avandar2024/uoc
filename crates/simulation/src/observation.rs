@@ -161,6 +161,47 @@ mod tests {
     }
 
     #[test]
+    fn hidden_changes_are_empty_and_stationary_contacts_follow_the_mask() {
+        use uoc_observation::OrderedObservation;
+        let mut state = bootstrapped();
+        let viewer = FactionId(1);
+        let project = |s: &GameState| OrderedObservation::new(observe(s, viewer).unwrap()).unwrap();
+        let start = project(&state);
+        state.units.get_mut(&UnitId(2)).unwrap().move_points = 123;
+        state.revision += 1;
+        let hidden = project(&state);
+        let update = start.update_to(&hidden).unwrap();
+        assert_eq!(update.upserts, VisibleParts::default());
+        assert!(update.retired_contacts.is_empty());
+        state
+            .visibility
+            .hidden_hexes
+            .get_mut(&viewer)
+            .unwrap()
+            .remove(&HexId(3));
+        state.revision += 1;
+        let seen = project(&state);
+        let reveal = hidden.update_to(&seen).unwrap();
+        assert_eq!(
+            reveal.upserts.enemy_contacts,
+            [EnemyContact {
+                id: UnitId(2),
+                last_seen_at: HexId(3)
+            }]
+        );
+        state
+            .visibility
+            .hidden_hexes
+            .get_mut(&viewer)
+            .unwrap()
+            .insert(HexId(3));
+        state.revision += 1;
+        let gone = seen.update_to(&project(&state)).unwrap();
+        assert_eq!(gone.retired_contacts, [UnitId(2)]);
+        assert_eq!(gone.upserts, VisibleParts::default());
+    }
+
+    #[test]
     fn missing_fog_data_fails_closed_but_still_shows_own_units() {
         let mut state = bootstrapped();
         state.visibility.hidden_hexes.remove(&FactionId(1));
@@ -300,4 +341,28 @@ mod tests {
         assert!(view.enemy_contacts().is_empty());
         let _ = FactionState { deployed: false };
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "diagnostic timing, run test_progress.py --mode projection"]
+fn projection_benchmark_observe() {
+    use uoc_domain::UnitId;
+    let scenario = uoc_scenario::fixtures::synthetic_duel();
+    let session = crate::SimulationSession::from_scenario(&scenario).unwrap();
+    let mut state = session.state_for_tests().clone();
+    let template = state.units[&UnitId(1)].clone();
+    for id in 3..=4097 {
+        let mut unit = template.clone();
+        unit.id = UnitId(id);
+        state.units.insert(unit.id, unit);
+    }
+    let start = std::time::Instant::now();
+    for _ in 0..40 {
+        std::hint::black_box(observe(&state, FactionId(1)).unwrap());
+    }
+    println!(
+        "bench: observe 4096 own units, four cells: {:?}/frame",
+        start.elapsed() / 40
+    );
 }

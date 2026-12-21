@@ -10,3 +10,12 @@
 8. Start with `cargo check --workspace`, `cargo test --workspace`, `python3 scripts/check_architecture.py` and `python3 scripts/check_bridge_contracts.py`.
 9. Do not implement battle, logistics, movement or AI algorithms as part of the bridge task.
 10. Never broaden a crate's dependency allowlist simply to fix a compilation error. Report the architectural reason first.
+
+## Next milestone — measure simulation observation cost
+
+The [bridge contract](../docs/ECS_SIMULATION_BRIDGE.md#approved-migration-plan-for-incremental-projection)
+records the implemented filtered diff and the projection benchmark. Measure
+large-map observation construction before optimizing the simulation path.
+Use committed patches only inside simulation as hints. Compare results against
+fresh observations for each faction, especially when stationary units enter or
+leave fog. Keep full publication and fallback until equivalence is demonstrated.

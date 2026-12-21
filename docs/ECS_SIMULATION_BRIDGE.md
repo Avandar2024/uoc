@@ -78,3 +78,102 @@ and visibility logic still need runtime and property-based tests.
 - Benchmark projection for large numbers of units, hexes and objectives; optimize only with measurements.
 
 UI dispatches **one queued action per frame** so the next submitted intent uses the updated revision after commit. When no visible frame exists it rejects rather than retaining actions for accidental replay after reconnect.
+
+## Approved migration plan for incremental projection
+
+**Implemented through filtered snapshot differencing.** Runtime still publishes
+a complete `PlayerObservation`. On acceptance, `VisibleFrame` validates and
+orders its own copy by typed identity. `OrderedObservation::update_to` merges
+consecutive views of one faction. The resulting `ObservationUpdate` contains
+visible upserts, retired IDs, mask and intel differences. The frame owns the
+session epoch alongside the update. No externally supplied delta is accepted.
+AI continues to receive the original observation order.
+
+Project checks epoch, generation, viewer and revision continuity. If the base
+was skipped it rebuilds from the validated snapshot. Clearing the frame or
+crossing a revision gap invalidates old identities. A deferred `ProjectionReset`
+triggers the renderer observer before Animate consumes new buffered cues.
+Overlays also check epoch. Terrain rechecks the mask when its generation
+changes. Ordinary position and detail writes use independent `set_if_neq` calls.
+Only presentation owns the projected components. An unexpected drop in entity
+count triggers a rebuild. This check cannot detect arbitrary external edits
+that preserve the count.
+
+### Reproducible diagnostic
+
+Run `CARGO_BUILD_JOBS=4 CARGO_PROFILE_TEST_DEBUG=0 ./scripts/dev python3 -u scripts/test_progress.py --mode projection --heartbeat 5 --timeout 600`.
+The headless test uses 4,096 contacts and 40 frames after initial publication.
+Times below are per-frame means from one local test-profile run. Update includes
+the Bevy schedule and write counters. Input construction and GPU rendering
+are excluded. These are diagnostic results, not CI timing thresholds.
+
+| Case | Previous accept + update (ms) | Incremental accept + update (ms) |
+| --- | ---: | ---: |
+| Idle | 0 + 0.191 | 0 + 0.200 |
+| One contact moves | 2.475 + 4.676 | 0.595 + 0.266 |
+| Alternate full exposure and concealment | 1.251 + 5.804 | 0.391 + 4.860 |
+
+Over 40 moves, position writes remained at 40 and detail writes fell from
+40 to zero. The separate simulation fixture with 4,096 friendly units and
+four cells measured about 0.10 ms per observation in both runs. Large-map
+observation cost remains unmeasured. The simulation still scans the map
+and units. This bridge cannot yet publish directly from committed patch hints.
+
+### Migration checklist
+
+#### 1. Establish a reference and measure the cost
+
+Trace the path from `crates/simulation/src/observation.rs` through
+`runtime/src/lib.rs::publish_observation` to `presentation/src/projection.rs`.
+Runtime already skips unchanged viewer, revision and frame generation.
+Measure observation construction, projection and ECS writes separately on
+idle frames, single-unit changes and broad fog changes. Keep full
+`PlayerObservation` as the correctness reference and the only AI input.
+
+#### 2. Use Bevy change detection within the existing view boundary
+
+Keep the existing BridgeStage order. During Project, reconcile accepted
+snapshots by VisibleKey. Retain the private key-to-Entity index for identity
+and removals. Write components only when values differ using `set_if_neq`.
+Use `Added<T>` and `Changed<T>` for downstream visual work. Changed also
+matches additions, so avoid emitting duplicate cues. Capture a disappearing
+key before despawn. Apply deferred commands before systems that require the
+new entities or cleared view. Keep buffered Messages for requests, outcomes
+and ordered cues. Use Observer only for immediate, sanitized local effects.
+Resource change detection cannot identify individual mutations inside the
+session. Remove generation checks only after equivalent invalidation tests pass.
+
+#### 3. Publish only changes visible to the current faction
+
+Define an owned observation update in uoc-observation. Include viewer,
+session epoch, base revision, resulting revision, visible upserts, retired
+visible keys, and changes to visible hexes, intel and turn metadata.
+First derive it by comparing two filtered observations. This reduces
+projection work while still paying the full observation cost. Then optimize
+inside simulation using committed patches as candidate hints. Re-evaluate
+visibility for all affected objects and cells, including stationary units
+revealed or concealed by fog. Fall back to a fresh full observation when
+dependencies cannot be bounded. Never expose raw patches, hidden IDs,
+hidden movement paths, removal reasons or privileged counts.
+
+Runtime publishes after successful commit. Rejection leaves the view unchanged.
+A hidden-only commit advances the revision with no visible effects. Validate
+the entire update against the accepted session, viewer and base revision
+before applying it. Maintain the same sanitized view read by UI and terrain.
+On gaps, wrong scope, conflicting duplicates or failed visibility, discard
+pending cues and clear projected entities and terrain before drawing.
+Recover only from a validated full observation. Bootstrap, reconnect, restore,
+undo and faction changes also require a fresh snapshot. Invalidate the old
+session even when viewer and revision happen to match.
+
+### Acceptance criteria
+
+- Replay identical commands through full and incremental paths. Compare the
+  complete faction view after every commit, including fog, intel and objectives.
+- Test hidden-only moves, concealment without movement, rejection, duplicate
+  delivery, missing updates, viewer switches and same-revision session replacement.
+  An enemy entering fog emits only disappearance from its last visible position.
+- Verify no stale entities or animation survive a failed publication, unchanged
+  components avoid writes, and one visible move preserves entity identity.
+- Run the repository full suite and bridge checks. Compare the step 1 measurements
+  before claiming a speedup. Keep the snapshot fallback and existing crate boundaries.

@@ -1,10 +1,14 @@
 //! A real ECS projection adapter (not a game rules implementation).
 //! Handles spawn/update/despawn on changes to faction-filtered observation snapshots.
-use crate::{ProjectionError, VisibleFrame};
+#[cfg(test)]
+use crate::ProjectionError;
+use crate::VisibleFrame;
 use bevy::prelude::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use uoc_domain::{HexId, HqId, ObjectiveId, UnitId};
+#[cfg(test)]
 use uoc_observation::PlayerObservation;
+use uoc_observation::{EnemyContact, OwnUnitView, VisibleHq, VisibleObjective};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VisibleKey {
@@ -58,141 +62,162 @@ pub enum PresentationCue {
 #[derive(Resource, Default)]
 struct ProjectionIndex {
     last_generation: Option<u64>,
+    epoch: u64,
+    revision: Option<u64>,
     entities: BTreeMap<VisibleKey, Entity>,
 }
 
-pub(crate) fn collect(
-    frame: &PlayerObservation,
-) -> Result<BTreeMap<VisibleKey, (HexId, ViewDetails)>, ProjectionError> {
-    let mut result = BTreeMap::new();
-    let mut unit_ids = BTreeSet::new();
-    for unit in frame.own_units() {
-        if !unit_ids.insert(unit.id) {
-            return Err(ProjectionError::EntityMappingInvariant);
-        }
-        if let Some(at) = unit.at {
-            if result
-                .insert(
-                    VisibleKey::OwnUnit(unit.id),
-                    (
-                        at,
-                        ViewDetails::OwnUnit {
-                            active_steps: unit.active_steps,
-                            suppressed_steps: unit.suppressed_steps,
-                            supply_level: unit.supply_level,
-                            move_points: unit.move_points,
-                            action_points: unit.action_points,
-                        },
-                    ),
-                )
-                .is_some()
-            {
-                return Err(ProjectionError::EntityMappingInvariant);
-            }
-        }
-    }
-    for enemy in frame.enemy_contacts() {
-        if !unit_ids.insert(enemy.id) {
-            return Err(ProjectionError::EntityMappingInvariant);
-        }
-        if result
-            .insert(
-                VisibleKey::EnemyContact(enemy.id),
-                (enemy.last_seen_at, ViewDetails::EnemyContact),
+/// Clear transient effects once per resynchronization, before Animate reads new cues.
+#[derive(Event)]
+pub struct ProjectionReset;
+
+fn rows<'a>(
+    units: &'a [OwnUnitView],
+    contacts: &'a [EnemyContact],
+    hqs: &'a [VisibleHq],
+    objectives: &'a [VisibleObjective],
+) -> impl Iterator<Item = (VisibleKey, Option<HexId>, ViewDetails)> + 'a {
+    units
+        .iter()
+        .map(|u| {
+            (
+                VisibleKey::OwnUnit(u.id),
+                u.at,
+                ViewDetails::OwnUnit {
+                    active_steps: u.active_steps,
+                    suppressed_steps: u.suppressed_steps,
+                    supply_level: u.supply_level,
+                    move_points: u.move_points,
+                    action_points: u.action_points,
+                },
             )
-            .is_some()
-        {
-            return Err(ProjectionError::EntityMappingInvariant);
-        }
-    }
-    for hq in frame.visible_hqs() {
-        if let Some(at) = hq.at {
-            if result
-                .insert(
-                    VisibleKey::Headquarters(hq.id),
-                    (at, ViewDetails::Headquarters),
-                )
-                .is_some()
-            {
-                return Err(ProjectionError::EntityMappingInvariant);
-            }
-        }
-    }
-    for objective in frame.visible_objectives() {
-        if let Some(at) = objective.at {
-            if result
-                .insert(
-                    VisibleKey::Objective(objective.id),
-                    (at, ViewDetails::Objective),
-                )
-                .is_some()
-            {
-                return Err(ProjectionError::EntityMappingInvariant);
-            }
-        }
-    }
-    Ok(result)
+        })
+        .chain(contacts.iter().map(|e| {
+            (
+                VisibleKey::EnemyContact(e.id),
+                Some(e.last_seen_at),
+                ViewDetails::EnemyContact,
+            )
+        }))
+        .chain(hqs.iter().map(|h| {
+            (
+                VisibleKey::Headquarters(h.id),
+                h.at,
+                ViewDetails::Headquarters,
+            )
+        }))
+        .chain(
+            objectives
+                .iter()
+                .map(|o| (VisibleKey::Objective(o.id), o.at, ViewDetails::Objective)),
+        )
 }
 
-/// Diff against *visible* identities only. ECS entities are ephemeral and never used as UnitId.
-/// Commands are deferred; dependent visual systems must run after the Project set.
+fn retire(
+    key: VisibleKey,
+    index: &mut ProjectionIndex,
+    commands: &mut Commands,
+    cues: &mut Messages<PresentationCue>,
+) {
+    if let Some(entity) = index.entities.remove(&key) {
+        commands.entity(entity).despawn();
+        cues.write(PresentationCue::Disappeared { id: key });
+    }
+}
+
+/// Project a contiguous update only against its actual base. If multiple snapshots
+/// were accepted before Project, rebuild from the latest validated snapshot.
 pub(crate) fn synchronize(
     mut commands: Commands,
     frame: Res<VisibleFrame>,
     mut index: ResMut<ProjectionIndex>,
-    existing: Query<(&VisibleHex, &ViewDetails), With<ProjectedObject>>,
-    mut cues: MessageWriter<PresentationCue>,
+    mut existing: Query<(&mut VisibleHex, &mut ViewDetails), With<ProjectedObject>>,
+    mut cues: ResMut<Messages<PresentationCue>>,
 ) {
-    if index.last_generation == Some(frame.generation()) {
+    // This query has only archetypal filters. Count matching rows without
+    // walking every object or registering an observer per despawn.
+    let intact = existing.count() >= index.entities.len();
+    if intact && index.last_generation == Some(frame.generation()) && index.epoch == frame.epoch() {
         return;
     }
-
-    let candidate = match frame.current() {
-        Some(observation) => match collect(observation) {
-            Ok(candidate) => candidate,
-            Err(_) => {
-                // A malformed filtered snapshot must not leave a partial or stale view.
-                for (_, entity) in std::mem::take(&mut index.entities) {
-                    commands.entity(entity).despawn();
-                }
-                index.last_generation = Some(frame.generation());
-                return;
-            }
-        },
-        None => BTreeMap::new(),
-    };
-
-    let retired: Vec<_> = index
-        .entities
-        .iter()
-        .filter(|(key, _)| !candidate.contains_key(key))
-        .map(|(key, id)| (*key, *id))
-        .collect();
-    for (key, entity) in retired {
-        index.entities.remove(&key);
-        commands.entity(entity).despawn();
-        cues.write(PresentationCue::Disappeared { id: key });
+    let update = frame.update.as_ref().filter(|u| {
+        intact
+            && index.epoch == frame.epoch()
+            && index.last_generation == Some(frame.generation().wrapping_sub(1))
+            && index.revision == Some(u.base_revision)
+            && frame
+                .scope()
+                .is_some_and(|s| s.viewer() == u.viewer && s.revision() == u.revision)
+    });
+    if update.is_none() {
+        for entity in std::mem::take(&mut index.entities).into_values() {
+            commands.entity(entity).try_despawn();
+        }
+        if index.revision.is_some() || index.epoch != frame.epoch() {
+            cues.clear();
+            commands.trigger(ProjectionReset);
+        }
     }
-
-    for (key, (location, details)) in candidate {
+    index.last_generation = Some(frame.generation());
+    index.epoch = frame.epoch();
+    index.revision = frame.scope().map(|s| s.revision());
+    let Some(view) = frame.current() else { return };
+    let changed = if let Some(u) = update {
+        let retired = u
+            .retired_own
+            .iter()
+            .copied()
+            .map(VisibleKey::OwnUnit)
+            .chain(
+                u.retired_contacts
+                    .iter()
+                    .copied()
+                    .map(VisibleKey::EnemyContact),
+            )
+            .chain(u.retired_hqs.iter().copied().map(VisibleKey::Headquarters))
+            .chain(
+                u.retired_objectives
+                    .iter()
+                    .copied()
+                    .map(VisibleKey::Objective),
+            );
+        for key in retired {
+            retire(key, &mut index, &mut commands, &mut cues);
+        }
+        let p = &u.upserts;
+        rows(
+            &p.own_units,
+            &p.enemy_contacts,
+            &p.visible_hqs,
+            &p.visible_objectives,
+        )
+    } else {
+        rows(
+            view.own_units(),
+            view.enemy_contacts(),
+            view.visible_hqs(),
+            view.visible_objectives(),
+        )
+    };
+    for (key, at, details) in changed {
+        let Some(location) = at else {
+            retire(key, &mut index, &mut commands, &mut cues);
+            continue;
+        };
         if let Some(&entity) = index.entities.get(&key) {
-            if let Ok((old_location, old_details)) = existing.get(entity) {
-                if old_location.0 != location {
+            if let Ok((mut hex, mut attributes)) = existing.get_mut(entity) {
+                let from = hex.0;
+                if hex.set_if_neq(VisibleHex(location)) {
                     cues.write(PresentationCue::Relocated {
                         id: key,
-                        from: old_location.0,
+                        from,
                         to: location,
                     });
                 }
-                if old_location.0 != location || *old_details != details {
-                    commands
-                        .entity(entity)
-                        .insert((VisibleHex(location), details));
-                }
+                attributes.set_if_neq(details);
                 continue;
             }
-            // Another presentation system may have despawned the view. Repair identity.
-            index.entities.remove(&key);
+            commands.entity(entity).despawn();
         }
         let entity = commands
             .spawn((ProjectedObject(key), VisibleHex(location), details))
@@ -203,9 +228,7 @@ pub(crate) fn synchronize(
             at: location,
         });
     }
-    index.last_generation = Some(frame.generation());
 }
-
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<ProjectionIndex>()
         .add_message::<PresentationCue>()
@@ -325,5 +348,247 @@ mod tests {
         let foreign =
             PlayerObservation::from_filtered_parts(FactionId(2), 4, VisibleParts::default());
         assert_eq!(visible.accept(foreign), Err(ProjectionError::ViewerChanged));
+    }
+}
+
+#[cfg(test)]
+mod measurements {
+    use super::*;
+    use crate::BridgeStage;
+    use std::time::{Duration, Instant};
+    use uoc_domain::FactionId;
+    use uoc_observation::{EnemyContact, VisibleParts};
+
+    #[derive(Resource, Default, Debug, PartialEq)]
+    struct Writes {
+        positions: usize,
+        details: usize,
+        removed: usize,
+    }
+    fn count(
+        mut totals: ResMut<Writes>,
+        positions: Query<(), Changed<VisibleHex>>,
+        details: Query<(), Changed<ViewDetails>>,
+        mut removed: RemovedComponents<ProjectedObject>,
+    ) {
+        totals.positions += positions.iter().count();
+        totals.details += details.iter().count();
+        totals.removed += removed.read().count();
+    }
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins(crate::PresentationPlugin)
+            .init_resource::<Writes>()
+            .add_systems(Update, count.in_set(BridgeStage::Animate));
+        app
+    }
+    fn contacts(revision: u64, n: u32) -> PlayerObservation {
+        let mut parts = VisibleParts::default();
+        for i in 0..n {
+            let at = HexId(if i == 0 && revision % 2 == 1 {
+                n + 1
+            } else {
+                i
+            });
+            parts.visible_hexes.insert(at);
+            parts.enemy_contacts.push(EnemyContact {
+                id: UnitId(i),
+                last_seen_at: at,
+            });
+        }
+        PlayerObservation::from_filtered_parts(FactionId(1), revision, parts)
+    }
+    fn publish(app: &mut App, obs: PlayerObservation) {
+        app.world_mut()
+            .resource_mut::<VisibleFrame>()
+            .accept(obs)
+            .unwrap();
+        app.update();
+    }
+    fn snapshot(app: &mut App) -> BTreeMap<VisibleKey, (HexId, ViewDetails)> {
+        let mut q = app
+            .world_mut()
+            .query::<(&ProjectedObject, &VisibleHex, &ViewDetails)>();
+        let mut result = BTreeMap::new();
+        for (k, h, d) in q.iter(app.world()) {
+            assert!(result.insert(k.0, (h.0, d.clone())).is_none());
+        }
+        result
+    }
+    #[test]
+    fn incremental_projection_matches_fresh_world_across_fog_and_unplacement() {
+        let mut live = app();
+        for (r, n) in [8, 8, 0, 2, 6, 1, 0].into_iter().enumerate() {
+            let obs = contacts(r as u64, n);
+            let mut fresh = app();
+            publish(&mut fresh, obs.clone());
+            publish(&mut live, obs);
+            assert_eq!(snapshot(&mut live), snapshot(&mut fresh));
+            assert_eq!(
+                live.world().resource::<VisibleFrame>().current(),
+                fresh.world().resource::<VisibleFrame>().current()
+            );
+        }
+    }
+    #[test]
+    fn concealment_emits_only_retirement_and_reset_drops_buffered_positions() {
+        let mut app = app();
+        publish(&mut app, contacts(0, 1));
+        let mask = app.world().resource::<VisibleFrame>().mask_generation();
+        publish(&mut app, contacts(1, 0));
+        assert_ne!(
+            app.world().resource::<VisibleFrame>().mask_generation(),
+            mask
+        );
+        let mut messages = app.world_mut().resource_mut::<Messages<PresentationCue>>();
+        let cues = messages.drain().collect::<Vec<_>>();
+        assert_eq!(
+            cues.last(),
+            Some(&PresentationCue::Disappeared {
+                id: VisibleKey::EnemyContact(UnitId(0))
+            })
+        );
+        assert!(
+            !cues
+                .iter()
+                .any(|c| matches!(c, PresentationCue::Relocated { .. }))
+        );
+        publish(&mut app, contacts(2, 1));
+        app.world_mut().resource_mut::<VisibleFrame>().clear();
+        publish(
+            &mut app,
+            PlayerObservation::from_filtered_parts(FactionId(2), 2, VisibleParts::default()),
+        );
+        assert!(
+            app.world()
+                .resource::<Messages<PresentationCue>>()
+                .is_empty()
+        );
+        assert!(snapshot(&mut app).is_empty());
+    }
+    #[test]
+    fn write_only_changed_components_and_keep_entity() {
+        let mut app = app();
+        let own = |revision, pos, steps| {
+            PlayerObservation::from_filtered_parts(
+                FactionId(1),
+                revision,
+                VisibleParts {
+                    own_units: vec![OwnUnitView {
+                        id: UnitId(1),
+                        at: pos,
+                        active_steps: steps,
+                        suppressed_steps: 0,
+                        supply_level: 3,
+                        move_points: 1,
+                        action_points: 2,
+                    }],
+                    ..Default::default()
+                },
+            )
+        };
+        let key = VisibleKey::OwnUnit(UnitId(1));
+        publish(&mut app, own(0, Some(HexId(1)), 1));
+        let original = app.world().resource::<ProjectionIndex>().entities[&key];
+        let mask = app.world().resource::<VisibleFrame>().mask_generation();
+        for (r, at, steps, pos, details) in [(1, 1, 1, 1, 1), (2, 2, 1, 2, 1), (3, 2, 2, 2, 2)] {
+            publish(&mut app, own(r, Some(HexId(at)), steps));
+            assert_eq!(
+                *app.world().resource::<Writes>(),
+                Writes {
+                    positions: pos,
+                    details,
+                    removed: 0
+                }
+            );
+            assert_eq!(
+                app.world().resource::<ProjectionIndex>().entities[&key],
+                original
+            );
+            assert_eq!(
+                app.world().resource::<VisibleFrame>().mask_generation(),
+                mask
+            );
+        }
+        publish(&mut app, own(4, None, 2));
+        assert!(snapshot(&mut app).is_empty());
+        publish(&mut app, own(5, Some(HexId(3)), 2));
+        assert_ne!(
+            app.world().resource::<ProjectionIndex>().entities[&key],
+            original
+        );
+    }
+    #[test]
+    fn resets_discard_old_identity_and_missed_bases_rebuild() {
+        let mut app = app();
+        publish(&mut app, contacts(0, 3));
+        let key = VisibleKey::EnemyContact(UnitId(0));
+        let old = app.world().resource::<ProjectionIndex>().entities[&key];
+        app.world_mut().resource_mut::<VisibleFrame>().clear();
+        publish(&mut app, contacts(0, 3));
+        let new = app.world().resource::<ProjectionIndex>().entities[&key];
+        assert_ne!(old, new);
+        app.world_mut().despawn(new);
+        app.update();
+        assert_eq!(snapshot(&mut app).len(), 3);
+        app.world_mut()
+            .resource_mut::<VisibleFrame>()
+            .accept(contacts(1, 0))
+            .unwrap();
+        publish(&mut app, contacts(2, 1));
+        assert_eq!(snapshot(&mut app).len(), 1);
+        let last = app.world().resource::<ProjectionIndex>().entities[&key];
+        publish(&mut app, contacts(7, 1));
+        assert_ne!(
+            last,
+            app.world().resource::<ProjectionIndex>().entities[&key]
+        );
+        let mut frame = app.world_mut().resource_mut::<VisibleFrame>();
+        assert_eq!(frame.accept(contacts(7, 1)), Ok(false));
+        assert_eq!(
+            frame.accept(contacts(7, 2)),
+            Err(ProjectionError::SameRevisionChanged)
+        );
+    }
+    #[test]
+    #[ignore = "diagnostic timing, run test_progress.py --mode projection"]
+    fn projection_benchmark_ecs() {
+        for scenario in ["idle", "move", "fog"] {
+            let mut app = app();
+            app.world_mut()
+                .resource_mut::<VisibleFrame>()
+                .accept(contacts(0, 4096))
+                .unwrap();
+            app.update();
+            *app.world_mut().resource_mut::<Writes>() = Writes::default();
+            let (mut accept, mut project) = (Duration::ZERO, Duration::ZERO);
+            for rev in 1..=40 {
+                if scenario != "idle" {
+                    let obs = contacts(
+                        rev,
+                        if scenario == "fog" && rev % 2 == 1 {
+                            0
+                        } else {
+                            4096
+                        },
+                    );
+                    let start = Instant::now();
+                    app.world_mut()
+                        .resource_mut::<VisibleFrame>()
+                        .accept(obs)
+                        .unwrap();
+                    accept += start.elapsed();
+                }
+                let start = Instant::now();
+                app.update();
+                project += start.elapsed();
+            }
+            println!(
+                "bench: {scenario} accept {:?} update {:?} per frame, 40 frames {:?}",
+                accept / 40,
+                project / 40,
+                app.world().resource::<Writes>()
+            );
+        }
     }
 }

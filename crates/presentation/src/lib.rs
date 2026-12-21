@@ -10,7 +10,8 @@ pub use error::*;
 pub use frame::*;
 pub use ports::*;
 pub use projection::{
-    InspectedObject, PresentationCue, ProjectedObject, ViewDetails, VisibleHex, VisibleKey,
+    InspectedObject, PresentationCue, ProjectedObject, ProjectionReset, ViewDetails, VisibleHex,
+    VisibleKey,
 };
 
 /// The complete bridge pipeline. Cross-crate systems bind to these ordered sets,

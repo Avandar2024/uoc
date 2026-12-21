@@ -50,6 +50,13 @@ impl VisualCueQueue {
     }
 }
 
+pub(crate) fn reset_cues(
+    _: On<uoc_presentation::ProjectionReset>,
+    mut queue: ResMut<VisualCueQueue>,
+) {
+    queue.pending.clear();
+}
+
 pub(crate) fn collect_projection_cues(
     mut messages: MessageReader<PresentationCue>,
     mut queue: ResMut<VisualCueQueue>,
@@ -71,6 +78,42 @@ pub(crate) fn collect_projection_cues(
 mod tests {
     use super::*;
     use uoc_domain::UnitId;
+    #[test]
+    fn deferred_reset_clears_previous_queue_before_new_cues() {
+        use uoc_presentation::{BridgeStage, PresentationPlugin, ProjectionReset};
+        let mut app = App::new();
+        app.add_plugins(PresentationPlugin)
+            .init_resource::<VisualCueQueue>()
+            .add_observer(reset_cues)
+            .add_systems(
+                Update,
+                (|mut commands: Commands, mut cues: MessageWriter<PresentationCue>| {
+                    commands.trigger(ProjectionReset);
+                    cues.write(PresentationCue::Appeared {
+                        id: VisibleKey::OwnUnit(UnitId(2)),
+                        at: HexId(5),
+                    });
+                })
+                .in_set(BridgeStage::PublishObservation),
+            )
+            .add_systems(Update, collect_projection_cues.in_set(BridgeStage::Animate));
+        app.world_mut()
+            .resource_mut::<VisualCueQueue>()
+            .push(VisualCue::Exit {
+                key: VisibleKey::OwnUnit(UnitId(1)),
+            });
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<VisualCueQueue>()
+                .drain()
+                .collect::<Vec<_>>(),
+            vec![VisualCue::Enter {
+                key: VisibleKey::OwnUnit(UnitId(2)),
+                at: HexId(5)
+            }]
+        );
+    }
     #[test]
     fn queue_is_bounded_even_without_playback() {
         let mut queue = VisualCueQueue::default();

@@ -35,6 +35,7 @@ impl Plugin for RenderingPlugin {
         app.init_resource::<RenderSpatialLayout>()
             .init_resource::<terrain::TerrainRenderManifest>()
             .init_resource::<VisualCueQueue>()
+            .add_observer(animation::reset_cues)
             .init_resource::<OverlayRegistry>()
             .configure_sets(
                 Update,

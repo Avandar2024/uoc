@@ -28,6 +28,7 @@ pub enum OverlayError {
 
 #[derive(Resource, Default)]
 pub struct OverlayRegistry {
+    epoch: u64,
     revision: Option<u64>,
     viewer: Option<FactionId>,
     overlays: BTreeMap<OverlayLayer, BTreeSet<HexId>>,
@@ -44,7 +45,9 @@ impl OverlayRegistry {
             return Err(OverlayError::VisibilityUnavailable);
         };
         if self.revision.is_some()
-            && (self.revision != Some(scope.revision()) || self.viewer != Some(scope.viewer()))
+            && (self.epoch != frame.epoch()
+                || self.revision != Some(scope.revision())
+                || self.viewer != Some(scope.viewer()))
         {
             self.clear();
         }
@@ -52,6 +55,7 @@ impl OverlayRegistry {
         if !candidate.is_subset(scope.visible_hexes()) {
             return Err(OverlayError::HexNotVisible);
         }
+        self.epoch = frame.epoch();
         self.revision = Some(scope.revision());
         self.viewer = Some(scope.viewer());
         self.overlays.insert(layer, candidate);
@@ -71,12 +75,14 @@ pub(crate) fn prune_stale_overlays(
     frame: Res<VisibleFrame>,
     mut overlays: ResMut<OverlayRegistry>,
 ) {
-    if frame
-        .scope()
-        .map(|scope| (scope.viewer(), scope.revision()))
-        != overlays.viewer.zip(overlays.revision)
+    if overlays.epoch != frame.epoch()
+        || frame
+            .scope()
+            .map(|scope| (scope.viewer(), scope.revision()))
+            != overlays.viewer.zip(overlays.revision)
     {
         overlays.clear();
+        overlays.epoch = frame.epoch();
     }
 }
 

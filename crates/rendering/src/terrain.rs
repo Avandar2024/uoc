@@ -56,10 +56,13 @@ pub trait TerrainMeshBuilder: Send + Sync {
 pub(crate) fn synchronize_chunk_visibility(
     manifest: Res<TerrainRenderManifest>,
     view: Res<VisibleFrame>,
+    mut last_mask: Local<Option<u64>>,
     mut chunks: Query<(Ref<TerrainChunkView>, &mut Visibility)>,
 ) {
     let visible = view.scope().map(|scope| scope.visible_hexes());
-    let refresh_all = manifest.is_changed() || view.is_changed();
+    let refresh_all =
+        manifest.is_changed() || view.is_added() || *last_mask != Some(view.mask_generation());
+    *last_mask = Some(view.mask_generation());
     for (chunk, mut visibility) in &mut chunks {
         if !refresh_all && !chunk.is_changed() && !visibility.is_changed() {
             continue;

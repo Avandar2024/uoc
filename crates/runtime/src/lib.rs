@@ -332,6 +332,12 @@ mod tests {
         app.world_mut().resource_mut::<Authority>().local_faction = FactionId(99);
         app.update();
         assert!(app.world().resource::<VisibleFrame>().scope().is_none());
+        assert!(app.world().get::<ProjectedObject>(old_entity).is_none());
+        assert!(
+            app.world()
+                .resource::<Messages<uoc_presentation::PresentationCue>>()
+                .is_empty()
+        );
         app.update();
         assert_eq!(calls.load(Relaxed), 4);
         app.world_mut().resource_mut::<Authority>().local_faction = FactionId(2);
@@ -352,9 +358,17 @@ mod tests {
             local_faction: FactionId(2),
             visibility_failed: false,
         });
+        let previous = app
+            .world_mut()
+            .query::<(Entity, &ProjectedObject)>()
+            .iter(app.world())
+            .next()
+            .unwrap()
+            .0;
         let generation = app.world().resource::<VisibleFrame>().generation();
         app.update();
         assert_eq!(replacement_calls.load(Relaxed), 1);
+        assert!(app.world().get::<ProjectedObject>(previous).is_none());
         assert_ne!(
             app.world().resource::<VisibleFrame>().generation(),
             generation
