@@ -24,7 +24,7 @@ pub use state::{
 };
 pub use transition::{StateDelta, Transition};
 
-pub use checkpoint::CommittedCheckpoint;
+pub use checkpoint::{CommittedCheckpoint, ReplayOrigin};
 pub use session::{
     InitialSupplyCondition, IssuedCommand, PlayerSeat, SimulationSession, SpecialistIndex,
 };

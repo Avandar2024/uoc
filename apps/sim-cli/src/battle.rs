@@ -1,38 +1,132 @@
 //! Trusted local hot-seat terminal. Only print the active faction's projection.
 use super::SimulationSession;
-use std::{collections::BTreeMap, io::{self, BufRead}, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead},
+    path::{Path, PathBuf},
+};
 use uoc_domain::{ActionIntent, FactionId, GameAction, HexId, PhaseKind, ScenarioId, UnitId};
 use uoc_scenario::{
-    scenario_rasters::ScenarioRasters, supply_config::SupplyConfig, terrain_supply::TerrainSupplyTable,
+    scenario_rasters::ScenarioRasters, supply_config::SupplyConfig,
+    terrain_supply::TerrainSupplyTable,
 };
 use uoc_simulation::WeatherKind;
 
 fn root(name: &str) -> io::Result<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from)
+    std::env::var_os(name)
+        .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing {name}")))
 }
 
-pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let source = root("UOC_SOURCE_ROOT")?;
-    let parquet = root("UOC_PARQUET_ROOT")?;
+type ResultBox<T> = Result<T, Box<dyn std::error::Error>>;
+struct Battle {
+    map_name:String,
+    session: SimulationSession,
+    seats: [FactionId; 2],
+    weather: WeatherKind,
+    scored: bool,
+    campaign_ids: std::collections::BTreeSet<UnitId>,
+}
+
+fn factions() -> BTreeMap<&'static str, FactionId> {
+    BTreeMap::from([
+        ("allies", FactionId(1)),
+        ("axis", FactionId(2)),
+        ("soviet", FactionId(3)),
+    ])
+}
+
+fn load(
+    source: &Path,
+    parquet: &Path,
+    directory: &Path,
+    id: ScenarioId,
+    campaign: Option<&uoc_campaign::CampaignState>,
+) -> ResultBox<Battle> {
     let base = source.join("_packages/base");
-    let factions = BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2)), ("soviet", FactionId(3))]);
-    let layers = ScenarioRasters::load(&source, &parquet, Path::new(directory), &factions, 1_000_000)?;
+    let factions = factions();
+    let layers = ScenarioRasters::load(source, parquet, directory, &factions, 1_000_000)?;
     let [first, second] = layers.turn_sequence;
     let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
     let config = SupplyConfig::load(&base.join("config/game.yml"))?;
-    let doc = layers.load_battle(ScenarioId(1), &terrain, &base.join("data/entity_types"))?;
+    let mut doc = layers.load_battle(id, &terrain, &base.join("data/entity_types"))?;
+    let campaign_ids = doc
+        .strengths
+        .iter()
+        .filter_map(|(&id, row)| row.campaign_identity.then_some(id))
+        .collect();
+    if let Some(state) = campaign {
+        let report = state.prepare_roster(&mut doc);
+        println!(
+            "Returning HQs {} | returning units {} | incompatible or destroyed units using scenario defaults {}",
+            report.returning_hqs, report.returning, report.scenario_defaults
+        );
+    }
     let weather = WeatherKind::from_local_hint(doc.scenario.balance.weather_hint.as_deref())?;
     // Explicit portfolio defaults for this local host only.
-    let mut session = SimulationSession::from_battle_document(
-        doc, &layers, &terrain, &config, 0, weather, 4, [],
+    let scored = !doc.objective_rules.is_empty();
+    let session = SimulationSession::from_battle_document(
+        doc,
+        &layers,
+        &terrain,
+        &config,
+        0,
+        weather,
+        4,
+        [],
     )?;
+    Ok(Battle {
+        map_name:layers.map_name().to_owned(),
+        session,
+        seats: [first, second],
+        weather,
+        scored,
+        campaign_ids,
+    })
+}
+
+pub(super) fn run(directory: &str, vs_ai: bool) -> ResultBox<()> {
+    let battle = load(
+        &root("UOC_SOURCE_ROOT")?,
+        &root("UOC_PARQUET_ROOT")?,
+        Path::new(directory),
+        ScenarioId(1),
+        None,
+    )?;
+    play(battle, vs_ai, ScenarioId(1), false, None)?;
+    Ok(())
+}
+
+fn play(
+    battle: Battle,
+    vs_ai: bool,
+    scenario: ScenarioId,
+    campaign: bool,
+    mut journal:Option<&mut uoc_persistence::replay::BattleJournal>,
+) -> ResultBox<
+    Option<(
+        uoc_campaign::BattleOutcome,
+        uoc_scenario::campaign_route::ReturningForces,
+    )>,
+> {
+    let Battle {
+        mut session,
+        seats: [first, second],
+        weather,
+        campaign_ids,
+        ..
+    } = battle;
     println!("Original rules | seed 0 | weather {weather:?} | default HQ range 4");
     if vs_ai {
-        println!("You control faction {}. The computer controls faction {}.", first.0, second.0);
+        println!(
+            "You control faction {}. The computer controls faction {}.",
+            first.0, second.0
+        );
     }
     println!("Commands use numeric unit and hex IDs");
-    println!("show | goals | route UNIT HEX | move UNIT HEX | attack UNIT ENEMY | deploy-end | end | start | surrender | quit");
+    println!(
+        "show | goals | route UNIT HEX | move UNIT HEX | attack UNIT ENEMY | deploy-end | end | start | surrender | quit"
+    );
     let stdin = io::stdin();
     let mut lines = stdin.lock().lines();
     loop {
@@ -49,10 +143,35 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error
             if !vs_ai {
                 print_goals(&session, second)?;
             }
-            break;
+            use uoc_simulation::BattleOutcome::*;
+            let winner = match session.battle_result() {
+                Some((Victory, None)) => Some(first),
+                Some((Defeat, None)) => Some(second),
+                Some((Surrender, Some(side))) if side == first => Some(second),
+                Some((Surrender, Some(side))) if side == second => Some(first),
+                None => None,
+                _ => return Err("inconsistent battle outcome".into()),
+            };
+            let mut roster = uoc_scenario::campaign_route::ReturningForces::default();
+            if campaign && winner == Some(first) {
+                roster = session.campaign_forces(first)?;
+                roster.units.retain(|id, _| campaign_ids.contains(id));
+            }
+            return Ok(Some((
+                uoc_campaign::BattleOutcome {
+                    scenario,
+                    player: first,
+                    opponent: second,
+                    winner,
+                    objective_prestige: session
+                        .objective_prestige(first)
+                        .ok_or("missing final prestige")?,
+                },
+                roster,
+            )));
         }
         if vs_ai && side == second {
-            computer_phase(&mut session, side, phase)?;
+            computer_phase(&mut session, side, phase, &mut journal)?;
             continue;
         }
         let Some(line) = lines.next() else { break };
@@ -109,11 +228,12 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error
             }
         };
         let intent = ActionIntent::new(session.revision(), action);
-        if session.player_seat(side).submit(intent).is_err() {
-            println!("Command could not be committed");
+        match session.player_seat(side).submit(intent) {
+            Ok(transition) => saves::record(&mut journal, &transition)?,
+            Err(_) => println!("Command could not be committed"),
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn print_goals(session: &SimulationSession, side: FactionId) -> Result<(), Box<dyn std::error::Error>> {
@@ -141,6 +261,7 @@ fn computer_phase(
     session: &mut SimulationSession,
     side: FactionId,
     phase: PhaseKind,
+    journal:&mut Option<&mut uoc_persistence::replay::BattleJournal>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use uoc_planning::{
         ActionCommitFeedback, ActionCommitStatus, AiPulse, SearchBudget,
@@ -163,7 +284,10 @@ fn computer_phase(
                     AiPulse::Proposal(p) => {
                         let intent = ActionIntent::new(p.expected_revision, p.action);
                         let status = match session.ai_seat(side).submit(intent) {
-                            Ok(_) => ActionCommitStatus::Accepted { revision: session.revision() },
+                            Ok(transition) => {
+                                saves::record(journal, &transition)?;
+                                ActionCommitStatus::Accepted { revision: session.revision() }
+                            },
                             Err(e) => ActionCommitStatus::Rejected {
                                 reason: match e {
                                     SimulationError::Rejected(_) => RejectionClass::InvalidAction,
@@ -190,6 +314,14 @@ fn computer_phase(
         }
     };
     let intent = ActionIntent::new(session.revision(), boundary);
-    session.ai_seat(side).submit(intent).map_err(|_| stop())?;
+    let transition = session.ai_seat(side).submit(intent).map_err(|_| stop())?;
+    saves::record(journal, &transition)?;
     Ok(())
 }
+
+#[path = "campaign.rs"]
+mod route;
+pub(super) use route::campaign;
+
+#[path = "saves.rs"]
+pub(super) mod saves;

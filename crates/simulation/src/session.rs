@@ -515,6 +515,11 @@ mod tests {
 }
 
 impl SimulationSession {
+    /// Only a freshly bootstrapped session can anchor a complete journal.
+    pub fn replay_origin(&self) -> Result<crate::ReplayOrigin<'_>, SimulationError> {
+        crate::ReplayOrigin::new(&self.state)
+    }
+
     /// Trusted persistence export. Must serialize ALL authority fields, RNG, and revision,
     /// using an explicit stable versioned DTO; do not derive Serialize on GameState.
     pub fn export_checkpoint(&self) -> Result<crate::CommittedCheckpoint, SimulationError> {

@@ -16,26 +16,31 @@ use uoc_domain::*;
 
 type ResultOf<T> = Result<T, Error>;
 
-/// SplitMix64. Fixed slots even for support fire, misses and blocked retreats.
-fn draws(s: &GameState, kind: ActionKind) -> ResultOf<([u32; 4], Patch)> {
-    if s.rng.algorithm_tag != crate::state::COMBAT_STREAM {
+/// Draw from the original battle model's SplitMix64 stream on a staged copy.
+pub(super) fn rolls<const N: usize>(
+    rng: &mut crate::DeterministicRandomState,
+    kind: ActionKind,
+) -> ResultOf<[u32; N]> {
+    if rng.algorithm_tag != crate::state::COMBAT_STREAM {
         return Err(Error::MissingActionInputs(kind));
     }
     let mut x = u64::from_le_bytes(
-        s.rng
-            .state_bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| Error::InvalidPatch("combat seed"))?,
+        rng.state_bytes.as_slice().try_into().map_err(|_| Error::InvalidPatch("combat seed"))?,
     );
-    let rolls = std::array::from_fn(|_| {
+    let values = std::array::from_fn(|_| {
         x = x.wrapping_add(0x9e3779b97f4a7c15);
         let z = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         let z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
         ((z ^ (z >> 31)) >> 32) as u32
     });
+    rng.state_bytes.copy_from_slice(&x.to_le_bytes());
+    Ok(values)
+}
+
+/// Fixed slots even for support fire, misses and blocked retreats.
+fn draws(s: &GameState, kind: ActionKind) -> ResultOf<([u32; 4], Patch)> {
     let mut after = s.rng.clone();
-    after.state_bytes = x.to_le_bytes().to_vec();
+    let rolls = rolls::<4>(&mut after, kind)?;
     Ok((
         rolls,
         Patch::Rng(Change {

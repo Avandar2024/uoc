@@ -5,6 +5,37 @@ use uoc_simulation::SimulationSession;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, database] = args.as_slice()
+        && flag == "--saves"
+    {
+        if battle::saves::list(database).is_err() {
+            eprintln!("Cannot read save catalog. Check database path and format.");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let [mode, directory, operation, database, slot] = args.as_slice()
+        && matches!(mode.as_str(), "--battle" | "--vs-ai")
+        && matches!(operation.as_str(), "--new" | "--resume" | "--verify")
+    {
+        if battle::saves::saved(directory, mode == "--vs-ai", operation, database, slot).is_err() {
+            eprintln!(
+                "Saved battle stopped. Use a unique slot for --new and the original scenario, assets, binary and mode for --resume."
+            );
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let [flag, directory, segments @ ..] = args.as_slice()
+        && matches!(flag.as_str(), "--campaign" | "--campaign-vs-ai")
+        && !segments.is_empty()
+    {
+        if battle::campaign(directory, segments, flag == "--campaign-vs-ai").is_err() {
+            eprintln!("Campaign stopped. Check the selected segments and installed battle data.");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let [flag, directory] = args.as_slice()
         && matches!(flag.as_str(), "--battle" | "--vs-ai")
     {
@@ -16,7 +47,13 @@ fn main() {
     }
     if args.as_slice() != ["--fixture", "synthetic-duel"] {
         eprintln!("usage: uoc-sim-cli --fixture synthetic-duel");
-        eprintln!("       uoc-sim-cli --battle|--vs-ai <relative campaign scenario directory>");
+        eprintln!(
+            "       uoc-sim-cli --battle|--vs-ai <relative campaign scenario directory> [--new|--resume|--verify <database> <slot>]"
+        );
+        eprintln!("       uoc-sim-cli --saves <database>");
+        eprintln!(
+            "       uoc-sim-cli --campaign|--campaign-vs-ai <relative .usc directory> <front/segment> ... [@conference ...]"
+        );
         std::process::exit(2);
     }
 

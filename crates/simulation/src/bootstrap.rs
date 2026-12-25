@@ -2,16 +2,12 @@
 //!
 //! Source: `Game.new` (`state/game/decompiled_game.py:116-255`) sets `phase=0`,
 //! `turn=1`, `ar_ord=0`, every `factions[f].deployed=False`, then either applies
-//! `deployment_start` (which performs no action record) or `action_start_turn`
-//! (which appends a record and leaves `ar_ord == 1`). `Game.new` itself carries a
-//! decompiler failure marker, so only those individually readable assignments are
-//! treated as evidence. Everything else here is structural scaffolding.
+//! `deployment_start` or `action_start_turn`. Both consume ordinal zero via
+//! `apply_action_record` (game.py:67-77,811-828,847-871). Game.new has a
+//! decompiler failure marker. Only readable assignments are used here.
 //!
-//! IMPORTANT: the scheduler fields are reproduced, but the side effects of
-//! `StartTurn.apply` / `StartDeployment.apply` — weather, supply recomputation,
-//! HQ/objective initialization, fog refresh and straggler handling — are NOT run,
-//! because those subsystems remain unported. A bootstrapped session is therefore
-//! structurally valid but not yet a complete game state for later rules.
+//! Bootstrap records the initial scheduler state using imported counters.
+//! It does not execute StartDeployment or the later StartTurn refresh.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -199,7 +195,10 @@ pub(crate) fn state_from_scenario(
         .initial_units
         .iter()
         .map(|unit| {
-            let state = initial_unit(unit);
+            let mut state = initial_unit(unit);
+            if starts_in_deployment {
+                state.enter_deployment();
+            }
             (unit.legacy_id, state)
         })
         .collect();
@@ -403,6 +402,11 @@ mod tests {
         scenario.deployment_enabled.insert(FactionId(1), true);
         let state = state_from_scenario(&scenario).unwrap();
         assert_eq!(state.turn().phase_kind, PhaseKind::Deployment);
+        for unit in state.units().values() {
+            assert_eq!((unit.action_points, unit.move_points), (0, 0));
+            assert!(unit.hidden_defense);
+            assert!(unit.ap_start_turn);
+        }
         // `Game.new` calls the decorated `deployment_start`, which records ordinal 0.
         assert_eq!(state.turn().action_ordinal, 1);
         assert_eq!(state.action_history().len(), 1);

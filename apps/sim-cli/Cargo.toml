@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+blake3.workspace = true
+uoc-persistence.workspace = true
+uoc-campaign.workspace = true
 uoc-domain.workspace = true
 uoc-planning.workspace = true
 uoc-simulation = { workspace = true }

@@ -1,6 +1,9 @@
 //! Read-only campaign-backed roster inputs for the original battle model.
 //! No campaign progress or mutable combat state belongs in this document.
+mod branches;
 mod cards;
+mod map;
+pub use branches::HqBranch;
 pub use cards::{AssetCardReward, DeckReward};
 use super::ScenarioRasters;
 use crate::{
@@ -10,8 +13,8 @@ use crate::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use uoc_domain::{FactionId, HexEdge, HexId, HqId, ObjectiveId, ScenarioId, UnitId};
-use uoc_spatial::{HexCoord, HexMap, TerrainCell, legacy_grid::LegacyUv};
+use uoc_domain::{FactionId, HexId, HqId, ObjectiveId, ScenarioId, UnitId};
+use uoc_spatial::legacy_grid::LegacyUv;
 
 #[derive(Deserialize)]
 struct Main {
@@ -51,6 +54,7 @@ struct UnitType {
     allowance: u16,
     equipment: Option<String>,
     max_spec: Option<u16>,
+    max_st: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -83,19 +87,6 @@ struct HqType {
 }
 
 #[derive(Deserialize)]
-struct Level {
-    level: u8,
-    suppressed: u8,
-}
-
-#[derive(Deserialize)]
-struct Term {
-    action: String,
-    level: u8,
-    cost: u16,
-}
-
-#[derive(Deserialize)]
 struct Headquarters {
     id: u32,
     uv: Option<[usize; 2]>,
@@ -104,8 +95,8 @@ struct Headquarters {
     cp: Option<i32>,
     supply: u8,
     fixed_range: Option<u32>,
-    branch_levels: BTreeMap<String, Level>,
-    branches: BTreeMap<String, Vec<Term>>,
+    branch_levels: BTreeMap<String, branches::Level>,
+    branches: BTreeMap<String, Vec<branches::Term>>,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +126,7 @@ struct Location {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reward {
+    Token { token: String },
     Prestige { prestige: u32 },
     HqUpgrade,
     Supply { orig_supply: Option<u8> },
@@ -163,6 +155,8 @@ pub struct ObjectiveRule {
 }
 
 pub struct Strength {
+    pub campaign_identity: bool,
+    pub max_steps: Option<u16>,
     pub active: u16,
     pub suppressed: u16,
     pub supply: u8,
@@ -174,9 +168,11 @@ pub struct Strength {
 }
 
 pub struct CommandTerm {
+    pub branch: HqBranch,
     pub hq: HqId,
     pub action: String,
     pub level: u8,
+    pub suppressed: u8,
     pub required: u8,
     pub cost: u16,
 }
@@ -192,6 +188,8 @@ pub struct BattleDocument {
     pub strengths: BTreeMap<UnitId, Strength>,
     pub ranges: BTreeMap<HqId, Option<u32>>,
     pub terms: Vec<CommandTerm>,
+    /// Active and suppressed levels for every HQ branch.
+    pub branch_levels: BTreeMap<HqId, BTreeMap<HqBranch, (u8, u8)>>,
     pub assets: BTreeMap<FactionId, Vec<Asset>>,
     pub objective_rules: BTreeMap<ObjectiveId, ObjectiveRule>,
     pub objectives: BTreeMap<ObjectiveId, (ObjectiveTarget, FactionId, bool)>,
@@ -239,43 +237,18 @@ impl ScenarioRasters {
         };
         let faction = |name: &str| self.phase_factions.get(name).copied()
             .ok_or_else(|| invalid("unknown roster faction"));
-        let mut cells = BTreeMap::new();
-        let mut edges = BTreeMap::new();
-        let (width, height) = grid.shape();
-        for u in 0..width {
-            for v in 0..height {
-                let hex = grid.id(LegacyUv { u, v })?;
-                let coord = HexCoord {
-                    u: i32::try_from(u).map_err(|_| invalid("map width overflow"))?,
-                    v: i32::try_from(v).map_err(|_| invalid("map height overflow"))?,
-                };
-                let terrain_tag = format!("legacy:{}", self.terrain.resolved_code_at(hex)?);
-                cells.insert(hex, TerrainCell {
-                    id: hex, coord, terrain_tag, land_sea: self.land_sea_at(table, hex)?, elevation: 0,
-                });
-                for to in grid.neighbors(hex)?.into_iter().flatten().filter(|to| hex < *to) {
-                    let edge = HexEdge::new(hex, to).ok_or_else(|| invalid("invalid map edge"))?;
-                    edges.insert(edge, Default::default());
-                }
-            }
-        }
-        let map = HexMap::from_parts(cells, edges).map_err(|_| invalid("inconsistent map geometry"))?;
+        let objects = self.load_initial_objects(table)?;
+        let map = self.battle_map(table, &objects)?;
         let mut hqs = Vec::new();
         let mut ranges = BTreeMap::new();
         let mut terms = Vec::new();
+        let mut branch_levels = BTreeMap::new();
         for h in read::<Vec<Headquarters>>(root.join("hqs.yml"))? {
             let ty: HqType = catalog(entity_types, "hq_types", &h.template)?;
             let hq = HqId(h.id);
             ranges.insert(hq, h.fixed_range);
-            for (name, actions) in h.branches {
-                let branch = h.branch_levels.get(&name).ok_or_else(|| invalid("missing HQ branch level"))?;
-                for term in actions {
-                    terms.push(CommandTerm {
-                        hq, action: term.action, level: branch.level.saturating_sub(branch.suppressed),
-                        required: term.level, cost: term.cost,
-                    });
-                }
-            }
+            branch_levels.insert(hq, branches::roster(&h.branch_levels)?);
+            terms.extend(branches::command_terms(hq, h.branch_levels, h.branches)?);
             hqs.push(InitialHq {
                 id: hq, faction: faction(&ty.faction)?, at: h.uv.map(cell).transpose()?,
                 supply: h.supply, max_cp: h.max_cp, cp: h.cp.unwrap_or(h.max_cp),
@@ -341,6 +314,7 @@ impl ScenarioRasters {
                     return Err(invalid("invalid specialist identity"));
                 }
             }
+            let campaign_identity = identities.get(&row.id) == Some(&tag);
             units.push(InitialUnit {
                 legacy_id: unit, faction: side, hq, at, type_name: tag,
                 recovery_movement: Some(if ty.movement == "mountain" {
@@ -350,6 +324,7 @@ impl ScenarioRasters {
                 has_defense_flag: defenses.contains_key(&unit),
             });
             strengths.insert(unit, Strength {
+                campaign_identity, max_steps: ty.max_st,
                 active: row.act_st, suppressed: row.sup_st, supply: row.supply,
                 experience: row.xp, entrenchment: row.entr, movement: ty.allowance, max_specialists,
                 specialists: row.specs,
@@ -434,7 +409,7 @@ impl ScenarioRasters {
             initial_supply_sources: Some(self.load_supply_sources()?),
             initial_truck_queues: phase.iter().map(|(&f, p)| (f, p.trucks.clone())).collect(),
             initial_supply_values: phase.iter().map(|(&f, p)| (f, p.supply_value)).collect(),
-            initial_map_objects: Some(self.load_initial_objects(table)?),
+            initial_map_objects: Some(objects),
             variants: Vec::new(),
             balance: ScenarioParameters {
                 base_num_turns: self.base_num_turns.get(), weather_hint: main.weather_hint,
@@ -443,7 +418,7 @@ impl ScenarioRasters {
         };
         scenario.validate()?;
         Ok(BattleDocument {
-            scenario, strengths, ranges, terms, defenses, objectives, objective_rules,
+            scenario, strengths, ranges, terms, branch_levels, defenses, objectives, objective_rules,
             assets: self.turn_sequence.into_iter().zip(main.theater_assets).collect(),
             dumps,
         })

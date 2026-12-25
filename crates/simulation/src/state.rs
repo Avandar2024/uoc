@@ -36,6 +36,18 @@ pub struct UnitState {
     pub specialists: Vec<SpecialistState>,
     pub(crate) recovery_queue: Option<RecoveryQueue>,
 }
+
+impl UnitState {
+    /// Game.set_units_hidden_defense and set_units_data_deployment
+    /// (game.py:1402-1404,1543-1548). ap_none is zero (constants.py:17).
+    /// The separate ap_start_turn snapshot is not assigned by these methods.
+    pub(crate) fn enter_deployment(&mut self) {
+        self.action_points = 0;
+        self.move_points = 0;
+        self.hidden_defense = true;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotorPoolState {
     Available,
@@ -616,6 +628,11 @@ impl Arrival {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Orders {
+    /// Generated on the first weighted HQ outage. Reused for this battle.
+    pub hq_salt: Option<u32>,
+    pub branches: BTreeMap<HqId, BTreeMap<uoc_scenario::scenario_rasters::battle::HqBranch, HqBranchState>>,
+    /// Full levels for suppressed action terms. Cleared on recovery or HQ reorganization.
+    pub recovery_levels: BTreeMap<HqId, BTreeMap<uoc_domain::ActionKind, u8>>,
     pub disbanded: BTreeMap<HqId, u32>,
     pub inputs: Option<Arc<OrderInputs>>,
     pub defenses: BTreeMap<UnitId, uoc_domain::ActionKind>,
@@ -623,6 +640,13 @@ pub(crate) struct Orders {
     pub entrenched: BTreeSet<UnitId>,
     pub repairing: BTreeSet<HexEdge>,
     pub new_campaign_units: BTreeSet<UnitId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HqBranchState {
+    pub level: u8,
+    pub full: u8,
+    pub actions: BTreeSet<uoc_domain::ActionKind>,
 }
 
 /// Opt-in original rules. Edges are the complete directed combat topology.

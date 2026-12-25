@@ -3,10 +3,10 @@ use crate::{PersistenceError, PersistenceResult};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
-/// SQL schema has a real version; gameplay payload schemas remain RESERVED (0).
+/// SQL schema has a real version; snapshot v1 anchors revision-zero replay only.
 pub const DB_SCHEMA_VERSION: u32 = 1;
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 0;
-pub const JOURNAL_FORMAT_VERSION: u32 = 0;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+pub const JOURNAL_FORMAT_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]

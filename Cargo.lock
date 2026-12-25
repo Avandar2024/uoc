@@ -6757,7 +6757,10 @@ dependencies = [
 name = "uoc-sim-cli"
 version = "0.2.0"
 dependencies = [
+ "blake3",
+ "uoc-campaign",
  "uoc-domain",
+ "uoc-persistence",
  "uoc-planning",
  "uoc-scenario",
  "uoc-simulation",

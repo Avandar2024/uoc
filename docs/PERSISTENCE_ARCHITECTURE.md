@@ -2,7 +2,7 @@
 
 ## Decision record
 
-**Single-user local saves:** `rusqlite 0.41.1` with bundled SQLite, `WAL` and `synchronous=FULL`, `foreign_keys=ON`, 5-second busy timeout. SQLite owns the save catalog, journal and compressed checkpoint blobs. Each commit is intended as **one atomic SQL transaction** (`expected_head` compare, insert journal, optional insert checkpoint, update head + digest); the transaction methods are **stubs** until the action and snapshot formats have stable definitions.
+**Single-user local saves:** `rusqlite 0.41.1` with bundled SQLite, `WAL` and `synchronous=FULL`, `foreign_keys=ON`, 5-second busy timeout. SQLite owns the save catalog, journal and compressed checkpoint blobs. The repository executes each append as **one atomic SQL transaction** (`expected_head` compare, insert journal, optional insert checkpoint, update head + digest). Production saves remain disabled until the sealed snapshot format is registered.
 
 **Portable format:** `serde` + `ciborium` (CBOR) with explicitly versioned, dedicated wire DTOs; never apply `Serialize` directly to `GameState`, live ECS entities or transient search state. Map/enum encoding MUST use stable, named tags rather than Rust enum discriminants. `zstd` compresses checkpoints (not necessarily every tiny action). `blake3` checks exact payload bytes and chained journal records; it is **not an authentication mechanism**. Do not claim these checksums prevent deliberate tampering by a malicious user.
 
@@ -36,7 +36,7 @@ save_slots / action_journal / checkpoints)]
 - `save_slots`: per-save scenario ID, scenario/ruleset digests, format versions, monotonically increasing `head_revision` and `head_digest`.
 - `action_journal`: append-only indexed `(save_id, revision)`. `expected_revision + 1 = revision`, chain `previous_digest -> record_digest`. Distinct committed records are not overwritten.
 - `checkpoints`: periodic full snapshots keyed by `(save_id, revision)`, zstd payload, uncompressed size, digest and matching journal head digest.
-- `schema.sql` is the **database v1 schema**; `snapshot_format_version = 0` and `journal_format_version = 0` are deliberately unshippable reservations. Before first real save, define stable tagged wire schemas and bump each to v1, with golden-file tests.
+- `schema.sql` is the **database v1 schema**. Journal version 1 maps seat actions. Snapshot version zero remains reserved pending sealed authority mapping and golden fixtures.
 - DB migrations and payload migrations are separate operations; compatibility checks include scenario/asset hash and ruleset semantics. Unrecognized future versions are rejected, not decoded optimistically.
 - Replay restores a checkpoint and executes committed actions using the same trusted rules, replaying stored RNG states and checking revision and canonical state digest. `DomainEvent` is only a presentation cue, not replay authority.
 - Exactly-once disk durability across simulation + SQLite is **not yet achieved**: a successful in-memory commit may precede a failed disk write. The Runtime must report unsaved revisions and retry or block when required; never acknowledge `durable` before SQLite returns a successful commit receipt.
@@ -61,4 +61,35 @@ Use `SaveWorkerHandle` with a bounded work channel; keep `rusqlite::Connection` 
 
 ## Implementation status
 
-Implemented: model and format type skeletons, ID validation, digest utilities, SQLite schema/bootstrap (including WAL and FULL in file-backed mode), metadata-only CBOR round-trip tests, checker, progress mode. **Not implemented:** game-state CBOR DTO, all 63 action wire schemas, zstd encode/decode, durable append/load, migrations, background worker, replay and actual runtime save flow. These return `PersistenceError::NotImplemented` rather than pretending to work.
+The typed rusqlite repository uses parameterized queries in
+`crates/persistence/src/store/sql.rs`. Creation and append use immediate
+transactions. Loads use a consistent read transaction and check every journal
+record from revision zero, including the prefix before the selected checkpoint.
+Snapshot digests cover exact compressed bytes. The repository caps compressed
+and declared raw sizes at 256 MiB each, actions at 4 MiB and the replay tail at
+64 MiB including a per-record allowance. A write exceeding the tail budget
+requires a checkpoint. The codec must independently limit decompression.
+
+The worker opens SQLite on its own thread. Both channels are bounded.
+Submission failures return the job for retry. Shutdown drains replies before
+joining. Worker creation and shutdown may block and belong outside the UI loop.
+
+Storage tests use synthetic envelopes with a private test repository configuration.
+Production rejects format zero and unregistered versions. The snapshot
+transport verifies the stored frame hash, exact single-frame length and bounded
+decoded length. Use encode_at for checkpoints after revision zero.
+
+Journal v1 uses project CBOR records with named action tags from
+action_catalog.rs, human or AI seat, expected and committed revisions, and
+the ordered before/after algorithm and byte state for each RNG patch.
+DebugEndGame has no verified payload and is rejected. System dispatch is
+unsupported. The format is independent of legacy save files.
+
+Replay consumes an isolated session, validates the chain, submits each
+decoded action to the corresponding seat and compares the re-encoded
+transition with the stored bytes. This detects changed RNG patches but
+cannot establish full state equivalence without a canonical state digest.
+The storage restore entry point checks local fingerprints before decoding.
+Sealed authority export/import, state digest verification, migrations and
+runtime save coordination remain pending. Successful SQL reads produce
+untrusted data only.

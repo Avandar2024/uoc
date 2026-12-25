@@ -91,6 +91,7 @@ impl InitialControl {
                 reason: "control data does not match scenario map or factions",
             });
         }
+        scenario.validate_placements(&self.playable_hexes)?;
         scenario.playable_hexes = self.playable_hexes;
         scenario.initial_ownership = self.ownership;
         Ok(())
@@ -101,6 +102,32 @@ impl InitialControl {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    #[test]
+    fn control_change_preserves_both_layers_when_it_excludes_a_unit() {
+        let mut scenario = crate::fixtures::synthetic_duel();
+        let before = scenario.clone();
+        let mut control = InitialControl {
+            playable_hexes: scenario.playable_hexes.clone(),
+            ownership: scenario.initial_ownership.clone(),
+        };
+        control.ownership.insert(HexId(1), None);
+        control.playable_hexes.remove(&HexId(3));
+        assert!(matches!(
+            control.clone().apply_to(&mut scenario),
+            Err(ScenarioImportError::Validation(
+                crate::ScenarioValidationError::UnplayableUnitHex(uoc_domain::UnitId(2), HexId(3))
+            ))
+        ));
+        assert_eq!(scenario, before);
+
+        control.playable_hexes.insert(HexId(3));
+        control.playable_hexes.remove(&HexId(4));
+        control.apply_to(&mut scenario).unwrap();
+        assert!(!scenario.playable_hexes.contains(&HexId(4)));
+        assert_eq!(scenario.initial_ownership[&HexId(1)], None);
+        assert_eq!(scenario.validate(), Ok(()));
+    }
+
     #[test]
     fn apply_rejects_mismatched_data_without_mutating_scenario() {
         let mut scenario = crate::fixtures::synthetic_duel();

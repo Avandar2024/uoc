@@ -212,19 +212,40 @@ pub(crate) fn action_start_turn(
     for h in state.hqs.values().filter(|h| h.faction == faction) {
         let Some(at) = h.at else { continue };
         let mut next = h.clone();
+        let mut orders_changed = false;
         if let Some(field) = &supply {
-            next.supply = if field.contains_key(&at) { 3 } else { h.supply.saturating_sub(1) };
+            let supplied = field.contains_key(&at);
+            orders_changed = super::headquarters::refresh_orders(
+                &mut resources, &mut next, state.turn.turn, supplied, &mut staged.rng, state.map(),
+            )?;
+            if supplied {
+                next.supply = 3;
+            } else if let Some(reorganized) = super::headquarters::outage(h, &mut resources, state.turn.turn)? {
+                // Sight below must see the removal before committing the delta.
+                staged.hqs.insert(h.id, reorganized.clone());
+                patches.push(StatePatch::Hq {
+                    id: h.id,
+                    value: Change { before: Some(h.clone()), after: Some(reorganized) },
+                });
+                events.push(DomainEvent::HqChanged { hq: h.id });
+                continue;
+            } else {
+                next.supply = h.supply.saturating_sub(1);
+            }
         }
         let bonus = resources.command_bonus.get(&faction).copied().unwrap_or(0);
         let capacity = h.max_cp.checked_add(bonus).ok_or(SimulationError::InvalidPatch("HQ capacity overflow"))?;
         next.command_points = if next.supply == 0 { capacity / 2 } else { capacity };
         next.max_cp = capacity;
         next.motor_pool_flag = false;
-        if next != *h {
+        let counters_changed = next != *h;
+        if counters_changed {
             patches.push(StatePatch::Hq {
                 id: h.id,
                 value: Change { before: Some(h.clone()), after: Some(next) },
             });
+        }
+        if orders_changed || counters_changed {
             events.push(DomainEvent::HqChanged { hq: h.id });
         }
     }
@@ -288,6 +309,12 @@ pub(crate) fn action_start_turn(
             faction, value: Change { before: Some(old.clone()), after: Some(BTreeSet::new()) },
         });
     }
+    if staged.rng != state.rng {
+        patches.push(StatePatch::Rng(Change {
+            before: state.rng.clone(),
+            after: staged.rng,
+        }));
+    }
     events.push(DomainEvent::VisibilityInvalidated);
     if resources != state.battle_resources {
         patches.push(StatePatch::BattleResources(Change {
@@ -344,23 +371,25 @@ pub(crate) fn action_end_turn(
                 .ok_or(SimulationError::InvariantViolation {
                     reason: "phase index outside turn sequence",
                 })?;
-        // `_turn_started = False`: the next player must call `start_turn`.
-        after.phase_kind = PhaseKind::AwaitingTurnStart;
+        // Game.is_in_deployment_phase (game.py:457-463) is evaluated after
+        // advancing the phase (game_world/ctrl.py:209-226). The second seat
+        // can have deployment enabled even when the first seat did not.
+        after.phase_kind = if state.is_in_deployment_phase_at(phase_index) {
+            PhaseKind::Deployment
+        } else {
+            PhaseKind::AwaitingTurnStart
+        };
     }
 
     let after_revision = state
         .revision()
         .checked_add(1)
         .ok_or(SimulationError::RevisionOverflow)?;
-    let mut patches = vec![
-        StatePatch::Turn(Change { before, after }),
-        StatePatch::ActionHistory(Change {
-            before: state.action_history().to_vec(),
-            after: Vec::new(),
-        }),
-    ];
+    let mut patches = Vec::new();
     let mut events = vec![DomainEvent::TurnBoundary];
     super::objectives::settle(state, last_phase_of_last_turn, &mut patches, &mut events)?;
+    super::deployment::prepare_handoff(state, &after, &mut patches, &mut events)?;
+    patches.push(StatePatch::Turn(Change { before, after }));
     Ok(ProposedAction {
         delta: StateDelta {
             before_revision: state.revision(),

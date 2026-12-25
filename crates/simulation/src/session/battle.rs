@@ -27,6 +27,24 @@ impl SimulationSession {
     ) -> Result<Self, SimulationError> {
         let invalid = || SimulationError::UnsupportedAction("inconsistent battle roster".into());
         let mut orders = OrderInputs::default();
+        let mut branches = BTreeMap::new();
+        if !doc.branch_levels.keys().eq(doc.ranges.keys()) {
+            return Err(invalid());
+        }
+        for (id, levels) in doc.branch_levels {
+            if levels.len() != 5 {
+                return Err(invalid());
+            }
+            let mut roster = BTreeMap::new();
+            for (branch, (level, suppressed)) in levels {
+                let full = level.checked_add(suppressed)
+                    .filter(|&n| n <= 3).ok_or_else(invalid)?;
+                roster.insert(branch, crate::state::HqBranchState {
+                    level, full, actions: BTreeSet::new(),
+                });
+            }
+            branches.insert(id, roster);
+        }
         for t in doc.terms {
             let Some(kind) = ActionKind::ALL.into_iter().find(|kind| {
                 kind.spec().source_method.strip_prefix("action_") == Some(t.action.as_str())
@@ -34,6 +52,13 @@ impl SimulationSession {
                 // The source catalog can include abilities outside the action inventory.
                 continue;
             };
+            let full = t.level.checked_add(t.suppressed).filter(|n| *n <= 3).ok_or_else(invalid)?;
+            match branches.get_mut(&t.hq).and_then(|b| b.get_mut(&t.branch)) {
+                Some(b) if b.level == t.level && b.full == full => {
+                    b.actions.insert(kind);
+                }
+                _ => return Err(invalid()),
+            }
             let terms = HqActionTerms {
                 level: t.level,
                 required_level: t.required,
@@ -56,6 +81,7 @@ impl SimulationSession {
         session.state.weather = WeatherState {
             per_hex: session.state.playable_hexes.iter().map(|&h| (h, weather)).collect(),
         };
+        let deploying = session.state.turn().phase_kind == uoc_domain::PhaseKind::Deployment;
         for (id, row) in doc.strengths {
             let unit = session.state.units.get_mut(&id).ok_or_else(invalid)?;
             if row.experience > 399 || row.supply > 3 || row.entrenchment > 2
@@ -72,6 +98,9 @@ impl SimulationSession {
                 (_, 0) => i32::from(row.movement / 2),
                 _ => i32::from(row.movement),
             };
+            if deploying {
+                unit.enter_deployment();
+            }
             orders.movement.insert(id, row.movement);
             orders.specialist_limits.insert(id, row.max_specialists);
             // Keep explicitly indexed rows in declaration order, followed by
@@ -153,6 +182,8 @@ impl SimulationSession {
         // Only the original scenario entry point creates initial sight. Ordinary
         // sessions with no fog input still see no enemy contacts.
         let state = &mut session.state;
+        state.battle_resources.orders.branches = branches;
+        crate::rules::action_rules::deployment::hq::initialize(state)?;
         let map = state.battle_resources.orders.inputs.as_deref()
             .and_then(|data| data.combat.as_ref()).ok_or_else(invalid)?;
         for &faction in &state.turn_sequence {
@@ -211,5 +242,82 @@ impl SimulationSession {
         let view = self.observe(side).map_err(|_| SimulationError::InvalidPatch("tactical view"))?;
         let options = crate::rules::action_rules::combat::tactical_options(&self.state, &view)?;
         Ok(view.with_tactics(options))
+    }
+}
+
+impl SimulationSession {
+    /// Export only the campaign seat's final roster. A zero-step entry
+    /// supersedes any earlier survivor record for the same identity.
+    pub fn campaign_forces(
+        &self,
+        player: uoc_domain::FactionId,
+    ) -> Result<uoc_scenario::campaign_route::ReturningForces, SimulationError> {
+        use uoc_scenario::campaign_route::ReturningUnit;
+        if self.state.turn().phase_kind != uoc_domain::PhaseKind::Completed
+            || self.state.turn_sequence().first() != Some(&player)
+        {
+            return Err(SimulationError::PermissionDenied);
+        }
+        let invalid = || SimulationError::UnsupportedAction("invalid final unit counters".into());
+        let mut roster = BTreeMap::new();
+        for (&id, unit) in &self.state.units {
+            if unit.faction != player {
+                continue;
+            }
+            let active = u16::try_from(unit.active_steps).map_err(|_| invalid())?;
+            let suppressed = u16::try_from(unit.suppressed_steps).map_err(|_| invalid())?;
+            let steps = active.checked_add(suppressed).ok_or_else(invalid)?;
+            let experience = u16::try_from(unit.experience).map_err(|_| invalid())?;
+            if experience > 399 {
+                return Err(invalid());
+            }
+            roster.insert(
+                id,
+                ReturningUnit {
+                    model: unit.type_tag.clone(),
+                    steps,
+                    experience,
+                    specialists: unit
+                        .specialists
+                        .iter()
+                        .map(|s| (s.type_tag.clone(), s.captured))
+                        .collect(),
+                },
+            );
+        }
+        let mut hqs = BTreeMap::new();
+        for (&id, hq) in &self.state.hqs {
+            if hq.faction != player {
+                continue;
+            }
+            let Some(branches) = self.state.battle_resources.orders.branches.get(&id) else {
+                return Err(SimulationError::UnsupportedAction(
+                    "missing final HQ branches".into(),
+                ));
+            };
+            let mut levels = BTreeMap::new();
+            for (&branch, row) in branches {
+                let suppressed = row.full.checked_sub(row.level).ok_or_else(|| {
+                    SimulationError::UnsupportedAction("inconsistent final HQ branches".into())
+                })?;
+                levels.insert(branch, (row.level, suppressed));
+            }
+            hqs.insert(id, levels);
+        }
+        let tokens = self
+            .battle_goals(player)
+            .filter_map(|(_, goal)| match (&goal.rule.reward, goal.status) {
+                (
+                    Some(uoc_scenario::scenario_rasters::battle::Reward::Token { token }),
+                    crate::GoalStatus::Achieved,
+                ) => Some(token.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(uoc_scenario::campaign_route::ReturningForces {
+            tokens,
+            units: roster,
+            hqs,
+        })
     }
 }

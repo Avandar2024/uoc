@@ -366,3 +366,27 @@ fn missing_inputs_and_repeated_arrivals_do_not_commit() {
     submit(&mut session, arrival.clone()).unwrap();
     reject(session, arrival);
 }
+
+#[test]
+fn hq_move_keeps_pre_suppression_level_for_recovery_and_undo() {
+    let action = GameAction::HqMove { hq_id: H, uv: B };
+    let session = battle(&action, false, 3, |input| {
+        input.mobility.insert(
+            H,
+            HqMobility {
+                destinations: [B].into(),
+                suppressed_levels: [(ActionKind::MotorPool, 0)].into(),
+                ..Default::default()
+            },
+        );
+    })
+    .with_initial_stragglers([])
+    .unwrap();
+    success(session, action, |state| {
+        let orders = &state.battle_resources.orders;
+        let inputs = orders.inputs.as_ref().unwrap();
+        assert_eq!(inputs.terms[&(H, ActionKind::MotorPool)].level, 0);
+        assert_eq!(orders.recovery_levels[&H][&ActionKind::MotorPool], 1);
+        assert!(inputs.mobility[&H].moved);
+    });
+}

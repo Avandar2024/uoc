@@ -236,8 +236,115 @@ scripts/dev. The scenario must have its matching generated Parquet rasters.
 Use `show` for the active faction's units, visible contacts and numeric hex IDs.
 Use `route UNIT HEX` to plan, `move UNIT HEX` to commit, or `attack UNIT ENEMY`
 to fight. Use `deploy-end` during deployment. After `end`, the incoming seat
-uses `start`. The last phase of the final turn ends the session. Use `quit`
+uses `start` unless it still has a deployment phase to finish. The last phase of the final turn ends the session. Use `quit`
 to exit early. This local terminal switches seats and retains scrollback.
+
+### Deployment handoff
+
+After EndTurn advances the phase, the incoming faction enters Deployment
+if its flag is enabled and it has not deployed. Otherwise it awaits StartTurn.
+EndDeployment marks that faction deployed and returns to phase zero when
+no later deployment remains. See `state/game/decompiled_game.py:457-463`,
+`state/game/actions/decompiled_turn.py:183-194`,
+`state/game/actions/decompiled_deployment.py:30-41` and
+`game_world/decompiled_ctrl.py:209-226`. With only the second flag enabled,
+the return to phase zero in the same round follows these branches. This
+combination is UNVERIFIED against an installed scenario.
+
+Initial deployment and handoffs into deployment reset AP and MP to zero
+and hide defenses for living units of both factions, including suppressed
+units. The catalog movement allowance and ap_start_turn remain separate.
+Handoff changes belong to the boundary delta. See
+`state/game/actions/decompiled_deployment.py:9-21`,
+`state/game/decompiled_game.py:1402-1404,1543-1548` and
+`state/decompiled_constants.py:17`. The standalone DeploymentStart command
+remains unavailable. On deployment handoff, refresh incoming hub flags using that phase's live
+traffic network. Without a network, an owned direct source proves connection.
+Known non-ownership or a complete inventory without road roots proves
+disconnection. Otherwise the flag becomes unknown. Clear incoming intel
+markers and positions without replacing fog masks or the other seat's intel.
+The faction scope adapts the source's single intel sets to this simulation
+(`state/game/decompiled_game.py:1567-1575`). Weather generation, fog mask reconstruction, loss
+queue, ZOC and objective initialization remain outside this reset.
+
+Routed battle documents resolve deployment HQ counters after weather and
+stragglers are attached. At handoff the incoming phase governs ship landings
+and the supply field shared by HQs and hubs. A placed incoming HQ in range
+gets supply 3. Otherwise it loses one level. Supply 3 grants maximum CP,
+2 grants maximum minus two, and lower levels grant zero. Other factions
+receive zero CP. Unplaced incoming HQs keep their counters. Lightweight
+sessions retain host counters. See `state/game/decompiled_game.py:1549-1566`,
+`state/gamelike/decompiled_gamelike.py:976-977` and
+`state/entities/decompiled_hq.py:93-108,234-263`.
+
+During routed deployment and StartTurn, an HQ already at zero supply
+outside the supply field reorganizes. It leaves the map, records the previous
+turn as its disbandment turn, clears stock and pending upgrades, resets
+modeled branch levels and restores full supply and CP. Reorganization clears
+the pool before the straggler pass. When supply instead drops from one to
+zero, equipment and specialists cannot generate stragglers. Ordinary steps
+or unclassified stock require distribution, so preparation fails before
+removing them. See `state/entities/decompiled_hq.py:210-221,234-263,307-341`,
+`state/game/decompiled_game.py:1174-1177,1549-1566` and
+`state/game/actions/data_changes/decompiled_stragglers_changes.py:284-290`.
+Negative CP after suppression still fails explicitly. Straggler routing and full legacy parity remain UNVERIFIED. The standalone
+DeploymentStart command remains unavailable.
+
+### HQ branch recovery
+
+Imported action terms retain the sum of current and suppressed levels as
+their recovery target. Host-resolved HQ movement suppression preserves an
+existing target on further reductions. Reorganization clears those targets.
+During routed refresh after turn one, a placed HQ in range that previously
+had full supply and did not move recovers its recorded levels together.
+The movement flag clears after the check. Level changes and outstanding
+targets roll back together. See `state/entities/decompiled_hq.py:238-255,368-387`
+and `state/game/decompiled_game.py:1549-1566`.
+
+For imported branches, prior movement or supply below three limits recovery
+to one level on one suppressed branch. Each branch has weight three minus
+its current level, including branches with no registered action. All terms
+on the selected branch advance together. See
+`state/entities/decompiled_hq.py:242-255,378-387`. The local model uses
+the staged SplitMix64 stream and the branch order in
+`state/decompiled_constants.py:24`. Undo restores the draw and levels.
+Exact random sequence parity with Python is UNVERIFIED.
+
+The model lacks HQ overruns. Host-supplied movement terms without branch
+identities retain full recovery only.
+
+### HQ branch suppression on supply loss
+
+A placed incoming HQ outside the routed supply field with positive prior
+supply loses one available logistics level and one level on another branch.
+The second branch is drawn in proportion to its current positive level.
+Without a candidate, only logistics changes. Previously exhausted supply
+uses the separate reorganization path. See
+`state/entities/decompiled_hq.py:234-263,294-306,368-377`.
+
+The first weighted draw generates a battle salt in 1..=999999. Add the HQ ID
+and the two map UV components, then take the remainder modulo total weight.
+The selected cumulative interval includes its lower bound and excludes its
+upper bound. See `state/game/decompiled_game.py:1721-1739`. Read-only
+inspection of `lib/uoc2/state/game/game.pyc`, Game.random_choice bytecode
+offsets 118-194, resolves the failed loop reconstruction. The local model
+uses SplitMix64 for salt generation and the declared five-branch order.
+Python seed and iteration parity are UNVERIFIED. Salt, levels, action terms
+and stream state roll back together. All branches remain in the roster
+after recovery, including branches without registered actions.
+
+### HQ reinforcement delays
+
+On routed deployment entry and StartTurn, a placed incoming HQ in the
+supply field advances its attached inventory by one delay slot. Delay zero
+stays available. Rows arriving at zero follow existing ready rows, preserving
+order within each slot. Other HQs and sessions without a supply field retain
+their delays. The original inventory is restored on boundary rollback.
+See `state/entities/decompiled_hq.py:234-242`,
+`state/entities/decompiled_force_pool.py:472-474` and
+`state/game/actions/decompiled_turn.py:50`. Ordering across slots follows
+the Rust delay map. Exact ordering across legacy input rows is UNVERIFIED.
+This does not import missing campaign inventories.
 
 ### Document inputs
 
@@ -248,7 +355,16 @@ LegacyGrid. The St. Vith scenario supplies act_st, sup_st, xp, entr, hq_id,
 supply and specs. The campaign row for unit 5 selects ger_pzgr_dlc10. Its
 catalog row specifies axis, mobile, move 5 and max_spec 2. HQ templates
 provide faction. The scenario provides branch costs, levels, suppression
-and maximum CP. Positional objectives use model.uv and player_faction.
+and maximum CP. The imported branch level already reflects suppression.
+Use that level directly for eligibility. Each level plus its suppressed
+count must be at most three. Within an explicit branch table the schema
+defaults to level one and zero suppression. See
+`state/entities/data_validation/decompiled_hq.py:11-18`,
+`state/entities/decompiled_hq.py:368-387` and
+`state/entities_view/decompiled_hq.py:10-15`. In the France campaign's
+advance_on_antwerp scenario, HQ 4 has engineering level 2 with one
+suppressed level. Its river_crossing passes the level-2 check.
+Positional objectives use model.uv and player_faction.
 The adapter reads source records as data only.
 
 SimulationSession::from_battle_document consumes the resulting definition
@@ -400,3 +516,77 @@ Immediate and store cards use their meta-type actions. Import alone does
 not implement missing tactical commands or provide conference inventories.
 Truck rewards retain the standalone direct transport conversion for all
 three catalog factions. This policy is UNVERIFIED against campaign play.
+
+### Local campaign routes
+
+The terminal accepts an explicit sequence of front/segment pairs under one
+installed campaign directory. For example, with the normal asset roots set:
+
+```sh
+uoc-sim-cli --campaign-vs-ai _packages/dlc10/data/campaigns/ardennes.usc eur/s_01_eur eur/s_02_eur
+```
+
+Use `--campaign` for hot-seat play. The host checks each map before play and
+requires the campaign player to occupy the first seat. Select a numbered
+battle when a situation offers several. A single remaining battle starts
+automatically. Quit or EOF ends the in-memory route without recording a win.
+No progress is saved. Each battle uses its own placements and opposing roster.
+
+Evidence comes from campaign main.yml (player_faction), segment data.yml
+(situations), decompiled_segments.py get_situation_scenarios and
+decompiled_campaign.py _situation_scenarios_to_play and game_finished.
+A loss ends the route. The next situation opens after all current battles
+are won. Host-selected sequential segments and the running sum of objective
+prestige are local reporting choices. Full conference eligibility, token variants,
+parallel fronts and economy remain UNVERIFIED.
+
+The route reads persistent_hqs from campaign main.yml. Only listed player HQs
+carry the five branch levels and suppression counters across victories.
+A returning HQ keeps the incoming placement, supply and command template.
+The host rebinds each command to the inherited branch level before bootstrap.
+See decompiled_campaign.py agree_on_hq and end_segment, and
+decompiled_hq.py unsuppress_branch_levels. The local route treats a change
+of explicitly selected segment as a conference recovery point, including
+for absent HQs. This mapping is UNVERIFIED. Additional situations in the
+same segment do not trigger recovery. HQ renames, XP, upgrades, force pools
+and campaign-specific exceptions are outside this subset.
+
+The local route carries surviving first-seat units across victories when the
+campaign ID and model agree with both placements. See campaign_agree_on_unit
+in decompiled_game_adjust_data.py and apply_recovery_steps / apply_recovery_specs
+in decompiled_unit.py. The incoming placement supplies the hex, HQ, movement
+and entrenchment. The returning unit supplies experience, recovered steps
+and reactivated specialists with capture flags. Supply resets to full.
+The caller of these recovery helpers has a decompilation failure. Exact
+sequencing is UNVERIFIED. The host reports fallback to the fresh placement
+for destroyed units, changed models, unknown step caps or excess capacity.
+No replacement costs are charged. A zero-step record supersedes older
+survivor data. Units absent from a map retain their last record. Route
+completion makes no claim about winning the full source campaign.
+
+
+### Single-front conferences
+
+Append ordered conference tags after the initial segment list. For example,
+with local campaign assets and the normal terminal environment configured:
+
+```sh
+uoc-sim-cli --campaign-vs-ai _packages/dlc10/data/campaigns/ardennes.usc eur/s_03_eur @c_03_dummy @c_04 @c_05
+```
+
+The terminal looks up the outgoing track by previous segment. Achieved
+player token goals on won maps unlock alternatives by scenario and token.
+A matching previous segment also satisfies a __segment condition. An eligible
+free plan replaces the default. Paid plans are selectable within the local
+budget. The next segment is checked before approval. Empty transition
+segments advance to the next requested meeting without creating a battle.
+
+Evidence includes get_front_plans, _has_tokens and _has_segment_token in
+decompiled_campaign.py, get_out_track_data in decompiled_conferences.py,
+ApprovePlan.do in decompiled_conference_actions.py, and installed objective
+and conference YAML. ApprovePlan.can_perform and end_conference have
+decompilation failures. Full parity is UNVERIFIED. The host uses base
+prestige plus won objective earnings less approved costs, including for a
+mid-campaign start. It assumes no earlier objective tokens. Reward-bearing
+eligible alternatives stop progression. Difficulty adjustments, automatic
+calendar selection, parallel fronts and variant substitution remain pending.

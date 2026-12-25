@@ -10,6 +10,8 @@ use uoc_spatial::error::TopologyError;
 pub enum ScenarioValidationError {
     #[error("invalid or duplicate initial HQ {0:?}")]
     InvalidHq(uoc_domain::HqId),
+    #[error("unit {0:?} references missing or foreign HQ {1:?}")]
+    InvalidUnitHq(UnitId, uoc_domain::HqId),
     #[error("scenario turn sequence is empty")]
     EmptyTurnSequence,
     #[error("scenario turn sequence has {0} factions; the source game is strictly two-phase")]
@@ -28,6 +30,14 @@ pub enum ScenarioValidationError {
     UnknownFaction(FactionId),
     #[error("initial unit {0:?} is listed more than once")]
     DuplicateUnit(UnitId),
+    #[error("initial unit id must be positive")]
+    InvalidUnitId,
+    #[error("multiple initial units occupy hex {0:?}")]
+    DuplicateUnitHex(HexId),
+    #[error("initial unit {0:?} is outside the playable area at {1:?}")]
+    UnplayableUnitHex(UnitId, HexId),
+    #[error("initial HQ {0:?} is outside the playable area at {1:?}")]
+    UnplayableHqHex(uoc_domain::HqId, HexId),
     #[error("initial supply hub {0:?} is listed more than once")]
     DuplicateSupplyHub(SupplyHubId),
     #[error("multiple initial supply hubs occupy hex {0:?}")]

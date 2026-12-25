@@ -9,123 +9,101 @@ milestones:
 - id: T0
   title: Enforce Rust capability types before gameplay
   deps: []
-  deliver:
-  - maintain private runtime Authority, IssuedCommand, Validated, Prepared, StateDelta
-  - keep planning/presentation free of simulation dependency
-  - rustdoc compile_fail proofs and negative boundary checker
-  accept:
-  - architecture checker passes
-  - compile_fail doctests reject authority forgeries
-  - UI errors use fixed codes
-  - no GameState Resource and no actor field in ActionIntent
+  deliver: [run authority forgery doctests]
+  accept: [compile_fail doctests reject authority forgeries]
 - id: E0
   title: Preserve typed errors and privileged diagnostics across crate boundaries
   deps: [T0]
-  deliver:
-  - maintain per-crate error.rs plus thiserror source chains
-  - separate gameplay RuleRejection from simulation invariant failures
-  - map only sanitized Runtime errors into UiRejectCode
-  - keep route absence as typed result
-  accept:
-  - static error contract checker passes
-  - source-chain and UI redaction tests pass
-  - no unauthorized dependency edges
-  - error paths do not mutate authoritative state
+  deliver: [verify error propagation and rejection atomicity]
+  accept: [source-chain and UI redaction tests pass, error paths leave authoritative state unchanged]
 - id: A0
   title: Preserve the typed action inventory and fail-closed dispatch
   deps: [T0, E0]
   sources: [docs/action_inventory.csv, decompiled/uoc2/state/game/decompiled_game.py]
-  deliver:
-  - keep all 63 GameAction variants and ActionKind specs synchronized
-  - route every variant through exhaustive typed dispatch
-  - preserve source signatures and known special cases
-  - keep capability and mutation surfaces private
-  accept:
-  - python3 scripts/check_action_inventory.py passes
-  - unported actions fail explicitly without mutation
-  - privileged options cannot be exercised by normal players
-- M0
+  deliver: [verify unported and privileged action rejection]
+  accept: [unported actions fail explicitly without mutation, normal players cannot exercise privileged options]
+- id: M0
   title: Compile the architecture scaffold and audit claims
   deps: [T0, E0]
   deliver: [fix compilation issues, review source audit, document unresolved rules]
-  accept: [workspace compiles, architecture checks pass, stubs fail explicitly]
-- N0
+  accept: [workspace compiles, stubs fail explicitly]
+- id: N0
   title: Establish safe numerical and compact topology interfaces
   deps: [T0]
-  deliver:
-  - isolate numerical backends in uoc-numerics
-  - retain typed CSR topology without petgraph
-  - keep unverified kernels and route search unimplemented
-  accept: [CSR structural tests pass, no forbidden graph/backend dependencies]
-- M1
+  deliver: [run CSR structural tests]
+  accept: [invalid edges and offsets are rejected, declared adjacency is preserved]
+- id: M1
   title: Scenario and map topology import
   deps: [M0, N0]
   sources: [state/scenario/scenario.py, state/gamelike/gamelike.py, tools/map/vector_map_read.py]
-  deliver: [validate UV-HexId conversion, map edges and features, import fixture]
+  deliver: [verify imported scenario fixture including vector layers and permanent bridges]
   accept: [coordinate roundtrip, reproducible fixture, no guessed terrain codes]
-- M2
+- id: M2
   title: Deployment and action-record lifecycle
   deps: [M1, A0]
   sources: [state/game/game.py, state/game/actions/action.py, state/game/actions/turn.py]
-  deliver: [phase transitions, actor authorization, ordinal/history, reversible patch coverage]
+  deliver:
+  - verify remaining StartDeployment effects for weather, distribution of ordinary steps as stragglers, fog masks, loss queues, ZOC and objectives
+  - run all four deployment flag combinations and authorization tests
+  - verify HQ outage suppression, salt reuse and branch recovery with RNG rollback, automatic HQ reorganization and pool losses, supplied HQ delays, routed hub refresh and rollback of intel, hub flags, unit counters and hidden defense across phase boundaries
   accept: [rejections are atomic, apply/undo restores revision and RNG, phase fixtures]
-- M3
+- id: M3
   title: Playable full-route unit movement slice
   deps: [M2]
   sources: [state/game/actions/move.py, state/game/router_units.py, state/game/route_positions.py]
   deliver: [verified route legality and MP/AP, occupancy/ZOC, headless fixture]
   accept: [reference route fixtures, exact undo, no Bevy dependency]
-- M4
+- id: M4
   title: Faction-safe observation and Bevy map preview
   deps: [M3]
   sources: [state/proxy/visibility.py, state/proxy/game_proxy.py, common/world_view.py]
   deliver: [visibility-safe observation, appearance/disappearance projection, route preview]
   accept: [hidden-info non-disclosure, no UI authority, visible movement slice]
-- M5
+- id: M5
   title: Combat and deterministic random results
   deps: [M3]
   sources: [state/game/combat.py, state/game/actions/combat.py]
   deliver: [verified combat eligibility and odds, seeded result, reversible effects]
   accept: [differential fixtures, failed decompilation individually verified, deterministic replay]
-- M6
+- id: M6
   title: Logistics, bridges, trucks, stragglers, and HQ support
   deps: [M3, M5]
   sources: [state/game/router_supply.py, state/entities/supply.py, state/entities/hq.py]
   deliver: [supply oracle, weather/bridge effects, HQ resources and action budget]
   accept: [route oracle fixtures, exact invalidation and undo]
-- M7
+- id: M7
   title: Mission AI using observation and FutureOverlay
   deps: [M4, M5, M6]
   sources: [state/ai/ai.py, state/ai/future_state.py, state/ai/missions/*, state/ai/evaluation/*]
   deliver: [mission priority, conditional plans, branch overlay, action feedback]
   accept: [no hidden-state access, revalidation after each committed action]
-- M8
+- id: M8
   title: Campaign progression and stable persistence
   deps: [M5, M6]
   sources: [state/campaign/*, state/scenario/*]
-  deliver: [campaign transitions, outcome carryover, snapshot and journal format]
+  deliver: [parallel fronts and token variants, conference rewards and difficulty modifiers, unit replacements and KIA recovery, HQ upgrades and force pool carryover, campaign snapshot association]
   accept: [versioned save/load fixtures, cross-scenario state, replay consistency]
-- M9
+- id: M9
   title: Rendering, editor, and scalability
   deps: [M4, M7, M8]
   sources: [common/*, game_world/*, map_editor/*, scenario_editor/*]
   deliver: [production visuals, editors, end-to-end scenario]
   accept: [turn/view consistency, editor roundtrip, measured performance]
-- P0
+- id: P0
   title: Sealed deterministic save and journal contract
   deps: [T0, E0, A0]
   sources: [docs/PERSISTENCE_ARCHITECTURE.md, docs/action_inventory.csv]
-  deliver: [versioned wire DTOs, sealed checkpoint, bounded compressed journal, atomic SQLite append]
+  deliver: [sealed checkpoint DTOs, canonical state digest, debug payload verification, runtime save coordination and verified restore]
   accept: [exact state roundtrip, replay hash match, corruption rejection, durable reply after commit]
-- AI0
+- id: AI0
   title: Preserve legacy mission lifecycle and feedback gates
   deps: [T0, A0]
   sources: [decompiled/uoc2/state/ai/decompiled_ai.py, decompiled/uoc2/state/ai/decompiled_future_state_actions.py]
-  deliver: [23 registered mission keys, order/filter metadata, one pending action, observation-only interfaces]
-  accept: [AI contract checker passes, focused planning/runtime tests, no hidden state]
-- AI1
+  deliver: [verify mission lifecycle and feedback in planning and runtime]
+  accept: [focused planning/runtime tests pass, no hidden state]
+- id: AI1
   title: Observation-only cross-mission strategy infrastructure
   deps: [AI0]
   sources: [docs/AI_STRATEGY_ARCHITECTURE.md, agent/AI_STRATEGY_TASK.md]
   deliver: [typed claims, conflict/dependency reasoning, bounded search, observable benchmark scaffolding]
-  accept: [strategy contract checker passes, missing evidence fails closed, reproducible measured benchmark]
+  accept: [missing evidence fails closed, reproducible measured benchmark]

@@ -1,4 +1,5 @@
 //! Deployment domain: only transitions fully readable in source are ported.
+pub(crate) mod hq;
 use crate::rules::{HistoryEffect, ProposedAction};
 use crate::session::IssuedCommand;
 use crate::state::FactionState;
@@ -8,12 +9,150 @@ use uoc_domain::*;
 
 /// `Game.deployment_start(self)`, decompiled_game.py:848.
 /// Still unported: `StartDeployment.apply` generates weather, rebuilds HQ/supply/objective
-/// data, refreshes fog and sets deployment unit data. Only the scheduler wrapper is known.
+/// data and refreshes fog. The scheduler stages the verified handoff effects below.
 pub(crate) fn deployment_start(
     _state: &GameState,
     _command: &IssuedCommand,
 ) -> Result<ProposedAction, SimulationError> {
     Err(SimulationError::NotImplemented("deployment_start"))
+}
+
+/// Both phase boundaries use the incoming phase, while the live state still
+/// belongs to the outgoing seat. Game.set_supply_hubs_data / set_initial_fow
+/// (decompiled_game.py:1567-1575). Preserve faction-specific fog masks.
+pub(super) fn prepare_handoff(
+    state: &GameState,
+    incoming: &crate::TurnState,
+    patches: &mut Vec<StatePatch>,
+    events: &mut Vec<DomainEvent>,
+) -> Result<(), SimulationError> {
+    if incoming.phase_kind != PhaseKind::Deployment {
+        return Ok(());
+    }
+    let faction = incoming.active_faction;
+    let routed_hqs = state.hub_routes.is_some()
+        && state.rng.algorithm_tag == crate::state::COMBAT_STREAM
+        && !state.hqs.is_empty();
+    let has_hubs = state.supply_hubs().values().any(|h| h.faction == faction);
+    if routed_hqs || has_hubs {
+        // Ship landings consult the active turn as well as the routing phase.
+        let mut staged;
+        let snapshot = if state.hub_routes.is_some() {
+            staged = state.clone();
+            staged.turn = incoming.clone();
+            // Outgoing objective rewards may already have changed resources.
+            // Use that exact result as the baseline for incoming pool edits.
+            if let Some(resources) = patches.iter().rev().find_map(|patch| match patch {
+                StatePatch::BattleResources(change) => Some(&change.after),
+                _ => None,
+            }) {
+                staged.battle_resources.clone_from(resources);
+            }
+            &staged
+        } else {
+            state
+        };
+        if routed_hqs {
+            hq::prepare(snapshot, patches, events)?;
+        } else {
+            prepare_hubs(snapshot, faction, patches)?;
+        }
+    }
+    prepare_units(state, patches);
+    let mut changed = false;
+    for (markers, layer) in [
+        (true, &state.visibility.intel_markers),
+        (false, &state.visibility.intel_positions),
+    ] {
+        if let Some(old) = layer.get(&faction).filter(|set| !set.is_empty()) {
+            let value = Change {
+                before: Some(old.clone()),
+                after: Some(Default::default()),
+            };
+            patches.push(if markers {
+                StatePatch::IntelMarkers { faction, value }
+            } else {
+                StatePatch::IntelPositions { faction, value }
+            });
+            changed = true;
+        }
+    }
+    if changed {
+        events.push(DomainEvent::VisibilityChanged { faction });
+    }
+    Ok(())
+}
+
+fn prepare_hubs(
+    state: &GameState,
+    faction: FactionId,
+    patches: &mut Vec<StatePatch>,
+) -> Result<(), SimulationError> {
+    let mut hubs = state
+        .supply_hubs()
+        .values()
+        .filter(|h| h.faction == faction)
+        .peekable();
+    if hubs.peek().is_some() {
+        let sites = state
+            .hub_routes
+            .as_ref()
+            .map(|routes| routes.sites(state))
+            .transpose()?;
+        use uoc_scenario::supply_sources::SourceKind::{Port, Rail, Truck};
+        let no_roots = state.supply_sources_complete()
+            && !state
+                .supply_sources()
+                .values()
+                .any(|s| s.faction == faction && matches!(s.source_kind, Truck | Rail | Port));
+        for hub in hubs {
+            let supplied = if let Some(sites) = &sites {
+                Some(sites.connected.contains(&hub.id))
+            } else {
+                // Without a network, never carry a stale positive flag across
+                // the boundary or infer disconnection from missing route data.
+                match state.ownership().hex_owner.get(&hub.at) {
+                    _ if no_roots => Some(false),
+                    Some(owner) if *owner != Some(faction) => Some(false),
+                    Some(_) if super::logistics::hub_has_direct_source(state, hub) => Some(true),
+                    _ => None,
+                }
+            };
+            if supplied != hub.in_supply {
+                let mut after = hub.clone();
+                after.in_supply = supplied;
+                patches.push(StatePatch::SupplyHub {
+                    id: hub.id,
+                    value: Change {
+                        before: Some(hub.clone()),
+                        after: Some(after),
+                    },
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stage the verified unit portion of StartDeployment on handoff. The
+/// simulation retains eliminated records, unlike the source living roster.
+fn prepare_units(state: &GameState, patches: &mut Vec<StatePatch>) {
+    for unit in state.units().values() {
+        if (unit.active_steps == 0 && unit.suppressed_steps == 0)
+            || (unit.action_points == 0 && unit.move_points == 0 && unit.hidden_defense)
+        {
+            continue;
+        }
+        let mut after = unit.clone();
+        after.enter_deployment();
+        patches.push(StatePatch::Unit {
+            id: unit.id,
+            value: Change {
+                before: Some(unit.clone()),
+                after: Some(after),
+            },
+        });
+    }
 }
 
 /// `Game.deployment_end(self)`, decompiled_game.py:851; `EndDeployment.apply`:
@@ -65,27 +204,23 @@ pub(crate) fn deployment_end(
         .revision()
         .checked_add(1)
         .ok_or(SimulationError::RevisionOverflow)?;
+    let mut events = Vec::new();
+    let mut patches = vec![StatePatch::Faction {
+        id: faction,
+        value: Change {
+            before: Some(current),
+            after: Some(FactionState { deployed: true }),
+        },
+    }];
+    prepare_handoff(state, &after, &mut patches, &mut events)?;
+    patches.push(StatePatch::Turn(Change { before, after }));
     Ok(ProposedAction {
         delta: StateDelta {
             before_revision: state.revision(),
             after_revision,
-            patches: vec![
-                StatePatch::Faction {
-                    id: faction,
-                    value: Change {
-                        before: Some(current),
-                        after: Some(FactionState { deployed: true }),
-                    },
-                },
-                StatePatch::Turn(Change { before, after }),
-                // `EndDeployment.apply` clears `ar_list`.
-                StatePatch::ActionHistory(Change {
-                    before: state.action_history().to_vec(),
-                    after: Vec::new(),
-                }),
-            ],
+            patches,
         },
-        events: Vec::new(),
+        events,
         history: HistoryEffect::Clear,
     })
 }

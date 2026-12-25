@@ -28,6 +28,11 @@ pub struct TerrainCell {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EdgeFeatures {
+    /// Raw legacy samples retain independent road and rail lines, including
+    /// undefined-line markers. None means no vector layer was imported.
+    pub vectors: Option<legacy_grid::LegacyEdgeSamples>,
+    /// None means the optional beach layer was unavailable.
+    pub beach: Option<bool>,
     pub river_kind: Option<String>,
     pub traffic_kind: Option<String>,
     pub bridge_kind: Option<String>, // Static baseline only; destruction is dynamic.
@@ -60,7 +65,10 @@ impl HexMap {
             }
         }
         for edge in edges.keys() {
-            if !cells.contains_key(&edge.low) || !cells.contains_key(&edge.high) {
+            if HexEdge::new(edge.low, edge.high) != Some(*edge)
+                || !cells.contains_key(&edge.low)
+                || !cells.contains_key(&edge.high)
+            {
                 return Err(SpatialError::InvalidEdge);
             }
         }
@@ -171,6 +179,23 @@ mod tests {
             Err(SpatialError::InvalidEdge)
         );
     }
+    #[test]
+    fn reject_noncanonical_edges_before_topology_construction() {
+        let map = sample();
+        for high in [HexId(1), HexId(2)] {
+            let edge = HexEdge {
+                low: HexId(2),
+                high,
+            };
+            let mut edges = map.edges().clone();
+            edges.insert(edge, EdgeFeatures::default());
+            assert_eq!(
+                HexMap::from_parts(map.cells().clone(), edges),
+                Err(SpatialError::InvalidEdge)
+            );
+        }
+    }
+
     #[test]
     fn declared_edges_become_a_bidirectional_topology() {
         let graph = sample().to_topology().unwrap();

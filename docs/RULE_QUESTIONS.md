@@ -8,6 +8,7 @@
 | Combat RNG and odds tables | `state/game/combat.py` | Explicit failure in combat run | fixed seed and inputs, compare casualties/retreat/suppression |
 | Fog of war and hidden data | `state/proxy/visibility.py`, `state/proxy/game_proxy.py` | `VisibilityFaction` known but full visibility propagation TBD | two factions and concealment check |
 | Multi-source supply path | `state/game/router_supply.py` | Cost rules and tie-breaking require verification | rail/port/bridge/trucks/weather/stragglers map |
+| HQ straggler destinations | `state/game/actions/data_changes/decompiled_stragglers_changes.py:202-242,284-290` | UNVERIFIED. The combat_from_uv failure marker and conflicting candidate filters leave route ordering unresolved. | Compare destinations and unplaced counts for multiple pools, blocked hubs and full cells |
 | HQ resources / force pools | `state/entities/hq.py`, `state/game/actions/hq_*` | Some methods incomplete; rules may be config-driven | command action and loss of CP fixtures |
 | Card/theater/prepositioned effects | `state/game/actions/card.py`, `theater_assets.py`, etc. | Many variants, limited reliable specs | one example per action class |
 | AI visibility and FutureState cost | `state/ai/ai.py`, `future_state.py`, `game_data.py` | Overlay not necessarily equivalent to authoritative simulation | mission action trace and negative hidden-data test |

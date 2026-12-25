@@ -4,6 +4,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum PersistenceError {
+    #[error("save worker queue is full")]
+    Backpressure,
+    #[error("save worker stopped")]
+    WorkerStopped,
+    #[error("invalid save queue capacity")]
+    InvalidCapacity,
     #[error("persistence feature is not implemented: {0}")]
     NotImplemented(&'static str),
     #[error("invalid save slot identifier")]

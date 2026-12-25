@@ -196,9 +196,16 @@ impl LegacyVectorGrid {
         Ok(self)
     }
 
+    pub fn grid(&self) -> LegacyGrid {
+        self.grid
+    }
+
     /// None means a beach layer was not provided.
     pub fn beach_between(&self, from: HexId, to: HexId) -> Result<Option<bool>, LegacyGridError> {
-        let LegacyUvt { u, v, t } = self.grid.edge_uvt(from, to)?;
+        self.beach_at(self.grid.edge_uvt(from, to)?)
+    }
+
+    fn beach_at(&self, LegacyUvt { u, v, t }: LegacyUvt) -> Result<Option<bool>, LegacyGridError> {
         self.beaches
             .as_ref()
             .map(|beaches| beaches.has_beach(u, v, t).map_err(LegacyGridError::from))
@@ -206,7 +213,24 @@ impl LegacyVectorGrid {
     }
 
     pub fn edge(&self, from: HexId, to: HexId) -> Result<LegacyEdgeSamples, LegacyGridError> {
-        let LegacyUvt { u, v, t } = self.grid.edge_uvt(from, to)?;
+        self.samples_at(self.grid.edge_uvt(from, to)?)
+    }
+
+    /// Resolve the stored side once for all static raster layers. Bridge
+    /// declarations come from the scenario's map objects, not these rasters.
+    pub fn edge_features(&self, edge: HexEdge) -> Result<crate::EdgeFeatures, LegacyGridError> {
+        let side = self.grid.edge_uvt(edge.low, edge.high)?;
+        Ok(crate::EdgeFeatures {
+            vectors: Some(self.samples_at(side)?),
+            beach: self.beach_at(side)?,
+            ..Default::default()
+        })
+    }
+
+    fn samples_at(
+        &self,
+        LegacyUvt { u, v, t }: LegacyUvt,
+    ) -> Result<LegacyEdgeSamples, LegacyGridError> {
         Ok(LegacyEdgeSamples {
             river: self.river.sample(u, v, t)?,
             road: self.road.sample(u, v, t)?,
@@ -439,6 +463,9 @@ mod tests {
         let a = grid.id(LegacyUv { u: 100, v: 100 }).unwrap();
         for b in grid.neighbors(a).unwrap().into_iter().flatten() {
             assert_eq!(vectors.edge(a, b).unwrap(), vectors.edge(b, a).unwrap());
+            let features = vectors.edge_features(HexEdge::new(a, b).unwrap()).unwrap();
+            assert_eq!(features.vectors, Some(vectors.edge(b, a).unwrap()));
+            assert_eq!(features.beach, None);
         }
         let wrong_grid = LegacyGrid::new(2, 2, 4).unwrap();
         assert!(matches!(

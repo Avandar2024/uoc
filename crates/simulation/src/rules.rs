@@ -10,9 +10,7 @@ use uoc_domain::{ActionAccess, ActionPhaseFamily, DomainEvent, GameAction, Phase
 /// (`EndTurn`/`EndDeployment` do; ordinary actions do not). Ordinal still increments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HistoryEffect {
-    /// Default for ordinary actions. No production handler constructs it yet (the two
-    /// ported transitions both clear the list); tests and the next ported action use it.
-    #[allow(dead_code)]
+    /// Append one record using the pre-command ordinal.
     Record,
     Clear,
 }
@@ -339,6 +337,24 @@ struct Validated {
     command: IssuedCommand,
 }
 
+// Gamelike.phasing_faction is turn_seq[phase] (decompiled_gamelike.py:218).
+// A mismatched cached faction is a broken scheduler invariant, not a seat denial.
+fn validate_turn(state: &GameState, turn: &crate::TurnState) -> Result<(), SimulationError> {
+    if !(1..=state.num_turns()).contains(&turn.turn) {
+        return Err(SimulationError::InvariantViolation {
+            reason: "turn outside scenario range",
+        });
+    }
+    if state.turn_sequence().get(turn.phase_index) != Some(&turn.active_faction)
+        || !state.factions().contains_key(&turn.active_faction)
+    {
+        return Err(SimulationError::InvariantViolation {
+            reason: "active faction does not match a registered phase",
+        });
+    }
+    Ok(())
+}
+
 fn authorize(state: &GameState, command: IssuedCommand) -> Result<Validated, SimulationError> {
     if command.expected_revision() != state.revision() {
         return Err(SimulationError::StaleCommand {
@@ -346,6 +362,7 @@ fn authorize(state: &GameState, command: IssuedCommand) -> Result<Validated, Sim
             actual: state.revision(),
         });
     }
+    validate_turn(state, state.turn())?;
     if command.faction() != state.turn().active_faction {
         return Err(SimulationError::PermissionDenied);
     }
@@ -409,6 +426,7 @@ fn finalize_history_and_ordinal(
         .rev()
         .find(|patch| matches!(patch, StatePatch::Turn(_)))
     {
+        validate_turn(state, &change.after)?;
         change.after.action_ordinal = next_ordinal;
     } else {
         let mut after = state.turn().clone();
@@ -425,32 +443,24 @@ fn finalize_history_and_ordinal(
             StatePatch::ActionHistory(_) | StatePatch::AppendRecord { .. }
         )
     });
-    match history {
-        HistoryEffect::Record => {
-            if rule_changed_history {
-                return Err(SimulationError::InvariantViolation {
-                    reason: "rule changed action history while recording",
-                });
-            }
-            delta.patches.push(StatePatch::AppendRecord {
-                index: state.action_history().len(),
-                record: ActionRecord::new(
-                    ordinal,
-                    command.actor().clone(),
-                    command.action().clone(),
-                ),
-            });
-        }
-        HistoryEffect::Clear => {
-            if !rule_changed_history {
-                let before = state.action_history().to_vec();
-                delta.patches.push(StatePatch::ActionHistory(Change {
-                    before,
-                    after: Vec::new(),
-                }));
-            }
-        }
+    // Handlers declare the effect. Only this function owns the history patch,
+    // including the snapshot needed to undo a phase boundary.
+    if rule_changed_history {
+        return Err(SimulationError::InvariantViolation {
+            reason: "rule supplied an action history patch",
+        });
     }
+    let patch = match history {
+        HistoryEffect::Record => StatePatch::AppendRecord {
+            index: state.action_history().len(),
+            record: ActionRecord::new(ordinal, command.actor().clone(), command.action().clone()),
+        },
+        HistoryEffect::Clear => StatePatch::ActionHistory(Change {
+            before: state.action_history().to_vec(),
+            after: Vec::new(),
+        }),
+    };
+    delta.patches.push(patch);
     Ok(delta)
 }
 
@@ -1678,6 +1688,90 @@ mod action_tests {
     }
 
     #[test]
+    fn handlers_cannot_override_either_history_policy() {
+        let state = bootstrapped();
+        let cmd = command(&state, FactionId(1), GameAction::EndTurn);
+        for patch in [
+            StatePatch::ActionHistory(Change {
+                before: state.action_history().to_vec(),
+                after: Vec::new(),
+            }),
+            StatePatch::AppendRecord {
+                index: state.action_history().len(),
+                record: state.action_history()[0].clone(),
+            },
+        ] {
+            for effect in [HistoryEffect::Clear, HistoryEffect::Record] {
+                let delta = StateDelta {
+                    before_revision: state.revision(),
+                    after_revision: state.revision() + 1,
+                    patches: vec![patch.clone()],
+                };
+                assert!(matches!(
+                    finalize_history_and_ordinal(&state, &cmd, delta, effect),
+                    Err(SimulationError::InvariantViolation { .. })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn phase_boundary_rejects_ordinal_overflow_before_commit() {
+        let mut state = bootstrapped();
+        state.turn.action_ordinal = u64::MAX;
+        let original = state.clone();
+        let result = run(
+            &mut state,
+            FactionId(1),
+            GameAction::EndTurn,
+            &LegacyRulesUnderReconstruction,
+        );
+        assert_eq!(
+            result,
+            Err(SimulationError::InvariantViolation {
+                reason: "action ordinal overflow",
+            })
+        );
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn undo_boundary_then_record_restores_history_and_rng_in_order() {
+        let mut state = bootstrapped();
+        let original = state.clone();
+        let record = run(
+            &mut state,
+            FactionId(1),
+            GameAction::Surrender,
+            &RecordAndRng,
+        )
+        .unwrap();
+        let recorded = state.clone();
+        let boundary = run(
+            &mut state,
+            FactionId(1),
+            GameAction::EndTurn,
+            &LegacyRulesUnderReconstruction,
+        )
+        .unwrap();
+        assert!(state.action_history().is_empty());
+        assert_eq!(
+            state.turn().action_ordinal,
+            recorded.turn().action_ordinal + 1
+        );
+        let advanced = state.clone();
+        assert!(matches!(
+            crate::transition::undo_delta(&mut state, record.delta()),
+            Err(SimulationError::StaleCommand { .. })
+        ));
+        assert_eq!(state, advanced);
+        crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
+        assert_eq!(state, recorded);
+        crate::transition::undo_delta(&mut state, record.delta()).unwrap();
+        assert_eq!(state, original);
+    }
+
+    #[test]
     fn end_turn_advances_phase_clears_history_and_keeps_the_ordinal() {
         let mut state = bootstrapped();
         let original = state.clone();
@@ -1735,6 +1829,91 @@ mod action_tests {
         );
         assert_eq!(rejected, Err(SimulationError::InvalidPhase));
         assert_eq!(state, completed);
+    }
+
+    #[test]
+    fn inconsistent_scheduler_rejects_even_the_cached_actor_without_mutation() {
+        for invalid in 0..5 {
+            let mut state = bootstrapped();
+            match invalid {
+                0 => state.turn.phase_index = usize::MAX,
+                1 => state.turn.active_faction = FactionId(2),
+                2 => {
+                    state.factions.remove(&FactionId(1));
+                }
+                3 => state.turn.turn = 0,
+                _ => state.turn.turn = state.num_turns() + 1,
+            }
+            let original = state.clone();
+            let actor = state.turn().active_faction;
+            assert!(matches!(
+                run(
+                    &mut state,
+                    actor,
+                    GameAction::EndTurn,
+                    &LegacyRulesUnderReconstruction
+                ),
+                Err(SimulationError::InvariantViolation { .. })
+            ));
+            assert_eq!(state, original);
+        }
+    }
+
+    #[test]
+    fn missing_incoming_faction_cannot_clear_outgoing_history() {
+        let mut state = bootstrapped();
+        state.factions.remove(&FactionId(2));
+        let original = state.clone();
+        assert!(matches!(
+            run(
+                &mut state,
+                FactionId(1),
+                GameAction::EndTurn,
+                &LegacyRulesUnderReconstruction
+            ),
+            Err(SimulationError::InvariantViolation { .. })
+        ));
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn handoff_revokes_outgoing_seat_and_undo_restores_it() {
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        scenario.turn_sequence.reverse();
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        let original = state.clone();
+        let rules = LegacyRulesUnderReconstruction;
+        let outgoing = FactionId(2);
+        let incoming = FactionId(1);
+        let end = run(&mut state, outgoing, GameAction::EndTurn, &rules).unwrap();
+        let waiting = state.clone();
+        assert_eq!(state.turn().active_faction, incoming);
+        for (actor, action, error) in [
+            (
+                outgoing,
+                GameAction::StartTurn { complete: false },
+                SimulationError::PermissionDenied,
+            ),
+            (
+                incoming,
+                GameAction::StartTurn { complete: true },
+                SimulationError::PermissionDenied,
+            ),
+            (incoming, GameAction::EndTurn, SimulationError::InvalidPhase),
+        ] {
+            assert_eq!(run(&mut state, actor, action, &rules), Err(error));
+            assert_eq!(state, waiting);
+        }
+        crate::transition::undo_delta(&mut state, end.delta()).unwrap();
+        assert_eq!(state, original);
+        assert_eq!(
+            run(&mut state, incoming, GameAction::EndTurn, &rules),
+            Err(SimulationError::PermissionDenied)
+        );
+        assert_eq!(state, original);
+        let replayed = run(&mut state, outgoing, GameAction::EndTurn, &rules).unwrap();
+        assert_eq!(replayed.delta(), end.delta());
+        assert_eq!(state, waiting);
     }
 
     #[test]
@@ -1925,6 +2104,200 @@ mod action_tests {
     }
 
     #[test]
+    fn first_phase_handoff_respects_independent_deployment_flags() {
+        use PhaseKind::{AwaitingTurnStart, Deployment, Playing};
+        let rules = LegacyRulesUnderReconstruction;
+        for (first, second, next_index, next_kind) in [
+            (false, false, 1, AwaitingTurnStart),
+            (false, true, 1, Deployment),
+            (true, false, 0, AwaitingTurnStart),
+            (true, true, 1, Deployment),
+        ] {
+            let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+            scenario.turn_sequence.reverse();
+            let seats = &scenario.turn_sequence;
+            scenario.deployment_enabled.insert(seats[0], first);
+            scenario.deployment_enabled.insert(seats[1], second);
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            let original = state.clone();
+            assert_eq!(
+                state.turn().phase_kind,
+                if first { Deployment } else { Playing }
+            );
+            let action = if first {
+                GameAction::DeploymentEnd
+            } else {
+                GameAction::EndTurn
+            };
+            let boundary = run(&mut state, seats[0], action, &rules).unwrap();
+            assert_eq!(state.turn().phase_index, next_index);
+            assert_eq!(state.turn().active_faction, seats[next_index]);
+            assert_eq!(state.turn().phase_kind, next_kind);
+            assert_eq!(state.factions()[&seats[0]].deployed, first);
+            assert!(!state.factions()[&seats[1]].deployed);
+            assert!(state.action_history().is_empty());
+            if second {
+                let deploying = state.clone();
+                assert_eq!(
+                    run(
+                        &mut state,
+                        seats[1],
+                        GameAction::StartTurn { complete: false },
+                        &rules
+                    ),
+                    Err(SimulationError::InvalidPhase)
+                );
+                assert_eq!(state, deploying);
+                let finish = run(&mut state, seats[1], GameAction::DeploymentEnd, &rules).unwrap();
+                assert!(state.factions()[&seats[1]].deployed);
+                assert_eq!(state.turn().active_faction, seats[0]);
+                assert_eq!(state.turn().phase_kind, AwaitingTurnStart);
+                assert_eq!(state.turn().turn, 1);
+                crate::transition::undo_delta(&mut state, finish.delta()).unwrap();
+                assert_eq!(state, deploying);
+            }
+            crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
+            assert_eq!(state, original);
+        }
+    }
+
+    #[test]
+    fn entering_deployment_resets_both_sides_and_undo_restores_unit_data() {
+        use uoc_domain::UnitId;
+        for first in [false, true] {
+            let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+            scenario.deployment_enabled.insert(FactionId(1), first);
+            scenario.deployment_enabled.insert(FactionId(2), true);
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            for unit in state.units.values_mut() {
+                unit.action_points = 1;
+                unit.move_points = 4;
+                unit.hidden_defense = false;
+            }
+            let suppressed = state.units.get_mut(&UnitId(2)).unwrap();
+            suppressed.active_steps = 0;
+            suppressed.suppressed_steps = 1;
+            suppressed.ap_start_turn = false;
+            let before = state.clone();
+            let action = if first {
+                GameAction::DeploymentEnd
+            } else {
+                GameAction::EndTurn
+            };
+            let transition = run(
+                &mut state,
+                FactionId(1),
+                action,
+                &LegacyRulesUnderReconstruction,
+            )
+            .unwrap();
+            assert_eq!(state.turn().phase_kind, PhaseKind::Deployment);
+            for unit in state.units().values() {
+                let mut expected = before.units()[&unit.id].clone();
+                expected.action_points = 0;
+                expected.move_points = 0;
+                expected.hidden_defense = true;
+                assert_eq!(unit, &expected);
+            }
+            crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn deployment_handoff_refreshes_only_incoming_hubs_and_intel() {
+        use uoc_domain::{SupplyHubId, SupplySourceId};
+        use uoc_scenario::{
+            InitialSupplyHub,
+            supply_sources::{InitialSupplySource, SourceKind},
+        };
+        let outgoing = FactionId(1);
+        let incoming = FactionId(2);
+        let id = SupplyHubId(1);
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        scenario.deployment_enabled.insert(incoming, true);
+        scenario.initial_supply_hubs = Some(vec![InitialSupplyHub {
+            id,
+            faction: incoming,
+            at: HexId(3),
+            trucks: 1,
+            value: 100,
+        }]);
+        let direct = (
+            SupplySourceId(1),
+            InitialSupplySource {
+                at: HexId(3),
+                faction: incoming,
+                kind: SourceKind::Truck,
+                value: 100,
+            },
+        );
+        for (sources, expected) in [
+            (Some(vec![direct]), Some(true)),
+            (Some(vec![]), Some(false)),
+            (None, None),
+        ] {
+            scenario.initial_supply_sources = sources;
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            state.supply_hubs.get_mut(&id).unwrap().in_supply = Some(expected != Some(true));
+            for side in [outgoing, incoming] {
+                state
+                    .visibility
+                    .intel_positions
+                    .insert(side, [HexId(2)].into());
+                state
+                    .visibility
+                    .intel_markers
+                    .insert(side, [HexId(1)].into());
+            }
+            let before = state.clone();
+            let transition = run(
+                &mut state,
+                outgoing,
+                GameAction::EndTurn,
+                &LegacyRulesUnderReconstruction,
+            )
+            .unwrap();
+            assert_eq!(state.supply_hubs()[&id].in_supply, expected);
+            let mut visibility = before.visibility.clone();
+            visibility
+                .intel_positions
+                .get_mut(&incoming)
+                .unwrap()
+                .clear();
+            visibility.intel_markers.get_mut(&incoming).unwrap().clear();
+            assert_eq!(state.visibility, visibility);
+            assert!(
+                transition
+                    .events()
+                    .contains(&DomainEvent::VisibilityChanged { faction: incoming })
+            );
+            crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn completed_deployment_does_not_reopen_on_later_handoffs() {
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        scenario.deployment_enabled.insert(FactionId(2), true);
+        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        state.factions.get_mut(&FactionId(2)).unwrap().deployed = true;
+        let before = state.clone();
+        let boundary = run(
+            &mut state,
+            FactionId(1),
+            GameAction::EndTurn,
+            &LegacyRulesUnderReconstruction,
+        )
+        .unwrap();
+        assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
+        assert_eq!(state.turn().active_faction, FactionId(2));
+        crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn deployment_end_marks_deployment_and_moves_through_phases() {
         let mut scenario = uoc_scenario::fixtures::synthetic_duel();
         scenario.deployment_enabled.insert(FactionId(1), true);
@@ -1950,14 +2323,15 @@ mod action_tests {
         crate::transition::undo_delta(&mut state, first.delta()).unwrap();
         assert_eq!(state, original);
 
-        run(
+        let replayed = run(
             &mut state,
             FactionId(1),
             GameAction::DeploymentEnd,
             &LegacyRulesUnderReconstruction,
         )
         .unwrap();
-        run(
+        let between = state.clone();
+        let second = run(
             &mut state,
             FactionId(2),
             GameAction::DeploymentEnd,
@@ -1970,6 +2344,10 @@ mod action_tests {
         assert_eq!(state.turn().active_faction, FactionId(1));
         assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
         assert_eq!(state.turn().action_ordinal, 3);
+        crate::transition::undo_delta(&mut state, second.delta()).unwrap();
+        assert_eq!(state, between);
+        crate::transition::undo_delta(&mut state, replayed.delta()).unwrap();
+        assert_eq!(state, original);
     }
 
     #[test]

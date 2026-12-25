@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Scenario documents, variants and initial conditions (not runtime game state).
+pub mod campaign_route;
 pub mod error;
 pub mod feature_locations;
 pub mod fixtures;
@@ -103,6 +104,30 @@ pub struct ScenarioParameters {
 }
 
 impl ScenarioDefinition {
+    // Mirror load_battle's placement checks for both direct construction and
+    // proposed control changes. An HQ without a placement needs no map cell.
+    fn validate_placements(
+        &self,
+        playable: &BTreeSet<HexId>,
+    ) -> Result<(), ScenarioValidationError> {
+        for hq in &self.initial_hqs {
+            if let Some(at) = hq.at
+                && !playable.contains(&at)
+            {
+                return Err(ScenarioValidationError::UnplayableHqHex(hq.id, at));
+            }
+        }
+        for unit in &self.initial_units {
+            if !playable.contains(&unit.at) {
+                return Err(ScenarioValidationError::UnplayableUnitHex(
+                    unit.legacy_id,
+                    unit.at,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Structural validation only: every referenced hex, faction and unit id must
     /// resolve, and the definition must describe at least one playable turn.
     /// Terrain meaning, deployment legality, supply and combat rules are NOT checked.
@@ -131,9 +156,14 @@ impl ScenarioDefinition {
                 return Err(ScenarioValidationError::UnknownPlayableHex(*hex));
             }
         }
-        for hex in self.initial_ownership.keys() {
+        for (hex, owner) in &self.initial_ownership {
             if !self.map.has_hex(*hex) {
                 return Err(ScenarioValidationError::UnknownOwnedHex(*hex));
+            }
+            if let Some(faction) = owner
+                && !factions.contains(faction)
+            {
+                return Err(ScenarioValidationError::UnknownFaction(*faction));
             }
         }
         for (faction, hexes) in &self.initial_fow {
@@ -231,13 +261,13 @@ impl ScenarioDefinition {
                 return Err(ScenarioValidationError::UnknownSupplyHubHex(hub.id, hub.at));
             }
         }
-        let mut hq_ids = BTreeSet::new();
+        let mut hq_factions = BTreeMap::new();
         for hq in &self.initial_hqs {
             if !factions.contains(&hq.faction) {
                 return Err(ScenarioValidationError::UnknownFaction(hq.faction));
             }
             if hq.id.0 == 0
-                || !hq_ids.insert(hq.id)
+                || hq_factions.insert(hq.id, hq.faction).is_some()
                 || hq.at.is_some_and(|at| !self.map.has_hex(at))
                 || hq.supply > 3
                 || !(0..=hq.max_cp).contains(&hq.cp)
@@ -246,7 +276,11 @@ impl ScenarioDefinition {
             }
         }
         let mut unit_ids = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
         for unit in &self.initial_units {
+            if unit.legacy_id.0 == 0 {
+                return Err(ScenarioValidationError::InvalidUnitId);
+            }
             if !unit_ids.insert(unit.legacy_id) {
                 return Err(ScenarioValidationError::DuplicateUnit(unit.legacy_id));
             }
@@ -256,13 +290,23 @@ impl ScenarioDefinition {
             if !factions.contains(&unit.faction) {
                 return Err(ScenarioValidationError::UnknownFaction(unit.faction));
             }
+            // Match the roster checks in scenario_rasters/battle.rs for direct callers.
+            if let Some(hq) = unit.hq
+                && hq_factions.get(&hq) != Some(&unit.faction)
+            {
+                return Err(ScenarioValidationError::InvalidUnitHq(unit.legacy_id, hq));
+            }
             if !self.map.has_hex(unit.at) {
                 return Err(ScenarioValidationError::UnknownUnitHex(
                     unit.legacy_id,
                     unit.at,
                 ));
             }
+            if !occupied.insert(unit.at) {
+                return Err(ScenarioValidationError::DuplicateUnitHex(unit.at));
+            }
         }
+        self.validate_placements(&self.playable_hexes)?;
         if self.balance.base_num_turns == 0 {
             return Err(ScenarioValidationError::ZeroBaseNumTurns);
         }
@@ -338,6 +382,78 @@ mod validation_tests {
                 ..ScenarioParameters::default()
             },
         }
+    }
+
+    #[test]
+    fn ownership_accepts_unowned_cells_and_both_turn_factions_only() {
+        let mut scenario = valid();
+        for owner in [None, Some(FactionId(2))] {
+            scenario.initial_ownership.insert(HexId(2), owner);
+            assert_eq!(scenario.validate(), Ok(()));
+        }
+        scenario
+            .initial_ownership
+            .insert(HexId(2), Some(FactionId(9)));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnknownFaction(FactionId(9)))
+        );
+    }
+
+    #[test]
+    fn starting_units_need_positive_ids_and_distinct_playable_cells() {
+        let mut scenario = valid();
+        let mut other = scenario.initial_units[0].clone();
+        other.legacy_id = UnitId(0);
+        other.faction = FactionId(2);
+        scenario.initial_units.push(other);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidUnitId)
+        );
+        scenario.initial_units[1].legacy_id = UnitId(2);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::DuplicateUnitHex(HexId(1)))
+        );
+        scenario.initial_units[1].at = HexId(2);
+        assert_eq!(scenario.validate(), Ok(()));
+        scenario.playable_hexes.remove(&HexId(2));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnplayableUnitHex(
+                UnitId(2),
+                HexId(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn assigned_hq_must_exist_and_belong_to_the_unit_faction() {
+        let mut scenario = valid();
+        let id = uoc_domain::HqId(7);
+        scenario.initial_units[0].hq = Some(id);
+        let invalid = ScenarioValidationError::InvalidUnitHq(UnitId(1), id);
+        assert_eq!(scenario.validate(), Err(invalid.clone()));
+        scenario.initial_hqs.push(InitialHq {
+            id,
+            faction: FactionId(2),
+            at: None,
+            supply: 0,
+            max_cp: 0,
+            cp: 0,
+            motor_pool_branch: None,
+            motor_pool_flag: false,
+        });
+        assert_eq!(scenario.validate(), Err(invalid));
+        scenario.initial_hqs[0].faction = FactionId(1);
+        assert_eq!(scenario.validate(), Ok(()));
+        scenario.initial_hqs[0].at = Some(HexId(2));
+        scenario.playable_hexes.remove(&HexId(2));
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::UnplayableHqHex(id, HexId(2)))
+        );
     }
 
     #[test]

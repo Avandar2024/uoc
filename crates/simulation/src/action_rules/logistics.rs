@@ -34,7 +34,7 @@ fn check_truck_site(state: &GameState, hex: HexId) -> Result<bool, RuleRejection
 // or port source contributes its own hex to _road_connections (router_supply.py:
 // 151,173–183). This is sufficient for an existing hub, not a test for *all*
 // connected positions; in particular, air and ship sources don't prove one.
-fn hub_has_direct_source(state: &GameState, hub: &crate::SupplyHubState) -> bool {
+pub(super) fn hub_has_direct_source(state: &GameState, hub: &crate::SupplyHubState) -> bool {
     use uoc_scenario::supply_sources::SourceKind;
     state.supply_sources_complete()
         && state

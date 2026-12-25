@@ -5,9 +5,8 @@
 //! repository. Restoring always re-enters Simulation validation; decoded bytes are NEVER
 //! treated as an authoritative GameState by this crate.
 //!
-//! Storage schemas and format metadata exist. **Gameplay state codecs, action codecs,
-//! transactional append and replay are deliberately unimplemented** until game rules
-//! and stable wire tags have been verified against the original game.
+//! Journal v1 and snapshot compression are available. Full save/restore
+//! remains disabled until Simulation registers its sealed checkpoint schema.
 
 pub mod codec;
 pub mod error;

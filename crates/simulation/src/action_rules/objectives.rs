@@ -45,6 +45,12 @@ fn grant(
     events: &mut Vec<DomainEvent>,
 ) -> Result<(), Error> {
     match reward {
+        // Achievement is reversible with the goal. Export only after completion.
+        Reward::Token { token } => {
+            if token.is_empty() {
+                return Err(Error::InvalidPatch("empty objective token"));
+            }
+        }
         Reward::Prestige { prestige } => {
             let amount = i64::from(*prestige);
             let total = resources.objective_prestige.entry(side).or_default();

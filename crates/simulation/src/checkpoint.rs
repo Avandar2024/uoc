@@ -31,3 +31,33 @@ impl CommittedCheckpoint {
         &self.bytes
     }
 }
+
+/// Revision-zero anchor for deterministic replay. Only the trusted save
+/// boundary may consume these fields. This is never a live state constructor.
+pub struct ReplayOrigin<'a>(&'a crate::GameState);
+impl<'a> ReplayOrigin<'a> {
+    pub(crate) fn new(state: &'a crate::GameState) -> Result<Self, crate::SimulationError> {
+        if state.revision() != 0 || !state.action_history().is_empty() {
+            return Err(crate::SimulationError::InvalidPhase);
+        }
+        Ok(Self(state))
+    }
+    pub fn rng(&self) -> &crate::DeterministicRandomState {
+        self.0.rng()
+    }
+    pub fn turn(&self) -> &crate::TurnState {
+        self.0.turn()
+    }
+    pub fn seats(&self) -> &[uoc_domain::FactionId] {
+        self.0.turn_sequence()
+    }
+    pub fn fog(
+        &self,
+    ) -> [&std::collections::BTreeMap<
+        uoc_domain::FactionId,
+        std::collections::BTreeSet<uoc_domain::HexId>,
+    >; 3] {
+        let fog = self.0.visibility();
+        [&fog.hidden_hexes, &fog.intel_markers, &fog.intel_positions]
+    }
+}

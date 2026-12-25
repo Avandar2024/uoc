@@ -431,6 +431,24 @@ mod tests {
         let objects = layers.load_initial_objects(&table).unwrap();
         assert!(!objects.permanent_bridges.is_empty());
         assert_eq!(objects.destroyed_bridges.len(), 1);
+        let map = layers.battle_map(&table, &objects).unwrap();
+        for edge in &objects.destroyed_bridges {
+            assert_eq!(map.edges()[edge].bridge_kind.as_deref(), Some("permanent"));
+        }
+        for (edge, features) in map.edges() {
+            assert_eq!(
+                features.vectors,
+                Some(layers.vectors.edge(edge.high, edge.low).unwrap())
+            );
+            assert_eq!(
+                features.beach,
+                layers.vectors.beach_between(edge.high, edge.low).unwrap()
+            );
+            assert_eq!(
+                features.bridge_kind.is_some(),
+                objects.permanent_bridges.contains(edge)
+            );
+        }
         assert!(
             objects
                 .destroyed_bridges
@@ -525,6 +543,8 @@ mod tests {
         assert!(objects.cities.is_subset(&layers.control.playable_hexes));
         assert!(!in_build);
         assert!(!objects.permanent_bridges.contains(&edge));
+        let map = layers.battle_map(&table, &objects).unwrap();
+        assert_eq!(map.edges()[&edge].bridge_kind, None);
     }
 
     #[test]

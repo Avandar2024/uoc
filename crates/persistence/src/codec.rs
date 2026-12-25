@@ -1,4 +1,4 @@
-//! Codec contracts. CBOR + zstd is selected, but gameplay wire mapping is intentionally TODO.
+//! Journal mappings and bounded compression of sealed authority payloads.
 //! Do not serialize GameState directly: its layout is internal and version-unstable.
 use crate::integrity::Digest;
 use crate::model::{EncodedJournalEntry, EncodedSnapshot};
@@ -37,7 +37,7 @@ pub trait SnapshotCodec: Send + Sync {
 }
 
 pub trait JournalCodec: Send + Sync {
-    /// Must use explicit stable tags for all 63 GameAction variants. Never rely on enum indices.
+    /// Explicit action tags only. Unresolved debug payloads are rejected.
     fn encode_transition(
         &self,
         transition: &Transition,
@@ -59,29 +59,8 @@ impl Default for CborZstdSnapshotCodec {
         }
     }
 }
-impl SnapshotCodec for CborZstdSnapshotCodec {
-    fn encode(&self, _checkpoint: &CommittedCheckpoint) -> PersistenceResult<EncodedSnapshot> {
-        Err(PersistenceError::NotImplemented(
-            "versioned GameState CBOR mapping and bounded zstd encoding",
-        ))
-    }
-    fn decode(&self, _snapshot: &EncodedSnapshot) -> PersistenceResult<RestoreImage> {
-        Err(PersistenceError::NotImplemented(
-            "bounded decompression, digest check, schema validation",
-        ))
-    }
-}
+mod snapshot;
 
 #[derive(Clone, Debug, Default)]
 pub struct CborActionCodec;
-impl JournalCodec for CborActionCodec {
-    fn encode_transition(
-        &self,
-        _transition: &Transition,
-        _previous_digest: Digest,
-    ) -> PersistenceResult<EncodedJournalEntry> {
-        Err(PersistenceError::NotImplemented(
-            "stable tagged GameAction / ActionActor serialization",
-        ))
-    }
-}
+mod journal;

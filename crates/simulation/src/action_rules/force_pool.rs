@@ -10,6 +10,31 @@ use crate::{
 use std::{num::NonZeroU32, sync::Arc};
 use uoc_domain::*;
 
+/// HQ.apply_supply calls ForcePool.move(-1) only in supply range
+/// (entities/hq.py:238-242, force_pool.py:472-474). Preserve row order
+/// when the delay-one stock joins rows already available at delay zero.
+pub(super) fn advance_supplied(resources: &mut crate::BattleResources, id: HqId) -> bool {
+    let Some(inputs) = resources.orders.inputs.as_mut() else {
+        return false;
+    };
+    if !inputs
+        .pools
+        .get(&id)
+        .is_some_and(|pool| pool.keys().any(|&delay| delay > 0))
+    {
+        return false;
+    }
+    let Some(pool) = Arc::make_mut(inputs).pools.get_mut(&id) else {
+        return false;
+    };
+    for (delay, rows) in std::mem::take(pool) {
+        pool.entry(delay.saturating_sub(1))
+            .or_default()
+            .extend(rows);
+    }
+    true
+}
+
 pub(super) fn exchange(
     s: &GameState,
     c: &IssuedCommand,
@@ -191,4 +216,82 @@ pub(super) fn exchange(
         after: resources,
     }));
     super::propose_patches(s, patches, events)
+}
+
+#[cfg(test)]
+mod delay_tests {
+    use super::*;
+    use crate::transition::{StateDelta, apply_delta, undo_delta};
+
+    fn row(name: &str) -> StoreOffer {
+        StoreOffer {
+            item: StoreItem::Step,
+            nationality: NationalityCode(name.into()),
+            quantity: NonZeroU32::MIN,
+            price: 0,
+        }
+    }
+
+    #[test]
+    fn supplied_pool_advances_once_and_undo_preserves_prior_rewards() {
+        let mut state =
+            crate::bootstrap::state_from_scenario(&uoc_scenario::fixtures::synthetic_duel())
+                .unwrap();
+        let hq = HqId(1);
+        let other = HqId(2);
+        let mut orders = crate::OrderInputs::default();
+        orders.pools.insert(
+            hq,
+            [
+                (0, vec![row("ready")]),
+                (1, vec![row("a"), row("b")]),
+                (2, vec![row("later")]),
+            ]
+            .into(),
+        );
+        orders.pools.insert(other, [(1, vec![row("other")])].into());
+        state.battle_resources.orders.inputs = Some(Arc::new(orders));
+        let original = state.clone();
+        let mut rewarded = state.battle_resources.clone();
+        rewarded.command_bonus.insert(FactionId(1), 1);
+        let mut advanced = rewarded.clone();
+        assert!(advance_supplied(&mut advanced, hq));
+        let delta = StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                Patch::BattleResources(Change {
+                    before: state.battle_resources.clone(),
+                    after: rewarded.clone(),
+                }),
+                Patch::BattleResources(Change {
+                    before: rewarded,
+                    after: advanced,
+                }),
+            ],
+        };
+        apply_delta(&mut state, &delta).unwrap();
+        let pools = &state.battle_resources.orders.inputs.as_ref().unwrap().pools;
+        assert_eq!(pools[&hq][&0], vec![row("ready"), row("a"), row("b")]);
+        assert_eq!(pools[&hq][&1], vec![row("later")]);
+        assert!(!pools[&hq].contains_key(&2));
+        assert_eq!(pools[&other][&1], vec![row("other")]);
+        assert_eq!(state.battle_resources.command_bonus[&FactionId(1)], 1);
+        undo_delta(&mut state, &delta).unwrap();
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn absent_and_ready_only_pools_are_unchanged() {
+        let mut resources = crate::BattleResources::default();
+        let id = HqId(1);
+        assert!(!advance_supplied(&mut resources, id));
+        let mut orders = crate::OrderInputs::default();
+        orders.pools.insert(id, [(0, vec![row("ready")])].into());
+        resources.orders.inputs = Some(Arc::new(orders));
+        let before = resources.clone();
+        assert!(!advance_supplied(&mut resources, HqId(2)));
+        assert!(!advance_supplied(&mut resources, id));
+        assert_eq!(resources, before);
+    }
 }

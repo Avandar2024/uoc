@@ -151,6 +151,14 @@ pub struct Transition {
     pub(crate) events: Vec<DomainEvent>,
 }
 impl Transition {
+    /// Ordered stream changes for trusted journal verification only.
+    pub fn rng_changes(&self) -> impl Iterator<Item = (&DeterministicRandomState, &DeterministicRandomState)> {
+        self.delta.patches.iter().filter_map(|patch| match patch {
+            StatePatch::Rng(change) => Some((&change.before, &change.after)),
+            _ => None,
+        })
+    }
+
     pub fn command(&self) -> &crate::session::IssuedCommand {
         &self.command
     }

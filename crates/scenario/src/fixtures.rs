@@ -24,7 +24,7 @@ fn feature(river: Option<&str>, traffic: Option<&str>) -> EdgeFeatures {
     EdgeFeatures {
         river_kind: river.map(str::to_owned),
         traffic_kind: traffic.map(str::to_owned),
-        bridge_kind: None,
+        ..Default::default()
     }
 }
 
