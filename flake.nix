@@ -89,6 +89,7 @@
           packages = with pkgs; [
             toolchain
             clang
+            rustPlatform.bindgenHook
             wild
             pkg-config
             (writeShellScriptBin "cargo-cn" ''

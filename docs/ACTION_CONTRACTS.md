@@ -287,10 +287,10 @@ to the opt-in battle model.
   uses within total stock. Refresh defense orders, positional objective control,
   intel and sight. The regular command pipeline records one action and ordinal.
 - The initial playing phase uses the imported starting counters. Later phases
-  use StartTurn. Scenario variants, delayed reinforcements, objective deadlines
-  and rewards, save reconstruction and automatic weather changes remain outside
-  this entry point. The two commands remain in the inventory's partial category
-  pending execution of the acceptance fixtures.
+  use StartTurn. Scenario variants, delayed reinforcements, save reconstruction
+  and automatic weather changes remain outside this entry point. Timed goals
+  settle at phase end as described below. The two commands remain in the
+  inventory's partial category while legacy rule parity is unverified.
 
 ## Timed objectives and local opposition
 
@@ -305,6 +305,23 @@ The first faction belongs to the local player. The second uses the basic
 opponent. Type `goals` to see the active seat's timed objectives, locations,
 deadlines and status. Use `end` to pass control and `start` on your next
 phase. Use `surrender` to concede or `quit` to leave without scoring.
+The computer-opponent terminal displays the local player's objectives at
+completion. The hot-seat terminal displays both factions' objectives.
+
+The installed St. Vith scenario has eight rounds. This terminal smoke run
+passes every local phase and lets the opponent act through final scoring.
+
+```sh
+{ printf 'show\ngoals\nend\n'; for i in {2..8}; do printf 'start\nend\n'; done; } |
+  ./scripts/dev cargo run -p uoc-sim-cli --locked -- --vs-ai _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
+```
+
+Some referenced unit types omit `max_spec`. For the original battle entry
+point, their placed roster determines the capacity, with no spare slots.
+The legacy default is UNVERIFIED. St. Vith's supply dump list also includes
+campaign units 74 and 75, which have no starting placement. The importer
+loads flags for placed units and validates unplaced IDs against the campaign
+roster.
 
 St. Vith objectives.yml records take and take_hold, model.turns, model.hold,
 primary and player_faction. Its rewards include hq_upgrade, supply,

@@ -41,3 +41,19 @@ pub struct ActionOutcome {
 pub struct ViewAvailability {
     pub available: bool,
 }
+
+/// Read-only query scoped to the frame used to choose the unit and destination.
+#[derive(Message, Clone, Debug)]
+pub struct RouteRequest {
+    pub id: RequestId,
+    pub epoch: u64,
+    pub revision: u64,
+    pub unit: uoc_domain::UnitId,
+    pub destination: uoc_domain::HexId,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct RouteOutcome {
+    pub request: RouteRequest,
+    pub route: Result<Vec<uoc_domain::HexId>, UiRejectCode>,
+}

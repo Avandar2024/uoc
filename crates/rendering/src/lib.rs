@@ -8,6 +8,7 @@ pub mod error;
 pub mod layout;
 pub mod overlay;
 pub mod terrain;
+pub mod texture;
 pub mod visuals;
 pub use animation::{VisualCue, VisualCueQueue};
 use bevy::prelude::*;

@@ -11,6 +11,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum VectorRasterError {
+    #[error("invalid line control points: {0}")]
+    Line(ndarray_npy::ReadNpyError),
     #[error("vector archive is invalid: {0}")]
     Archive(#[from] ReadNpzError),
     #[error("invalid vector Parquet archive: {0}")]
@@ -297,4 +299,25 @@ mod tests {
                 && rail.sample(0, 0, 0).is_ok()
         );
     }
+}
+
+/// Installed line control points can have either f32 or f64 coordinates.
+/// Reject non-pairs and non-finite input before display conversion.
+pub fn display_line(bytes: &[u8]) -> Result<Vec<[f32; 2]>, VectorRasterError> {
+    use ndarray_npy::ReadNpyExt;
+    let points = match Array2::<f32>::read_npy(bytes) {
+        Ok(points) => points,
+        Err(ndarray_npy::ReadNpyError::WrongDescriptor(_)) => Array2::<f64>::read_npy(bytes)
+            .map_err(VectorRasterError::Line)?
+            .mapv(|x| x as f32),
+        Err(e) => return Err(VectorRasterError::Line(e)),
+    };
+    if points.ncols() != 2 || points.nrows() < 2 || !points.iter().all(|x| x.is_finite()) {
+        return Err(VectorRasterError::InvalidShape);
+    }
+    Ok(points
+        .rows()
+        .into_iter()
+        .map(|row| [row[0], row[1]])
+        .collect())
 }

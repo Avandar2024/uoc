@@ -3,7 +3,7 @@
 use crate::ProjectionError;
 use bevy::prelude::Resource;
 use std::collections::BTreeSet;
-use uoc_domain::{FactionId, HexId};
+use uoc_domain::{FactionId, HexId, UnitId};
 use uoc_observation::{ObservationUpdate, OrderedObservation, PlayerObservation};
 
 /// Read-only render-facing scope. Carries only fog-approved geometry metadata,
@@ -47,6 +47,16 @@ impl VisibleFrame {
             visible_hexes: observation.visible_hexes(),
         })
     }
+    /// Resolve an owned unit only when its position is visible in this frame.
+    pub fn visible_own_unit_hex(&self, unit: UnitId) -> Option<HexId> {
+        let view = self.current()?;
+        view.own_units()
+            .iter()
+            .find(|row| row.id == unit)?
+            .at
+            .filter(|hex| view.visible_hexes().contains(hex))
+    }
+
     /// Changes across clears and resynchronization, even for identical viewer/revision pairs.
     pub fn epoch(&self) -> u64 {
         self.epoch

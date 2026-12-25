@@ -1,6 +1,5 @@
 //! Visibility-scoped map overlay contracts (selection, routes, supply, fronts).
-//! There is no renderer implementation until map projection and overlay styles
-//! are confirmed. These APIs do NOT compute reachability or other game rules.
+//! Diagnostic outlines use approved cell centers only. Layers never compute rules.
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;

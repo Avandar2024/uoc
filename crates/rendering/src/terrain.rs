@@ -46,8 +46,10 @@ pub struct TerrainRenderManifest(pub TerrainChunkManifest);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerrainChunkView(pub TerrainChunkId);
 
-/// Mesh-building is deliberately separate from simulation and deferred until the
-/// map-to-world axis, legacy asset format and normals are verified.
+mod grid;
+pub use grid::GridTerrainMeshBuilder;
+
+/// Builds local geometry from approved display samples.
 pub trait TerrainMeshBuilder: Send + Sync {
     fn build(&self, heights: &HeightField) -> Result<Mesh, TerrainError>;
 }

@@ -5,6 +5,13 @@ use uoc_presentation::{
     InspectedObject, ProjectedObject, ViewDetails, VisibleFrame, VisibleHex, VisibleKey,
 };
 
+/// Optional local model metadata for a single viewer.
+#[derive(Resource)]
+pub struct OwnUnitLabels {
+    pub viewer: FactionId,
+    pub names: std::collections::BTreeMap<uoc_domain::UnitId, String>,
+}
+
 #[derive(Component)]
 pub(super) struct InspectorLabel;
 
@@ -17,12 +24,17 @@ pub(super) struct PickedObject {
 pub(super) fn pick_object(
     click: On<PointerClick>,
     objects: Query<&ProjectedObject>,
+    parents: Query<&ChildOf>,
     frame: Res<VisibleFrame>,
     mut picks: MessageWriter<PickedObject>,
 ) {
     if click.button == PointerButton::Primary
         && frame.scope().is_some()
-        && let Ok(object) = objects.get(click.entity)
+        && click.entity == click.original_event_target()
+        && let Ok(object) = objects.get(click.entity).or_else(|_| {
+            // A figure mesh is an immediate child of its projected parent.
+            objects.get(parents.get(click.entity)?.parent())
+        })
     {
         picks.write(PickedObject {
             key: object.0,
@@ -41,6 +53,7 @@ pub(super) struct Cursor {
 pub(super) fn inspect_objects(
     frame: Res<VisibleFrame>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    types: Option<Res<OwnUnitLabels>>,
     mut commands: Commands,
     objects: Query<(Entity, &ProjectedObject, &VisibleHex, &ViewDetails)>,
     marked: Query<Entity, With<InspectedObject>>,
@@ -120,6 +133,14 @@ pub(super) fn inspect_objects(
         index + 1,
         hex.0.0
     );
+    if let VisibleKey::OwnUnit(id) = object.0
+        && let Some(types) = types.as_ref()
+        && frame.viewer() == Some(types.viewer)
+        && let Some(name) = types.names.get(&id)
+    {
+        label.0.push('\n');
+        label.0.push_str(name);
+    }
     if let ViewDetails::OwnUnit {
         active_steps,
         suppressed_steps,

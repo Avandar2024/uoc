@@ -2,6 +2,8 @@
 //! The ONLY authoritative mutable state crate. There is no public state-mutation API.
 mod bootstrap;
 mod checkpoint;
+mod local_battle;
+pub use local_battle::{BoardTerrain, LocalBattle, LocalBattleError};
 pub mod error;
 mod observation;
 mod rules;

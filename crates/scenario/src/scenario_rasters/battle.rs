@@ -48,7 +48,7 @@ struct UnitType {
     #[serde(rename = "move")]
     allowance: u16,
     equipment: Option<String>,
-    max_spec: u16,
+    max_spec: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -291,12 +291,16 @@ impl ScenarioRasters {
             let ty = types.get(&tag).ok_or_else(|| invalid("missing unit type"))?;
             let at = cell(row.uv)?;
             let side = faction(&ty.faction)?;
+            // Omitted capacity certifies no spare slots for the original model.
+            let max_specialists = ty.max_spec.unwrap_or(
+                u16::try_from(row.specs.len()).map_err(|_| invalid("specialist roster overflow"))?,
+            );
             let hq = row.hq_id.filter(|id| *id != 0).map(HqId);
             if row.id == 0 || row.supply > 3 || row.xp > 399 || row.entr > 2
                 || (row.act_st == 0 && row.sup_st == 0) || !occupied.insert(at)
                 || map.land_sea(at) != Some(uoc_spatial::LandSea::Land)
                 || hq.is_some_and(|h| !hqs.iter().any(|x| x.id == h && x.faction == side))
-                || row.specs.len() > usize::from(ty.max_spec)
+                || row.specs.len() > usize::from(max_specialists)
             {
                 return Err(invalid("invalid unit counters, placement, HQ or roster capacity"));
             }
@@ -316,7 +320,7 @@ impl ScenarioRasters {
             });
             strengths.insert(unit, Strength {
                 active: row.act_st, suppressed: row.sup_st, supply: row.supply,
-                experience: row.xp, entrenchment: row.entr, movement: ty.allowance, max_specialists: ty.max_spec,
+                experience: row.xp, entrenchment: row.entr, movement: ty.allowance, max_specialists,
                 specialists: row.specs,
             });
         }
@@ -344,6 +348,16 @@ impl ScenarioRasters {
                 return Err(invalid("duplicate objective identity"));
             }
         }
+        // Scenario flags can refer to campaign units that have no starting placement.
+        let mut dumps = BTreeSet::new();
+        for raw in main.supply_dump_units {
+            let id = UnitId(raw);
+            if strengths.contains_key(&id) {
+                dumps.insert(id);
+            } else if !identities.contains_key(&raw) {
+                return Err(invalid("unknown supply dump unit"));
+            }
+        }
         let phase = self.load_phase_supply()?;
         let scenario = ScenarioDefinition {
             id, map_name: self.map_name.clone(), map, turn_sequence: self.turn_sequence.to_vec(),
@@ -367,7 +381,7 @@ impl ScenarioRasters {
         Ok(BattleDocument {
             scenario, strengths, ranges, terms, defenses, objectives, objective_rules,
             assets: self.turn_sequence.into_iter().zip(main.theater_assets).collect(),
-            dumps: main.supply_dump_units.into_iter().map(UnitId).collect(),
+            dumps,
         })
     }
 }

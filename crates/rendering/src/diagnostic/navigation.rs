@@ -33,6 +33,9 @@ impl MapCamera {
 }
 
 pub(super) fn navigate_camera(
+    frame: Option<Res<uoc_presentation::VisibleFrame>>,
+    layout: Option<Res<crate::RenderSpatialLayout>>,
+    mut fitted: Local<bool>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     scroll: Res<AccumulatedMouseScroll>,
@@ -48,8 +51,35 @@ pub(super) fn navigate_camera(
     );
     let lines = scroll.to_lines(&conversion).delta.y;
     let (mut camera, mut transform) = camera.into_inner();
+    if !*fitted || keys.just_pressed(KeyCode::Home) {
+        if let (Some(scope), Some(layout)) =
+            (frame.as_ref().and_then(|f| f.scope()), layout.as_ref())
+        {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = -min;
+            for at in scope
+                .visible_hexes()
+                .iter()
+                .filter_map(|id| layout.position(*id))
+            {
+                min = min.min(at);
+                max = max.max(at);
+            }
+            if min.is_finite() {
+                let span = max - min;
+                camera.focus = (min + max) * 0.5 + Vec3::Z * span.z * 0.1;
+                camera.height = ((span.z + 1.) * 0.94)
+                    .max((span.x + 1.) * 0.76)
+                    .clamp(3., 120.);
+                *fitted = true;
+                *transform = camera.transform();
+            }
+        }
+    }
     if keys.just_pressed(KeyCode::Home) {
-        *camera = MapCamera::default();
+        if !*fitted {
+            *camera = MapCamera::default();
+        }
     } else if keys.just_pressed(KeyCode::KeyF) {
         let Some(at) = super::inspected_position(&inspected) else {
             return;

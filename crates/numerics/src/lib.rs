@@ -13,6 +13,7 @@ pub mod dense;
 pub mod error;
 pub mod field;
 pub mod geometry;
+pub mod legacy_height;
 pub mod legacy_hex_geometry;
 mod parquet_members;
 pub use parquet_members::ParquetMemberError;

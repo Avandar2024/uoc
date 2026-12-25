@@ -102,6 +102,8 @@ pub(crate) fn attach_meshes(
 /// In those cases the renderer fails closed rather than showing stale coordinates.
 pub(crate) fn synchronize_poses(
     layout: Res<crate::RenderSpatialLayout>,
+    frame: Option<Res<uoc_presentation::VisibleFrame>>,
+    mut last_mask: Local<Option<u64>>,
     mut query: Query<
         (
             Ref<uoc_presentation::VisibleHex>,
@@ -112,9 +114,13 @@ pub(crate) fn synchronize_poses(
         With<ProjectedObject>,
     >,
 ) {
+    let mask = frame.as_ref().map(|f| f.mask_generation());
+    let refresh = *last_mask != mask;
+    *last_mask = mask;
     for (hex, mut pose, transform, visibility) in &mut query {
         // Late mesh binding and external component edits also require a sync.
-        if !layout.is_changed()
+        if !refresh
+            && !layout.is_changed()
             && !hex.is_changed()
             && !pose.is_changed()
             && !transform.as_ref().is_some_and(|t| t.is_changed())
@@ -131,7 +137,17 @@ pub(crate) fn synchronize_poses(
                     }
                 }
                 if let Some(mut visibility) = visibility {
-                    visibility.set_if_neq(Visibility::Visible);
+                    // An approved objective may have a known pose outside the
+                    // current ground mask. Keep its pose without drawing it.
+                    let visible = frame.as_ref().is_none_or(|f| {
+                        f.scope()
+                            .is_some_and(|s| s.visible_hexes().contains(&hex.0))
+                    });
+                    visibility.set_if_neq(if visible {
+                        Visibility::Visible
+                    } else {
+                        Visibility::Hidden
+                    });
                 }
             }
             None => {

@@ -20,6 +20,8 @@ pub enum TerrainRasterError {
     MissingOrDuplicateArray,
     #[error("terrain and undefined-mask dimensions do not match or are empty")]
     InvalidShape,
+    #[error("ground dimensions do not match the map")]
+    GroundShape,
     #[error("terrain array index is out of bounds")]
     OutOfBounds,
 }
@@ -28,6 +30,40 @@ pub enum TerrainRasterError {
 pub struct TerrainRaster {
     terrain: Array2<u8>,
     undefined: Array2<bool>,
+}
+
+/// Static ground material indices, independent of movement terrain codes.
+/// Source: tools/map/decompiled_vector_map_base.py, get_ground().
+pub struct GroundRaster(Array2<u8>);
+
+impl GroundRaster {
+    pub fn read_npz(
+        reader: impl Read + Seek,
+        size: [usize; 2],
+    ) -> Result<Self, TerrainRasterError> {
+        let mut archive = NpzReader::new(reader)?;
+        if archive
+            .names()?
+            .iter()
+            .filter(|n| n.as_str() == "ground")
+            .count()
+            != 1
+        {
+            return Err(TerrainRasterError::MissingOrDuplicateArray);
+        }
+        let data: Array2<u8> = archive.by_name("ground")?;
+        if data.is_empty() || data.shape() != size {
+            return Err(TerrainRasterError::GroundShape);
+        }
+        Ok(Self(data))
+    }
+
+    pub fn index_at(&self, u: usize, v: usize) -> Result<u8, TerrainRasterError> {
+        self.0
+            .get((u, v))
+            .copied()
+            .ok_or(TerrainRasterError::OutOfBounds)
+    }
 }
 
 impl TerrainRaster {

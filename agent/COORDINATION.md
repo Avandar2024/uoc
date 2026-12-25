@@ -202,3 +202,33 @@
 - **Codex（验收用例）** session/combat_tests.rs 已补写移动和双方阶段往返用例。均未执行。
 - **Codex（M7 与胜负）** 原创目标计时与战斗奖励、观察驱动的基础 CLI 对手。涉及 scenario、simulation、observation、planning、sim-cli 和契约。按要求不运行测试。
 - **Codex（目标与基础对手交接）** 接入 take/take_hold、阶段结算、本局奖励、投降方、终局结果及 --vs-ai。独立策略使用两个现有任务身份，按观察和真实提交反馈重新决策。原版计时、奖励和偏好均 UNVERIFIED。按用户要求未运行测试、静态检查或 Cargo。后续优先处理实际场景验收、奖励回滚及 AI 观察边界。
+- Codex（M9 渲染）负责 terrain 网格与 overlay 绘制，diagnostic.rs 仅追加系统，保留现有相机改动。
+- Codex（M9 渲染）补充 apps/game/src/preview.rs 已授权路径的诊断标记，不改操作逻辑。
+- Codex（M9 渲染交接）显式高度网格及诊断图层完成。quick 10/10、workspace check --locked、game/rendering fmt、St Vith 集成测试通过。全仓 fmt 存在其他包差异。待验证地图定位、GPU 遮罩及生产资产。
+- Codex（M9 六角地图）接入 local_battle、battle_preview、game main/preview/preview_board、rendering diagnostic 的静态海陆和 UV 布局，保留现有会话接口。
+- Codex（M9 六角地图交接）静态海陆、六角格、轮廓与拾取已接入。workspace check --locked、quick、St Vith、涉及包及 local_battle 格式检查通过。真实海拔和 GPU 画面待验证。
+- Codex（M9 地表）接入场景符号、预览共享材质与原创纹理。涉及 local_battle、battle_preview、game main/preview_board、rendering diagnostic、terrain_supply。
+- Codex（M9 地表）补充 visibility_bridge 的 St Vith 地形断言，simulation/runtime lib 仅导出 BoardTerrain，未改 terrain_supply。
+- Codex（M9 地表交接）十种共享原创纹理及地形分类已接入。quick 10/10、workspace check --locked、涉及包和 local_battle 格式、St Vith 森林/开阔地与移动集成通过。高度裁边、比例和 GPU 画面仍待验证。
+- Codex（M9 GPU）高度解码和地形网格、拾取、实机截图。涉及 numerics、local_battle、battle_preview、game、rendering 和依赖声明。
+- Codex（M9 GPU 验收）首轮发现边界外目标和标记穿插，追加 visuals.rs、diagnostic/navigation.rs 的可见范围约束与相机适配。
+- Codex（M9 GPU 交接）St. Vith 的 209 格接入 LOD0、三角面拾取与共享棋子。RTX 3060 Laptop Vulkan 检查 3 张 2270×1358 截图，见 generated-game-assets/st-vith-3d/。full 11/11、workspace check --locked、涉及包 fmt、installed_ 2/2 通过。其他地图缺失缓存、海面及帧时未验收。
+- Codex（M9 本地风格）核查 Ardennes 地表和地物，修改 numerics、game 地表与预览、场景雪景标记和渲染文档。
+- Codex（M9 冬景）追加 diagnostic.rs 共用标记材质调整，与冬景 GPU 对照。
+- Codex（M9 本地冬景交接）St. Vith 雪地、道路河流铁路、树木和建筑接入，原始资产保留安装目录。full 11/11、installed_ 3/3、workspace check --locked、相关 fmt 通过。RTX 3060 Vulkan 三视图在 generated-game-assets/st-vith-winter/。待验证其他地图、桥梁、兵种展示协议及材质混合。
+- Codex（兵种）核查初始友军身份与模型绑定，修改 local_battle、battle_preview、game 本地模型与投影，保留最小敌方接触协议。
+- Codex（兵种）追加 interface/src/{lib,inspector}.rs 显示当前观察者己方兵种名称，复用模型读取器和截图流程。
+- Codex（兵种交接）St. Vith 首阵营 17 支部队、4 类模型、HUD 名称与子模型拾取已接入。RTX 3060 Vulkan 三张截图见 generated-game-assets/figures-1。full 11/11、installed_ 4/4、workspace check --locked、game build、相关 fmt 通过。当前限初始己方，敌方接触保留通用标记，朝向、动画和增援待验证。
+- Codex（去底座）移除棋子，建立素材提供接口，调整 game figures、winter、main 及 rendering diagnostic/visuals 与测试。
+- Codex（去底座交接）已完成 FigureSource、BoardArt、贴地模型与旗帜回退。St. Vith RTX 3060 Vulkan 三图见 generated-game-assets/st-vith-models。full 11/11、installed_ 4/4、workspace check --locked、game build、相关 fmt 通过。其他包与固定朝向待验证，地物可遮挡模型。
+- Codex（M9 本地格式）接续去底座交接，调整 game/art、winter、main、rendering 纹理解码与依赖，接入 KTX2 和可选本地音频。
+- Codex（M9 本地格式交接）game 解析 KTX2、DDS 回退和可选 mpv 单文件音频，rendering 校验 RGBA mip，flake 增加 bindgenHook。static 9/9，cargo test --locked -p uoc-game -p uoc-rendering 28 项通过，local-game-assets installed_ 4/4，mpv 空输出解码两种格式通过。待做 GPU 目视、实机音频和法线材质。
+- Codex（M9 材质音频）接续本地格式，调整 game/art、figures、audio 和 rendering/texture，核对材质通道与播放控制。
+- Codex（M9 材质音频交接）友军模型绑定线性 ns_map，共享法线和高光句柄，Unix 增加 mpv 控制。static 9/9，Opus/WAV 空输出 IPC 实测通过。套接字单测受沙箱限制，改成内存写入测试。按用户要求停止验证，最终 Rust、GPU 和听感待确认。
+- Codex（M9 本地贴图入口）新增 scripts/game-local 和渲染文档用法，保持 scripts/dev 的全局默认值。
+- Codex（M9 本地贴图入口交接）scripts/game-local 固定仓库 local-game-assets，默认 St. Vith，可传 --battle。按要求未运行构建或测试，待目视确认。
+- Codex（M9 地表解耦）保留用户注释的 ground.rs，调整 winter、art、preview_board 和渲染说明，复用地形调色板。
+- Codex（M9 地表解耦交接）Winter 只挂接地物，地表沿用 BoardSurface 调色板，旧地表合成未启用，未改 ground.rs，按约定未编译测试。
+- Codex（M9 地表材质）按用户要求删除旧 winter/ground.rs，按独立 ground.npz、地表类型和天气提示加载。涉及 game、runtime/simulation 静态天气字段及文档。
+- Codex（M9 地表）追加 numerics/terrain_raster.rs 读取独立 ground 数组，沿用 ndarray-npy。
+- Codex（M9 地表交接）删除 winter/ground.rs。按 ground.npz 与 constants.yml 解析材质，runtime 传递初始天气标签，缺图回退调色板。只读确认 Ardennes ground 为 80×69 uint8 全 0，St. Vith 提示 snow。仅格式化新增地表模块及栅格文件，按用户要求未编译测试。下一步核对 UV、混合及线状图层。

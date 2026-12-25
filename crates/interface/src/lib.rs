@@ -7,6 +7,7 @@ mod inspector;
 use bevy::prelude::*;
 pub use error::*;
 pub use hud::{CommandHudPlugin, ReadOnlyHud};
+pub use inspector::OwnUnitLabels;
 use std::collections::VecDeque;
 use uoc_domain::{ActionIntent, GameAction};
 use uoc_presentation::{ActionOutcome, ActionRequest, BridgeStage, RequestId, VisibleFrame};

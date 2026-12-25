@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Keep model metadata, meshes and converted textures in the same installation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export UOC_SOURCE_ROOT="$PWD/local-game-assets"
+if [[ ! -d "$UOC_SOURCE_ROOT/_packages" ]]; then
+    echo "Missing local-game-assets/_packages" >&2
+    exit 1
+fi
+if (( $# == 0 )); then
+    set -- --battle _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
+fi
+exec ./scripts/dev cargo run --locked -p uoc-game -- "$@"

@@ -2,17 +2,19 @@
 //! ONLY trusted composition layer. No UI, AI or rendering crate can borrow `Authority`.
 #[cfg(feature = "ai-support")]
 mod ai_contract;
+mod battle_preview;
+pub use battle_preview::{BattlePreview, BattlePreviewError, BoardTerrain};
 pub mod error;
 #[cfg(feature = "save-support")]
 mod save_bridge;
 use bevy::prelude::*;
 pub use error::*;
 use std::sync::Mutex;
-use uoc_domain::{ActionIntent, FactionId};
+use uoc_domain::{ActionIntent, FactionId, HexId, UnitId};
 use uoc_observation::PlayerObservation;
 use uoc_presentation::{
-    ActionOutcome, ActionRequest, BridgeStage, CommandStatus, PresentationPlugin, UiRejectCode,
-    ViewAvailability, VisibleFrame,
+    ActionOutcome, ActionRequest, BridgeStage, CommandStatus, PresentationPlugin, RouteOutcome,
+    RouteRequest, UiRejectCode, ViewAvailability, VisibleFrame,
 };
 use uoc_simulation::{ObservationError, SimulationError, SimulationSession};
 
@@ -26,6 +28,14 @@ trait TrustedSimulationPort: Send + Sync {
         intent: ActionIntent,
     ) -> Result<u64, SimulationError>;
     fn observe_player(&self, faction: FactionId) -> Result<PlayerObservation, ObservationError>;
+    fn movement_route(
+        &self,
+        _faction: FactionId,
+        _unit: UnitId,
+        _destination: HexId,
+    ) -> Result<Option<Vec<HexId>>, SimulationError> {
+        Err(SimulationError::NotImplemented("movement_route"))
+    }
 }
 impl TrustedSimulationPort for SimulationSession {
     fn revision(&self) -> u64 {
@@ -42,6 +52,14 @@ impl TrustedSimulationPort for SimulationSession {
     }
     fn observe_player(&self, faction: FactionId) -> Result<PlayerObservation, ObservationError> {
         self.observe(faction)
+    }
+    fn movement_route(
+        &self,
+        faction: FactionId,
+        unit: UnitId,
+        destination: HexId,
+    ) -> Result<Option<Vec<HexId>>, SimulationError> {
+        SimulationSession::movement_route(self, faction, unit, destination)
     }
 }
 
@@ -185,6 +203,45 @@ fn publish_observation(
     }
 }
 
+fn preview_routes(
+    authority: Option<Res<Authority>>,
+    frame: Res<VisibleFrame>,
+    mut requests: MessageReader<RouteRequest>,
+    mut outcomes: MessageWriter<RouteOutcome>,
+) {
+    for request in requests.read() {
+        let route = (|| {
+            let authority = authority.as_ref().ok_or(UiRejectCode::NotInitialized)?;
+            let view = frame.scope().ok_or(UiRejectCode::VisibilityUnavailable)?;
+            if authority.published != Some((view.viewer(), view.revision(), frame.generation())) {
+                return Err(UiRejectCode::VisibilityUnavailable);
+            }
+            if request.epoch != frame.epoch() || request.revision != view.revision() {
+                return Err(UiRejectCode::StaleRevision);
+            }
+            let visible = view.visible_hexes();
+            if !visible.contains(&request.destination)
+                || frame.visible_own_unit_hex(request.unit).is_none()
+            {
+                return Err(UiRejectCode::InvalidAction);
+            }
+            let route = authority
+                .session
+                .movement_route(authority.local_faction, request.unit, request.destination)
+                .map_err(|error| public_error_code(&error))?
+                .ok_or(UiRejectCode::InvalidAction)?;
+            if route.iter().any(|at| !visible.contains(at)) {
+                return Err(UiRejectCode::VisibilityUnavailable);
+            }
+            Ok(route)
+        })();
+        outcomes.write(RouteOutcome {
+            request: request.clone(),
+            route,
+        });
+    }
+}
+
 impl Plugin for RuntimePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(PresentationPlugin);
@@ -199,7 +256,9 @@ impl Plugin for RuntimePlugin {
         app.add_systems(Update, commit_requests.in_set(BridgeStage::Commit))
             .add_systems(
                 Update,
-                publish_observation.in_set(BridgeStage::PublishObservation),
+                (publish_observation, preview_routes)
+                    .chain()
+                    .in_set(BridgeStage::PublishObservation),
             );
     }
 }

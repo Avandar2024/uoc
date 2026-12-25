@@ -439,3 +439,108 @@ fn turn_start_requires_incoming_seat_and_round_trips_both_sides() {
     }
     assert_eq!(s.state, initial);
 }
+
+#[test]
+fn final_phase_settles_goal_and_reward_in_one_reversible_transition() {
+    use uoc_scenario::scenario_rasters::battle::{Hold, ObjectiveRule, Reward};
+
+    let mut s = marching_session();
+    s.state.num_turns = 1;
+    let id = ObjectiveId(1);
+    let objective = s.state.objectives.get_mut(&id).unwrap();
+    objective.at = Some(FROM);
+    objective.player_faction = Some(F);
+    objective.controlling_faction = Some(F);
+    s.state.battle_resources.goals.insert(
+        id,
+        BattleGoal {
+            primary: true,
+            rule: ObjectiveRule {
+                deadline: 1,
+                hold: Hold::ThroughEnd,
+                reward: Some(Reward::HqUpgrade),
+            },
+            status: GoalStatus::Pending,
+        },
+    );
+
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    s.player_seat(F).submit(end).unwrap();
+    assert_eq!(
+        s.state.battle_resources.goals[&id].status,
+        GoalStatus::Holding { since: 1 }
+    );
+    assert!(!s.state.battle_resources.command_bonus.contains_key(&F));
+    let start = ActionIntent::new(s.revision(), GameAction::StartTurn { complete: false });
+    s.player_seat(E).submit(start).unwrap();
+
+    let goal = s.state.battle_resources.goals.get_mut(&id).unwrap();
+    goal.rule.reward = Some(Reward::Card {
+        card_type: "unsupported_fixture_card".into(),
+        unit_id: None,
+    });
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    let before_rejection = s.state.clone();
+    assert!(matches!(
+        s.player_seat(E).submit(end.clone()),
+        Err(SimulationError::UnsupportedAction(_))
+    ));
+    assert_eq!(s.state, before_rejection);
+
+    let goal = s.state.battle_resources.goals.get_mut(&id).unwrap();
+    goal.rule.reward = Some(Reward::HqUpgrade);
+    let before_settlement = s.state.clone();
+    let transition = s.player_seat(E).submit(end.clone()).unwrap();
+    assert_eq!(s.state.turn.phase_kind, PhaseKind::Completed);
+    assert_eq!(
+        s.state.battle_resources.goals[&id].status,
+        GoalStatus::Achieved
+    );
+    assert_eq!(s.state.battle_resources.command_bonus[&F], 1);
+    assert_eq!(
+        s.state.battle_resources.outcome,
+        Some(BattleOutcome::Victory)
+    );
+
+    crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+    assert_eq!(s.state, before_settlement);
+    assert_eq!(s.player_seat(E).submit(end).unwrap(), transition);
+}
+
+#[test]
+fn tactical_observation_is_unchanged_by_hidden_enemy_state() {
+    let mut s = marching_session();
+    s.state
+        .visibility
+        .hidden_hexes
+        .get_mut(&F)
+        .unwrap()
+        .extend([TARGET, BACK]);
+    assert_eq!(
+        s.tactical_observation(E),
+        Err(SimulationError::PermissionDenied)
+    );
+
+    let before = s.tactical_observation(F).unwrap();
+    assert!(before.enemy_contacts().is_empty());
+    let options = before.tactics().unwrap();
+    assert!(options.attacks.is_empty());
+    assert!(options.moves.contains(&(A, HexId(2))));
+    assert!(!options.coordinates.contains_key(&TARGET));
+    assert!(!options.coordinates.contains_key(&BACK));
+
+    let hidden = s.state.units.get_mut(&D).unwrap();
+    hidden.at = Some(BACK);
+    hidden.active_steps = 1;
+    assert_eq!(s.tactical_observation(F).unwrap(), before);
+
+    s.state.units.get_mut(&D).unwrap().at = Some(TARGET);
+    s.state
+        .visibility
+        .hidden_hexes
+        .get_mut(&F)
+        .unwrap()
+        .remove(&TARGET);
+    let revealed = s.tactical_observation(F).unwrap();
+    assert!(revealed.tactics().unwrap().attacks.contains(&(A, D)));
+}

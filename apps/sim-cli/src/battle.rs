@@ -51,7 +51,9 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error
                 None => println!("Battle ended without a scored objective set."),
             }
             print_goals(&session, first)?;
-            print_goals(&session, second)?;
+            if !vs_ai {
+                print_goals(&session, second)?;
+            }
             break;
         }
         if vs_ai && side == second {

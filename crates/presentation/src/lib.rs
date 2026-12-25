@@ -30,6 +30,8 @@ impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ActionRequest>()
             .add_message::<ActionOutcome>()
+            .add_message::<RouteRequest>()
+            .add_message::<RouteOutcome>()
             .add_message::<ViewAvailability>()
             .init_resource::<VisibleFrame>()
             .configure_sets(
