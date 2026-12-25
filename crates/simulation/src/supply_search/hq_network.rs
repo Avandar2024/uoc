@@ -34,9 +34,8 @@ impl HqNetwork {
         for &id in &layers.control.playable_hexes {
             let properties = layers
                 .terrain
-                .code_at(id)
+                .resolved_code_at(id)
                 .ok()
-                .flatten()
                 .and_then(|code| table.properties(code))
                 .ok_or(LogisticsError::InvalidNetwork {
                     reason: "missing playable HQ terrain",

@@ -629,7 +629,13 @@ impl SimulationSession {
             return Err(invalid());
         }
         for obj in objectives {
-            if !obj.at.is_some_and(|h| s.playable_hexes.contains(&h))
+            let valid_target = match obj.at {
+                Some(h) => s.playable_hexes.contains(&h)
+                    && !s.battle_resources.kill_targets.contains_key(&obj.id),
+                None => s.battle_resources.kill_targets.contains_key(&obj.id)
+                    && obj.controlling_faction.is_none(),
+            };
+            if !valid_target
                 || [obj.controlling_faction, obj.player_faction]
                     .into_iter()
                     .flatten()
@@ -710,12 +716,8 @@ impl SimulationSession {
             blocked: Default::default(),
         };
         for &at in &s.playable_hexes {
-            let terrain = routes
-                .terrain
-                .code_at(at)
-                .map_err(|_| invalid())?
-                .and_then(|c| routes.table.properties(c))
-                .ok_or_else(invalid)?;
+            let code = routes.terrain.resolved_code_at(at).map_err(|_| invalid())?;
+            let terrain = routes.table.properties(code).ok_or_else(invalid)?;
             let cover = match terrain.relief {
                 TerrainRelief::Other => 0,
                 TerrainRelief::Mountain => 2,

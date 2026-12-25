@@ -302,7 +302,8 @@ mod tests {
 }
 
 /// Installed line control points can have either f32 or f64 coordinates.
-/// Reject non-pairs and non-finite input before display conversion.
+/// A single point is valid and yields no segments via windows(2), as in
+/// europe_10/lines/rivers/10361.npy. Reject empty or malformed point sets.
 pub fn display_line(bytes: &[u8]) -> Result<Vec<[f32; 2]>, VectorRasterError> {
     use ndarray_npy::ReadNpyExt;
     let points = match Array2::<f32>::read_npy(bytes) {
@@ -312,7 +313,7 @@ pub fn display_line(bytes: &[u8]) -> Result<Vec<[f32; 2]>, VectorRasterError> {
             .mapv(|x| x as f32),
         Err(e) => return Err(VectorRasterError::Line(e)),
     };
-    if points.ncols() != 2 || points.nrows() < 2 || !points.iter().all(|x| x.is_finite()) {
+    if points.ncols() != 2 || points.nrows() == 0 || !points.iter().all(|x| x.is_finite()) {
         return Err(VectorRasterError::InvalidShape);
     }
     Ok(points

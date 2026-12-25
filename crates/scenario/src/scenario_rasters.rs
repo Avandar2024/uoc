@@ -242,17 +242,14 @@ impl ScenarioRasters {
             .collect()
     }
 
-    /// Classify a cell of this scenario's selected map. Undefined raster cells,
-    /// missing sea metadata and uncatalogued codes are unknown, never land.
+    /// VectorMap.is_uv_sea reads the final terrain value, even on ambiguous
+    /// coastline samples. Missing metadata and uncatalogued codes stay unknown.
     pub fn land_sea_at(
         &self,
         table: &crate::terrain_supply::TerrainSupplyTable,
         id: uoc_domain::HexId,
     ) -> Result<Option<uoc_spatial::LandSea>, ScenarioImportError> {
-        Ok(self
-            .terrain
-            .code_at(id)?
-            .and_then(|code| table.land_sea(code)))
+        Ok(table.land_sea(self.terrain.resolved_code_at(id)?))
     }
 
     /// Import static cities and bridges, including destroyed permanent bridges.

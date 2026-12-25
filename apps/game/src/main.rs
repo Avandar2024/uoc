@@ -1,17 +1,13 @@
-mod art;
 mod audio;
 mod capture;
-mod figures;
 mod preview;
-mod preview_board;
-mod relief;
-mod winter;
+mod scene;
 
 use bevy::prelude::*;
 use preview::BattleControls;
 use std::{path::PathBuf, process::ExitCode};
 use uoc_interface::{CommandHudPlugin, InterfacePlugin, ReadOnlyHud};
-use uoc_rendering::{DiagnosticRenderingPlugin, RenderSpatialLayout, RenderingPlugin};
+use uoc_rendering::{DiagnosticRenderingPlugin, RenderingPlugin};
 use uoc_runtime::{BattlePreview, RuntimePlugin};
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,25 +19,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ..default()
     });
     app.add_plugins((plugins, MeshPickingPlugin));
-    let (runtime, layout) = match args.as_slice() {
-        [] => (RuntimePlugin::default(), None),
+    if let [mode, directory] = args.as_slice()
+        && mode == "--campaign"
+    {
+        let source = std::env::var_os("UOC_SOURCE_ROOT").ok_or("missing UOC_SOURCE_ROOT")?;
+        uoc_rendering::campaign::install(
+            &mut app,
+            &PathBuf::from(source),
+            &PathBuf::from(directory),
+        )?;
+        app.run();
+        return Ok(());
+    }
+    let (runtime, show_board) = match args.as_slice() {
+        [] => (RuntimePlugin::default(), false),
         [mode, directory] if mode == "--battle" => {
-            let mut battle = BattlePreview::load(&PathBuf::from(directory))?;
-            let relief = relief::Relief::load(&mut battle)?;
-            preview_board::install_ground(app.world_mut(), &battle)?;
-            let source =
-                art::installed::Installed::open(&battle.map_root, &PathBuf::from(directory))?;
-            figures::install(&mut app, battle.viewer, &battle.own_model_tags, &[&source])?;
-            if let Some(skin) = winter::Winter::load(app.world_mut(), &battle)? {
-                app.insert_resource(art::BoardSkin(Box::new(skin)));
-            }
-            let layout = RenderSpatialLayout::from_positions(battle.positions)?;
-            (
-                battle.runtime,
-                Some((layout, battle.terrain_by_hex, relief)),
-            )
+            let path = PathBuf::from(directory);
+            let battle = BattlePreview::load(&path)?;
+            (scene::install(&mut app, battle, &path)?, true)
         }
-        _ => return Err("usage: uoc-game [--battle SCENARIO_DIRECTORY]".into()),
+        _ => {
+            return Err(
+                "usage: uoc-game [--battle SCENARIO_DIRECTORY | --campaign CAMPAIGN_DIRECTORY]"
+                    .into(),
+            );
+        }
     };
     app.add_plugins((
         runtime,
@@ -50,7 +52,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         InterfacePlugin,
         CommandHudPlugin,
     ));
-    if let Some((layout, terrain, relief)) = layout {
+    if show_board {
         if let Some(dir) = capture_dir {
             std::fs::create_dir_all(&dir)?;
             app.insert_resource(capture::Capture(dir.into()))
@@ -60,11 +62,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 );
         }
         app.insert_resource(ClearColor(Color::srgb(0.055, 0.085, 0.105)));
-        app.insert_resource(layout)
-            .insert_resource(relief)
-            .insert_resource(preview_board::BoardSurface(terrain))
-            .insert_resource(ReadOnlyHud)
-            .add_plugins((preview_board::PreviewBoard, BattleControls));
+        app.insert_resource(ReadOnlyHud).add_plugins(BattleControls);
         println!(
             "Left-click a friendly unit, right-click a visible cell, then press Enter to move."
         );

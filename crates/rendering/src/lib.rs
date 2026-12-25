@@ -3,6 +3,14 @@
 //! components, `VisibleFrame`, and approved static rendering metadata.
 //! GPU materials/meshes are shared asset handles; core simulation is never imported.
 pub mod animation;
+pub mod campaign;
+mod colorgrade;
+pub mod art;
+pub mod figures;
+pub mod preview_board;
+pub mod relief;
+pub mod scene;
+pub mod scenery;
 pub mod diagnostic;
 pub mod error;
 pub mod layout;

@@ -335,7 +335,7 @@ and UNVERIFIED against legacy behavior.
   through the last phase. Losing control at a phase end resets the hold.
   A new qualifying capture must still meet the deadline.
 - Settle rewards once on entering Achieved. Add ten to the faction supply
-  value with a ceiling of 100. Convert an axis or allies truck card into one
+  value with a ceiling of 100. Convert a truck card into one
   immediately available truck. Each HQ upgrade raises the next phase's
   placed HQ capacities by one permanently. A specialist enters a FIFO reserve.
   On later starts each fully supplied active unit with a spare slot may receive
@@ -348,3 +348,55 @@ and UNVERIFIED against legacy behavior.
   conceding faction. Timed games reject premature EndGame commands.
 - Status and reward entries share the EndTurn delta. Deferred allocations
   share the subsequent StartTurn delta. Undo follows reverse commit order.
+
+### Sonnenwende objective inputs
+
+DLC10 ardennes.usc/scenarios/sonnenwende/objectives.yml declares five
+explicit prestige rewards of 30 and a unit_kill goal with turns -1 for
+unit 289. Its specialist reward is ger_red_arty_dlc10. See also
+state/entities/decompiled_objective_models.py:270–301 and
+decompiled_objective_rewards.py:93–97 for the target and reward formats.
+
+The local battle model settles these goals at EndTurn. Zero active and
+suppressed steps plus removal from the map represent a kill. A deadline
+of -1 lasts through the scenario's last round. Positive deadlines include
+both phases of that round. The terminal reports cumulative explicit rewards
+for the viewing seat. A phase-zero deck, if attached, receives that side's
+prestige in the same delta. The specialist follows the existing reserve
+policy. No campaign files change. Legacy timing and additional campaign
+score bonuses (decompiled_objective.py:118–138) remain UNVERIFIED.
+
+### Cherbourg objective cards
+
+DLC10 ardennes.usc/scenarios/cherbourg/objectives.yml grants the first seat
+tactical_para_german, truck_axis and air_supply_axis. The first card uses
+unit 753 from ardennes.usc/main.yml card_type_units. Resolve an omitted unit
+through that campaign table and validate its faction against the unit catalog.
+See state/entities/decompiled_objective_rewards.py:45–61 and
+state/campaign/decompiled_campaign_doc.py get_card_type_unit_id.
+
+For standalone battles, the two non-truck cards enter a fresh local deck
+as free, unused cards in the EndTurn delta. The first seat's initial theater
+inventory moves into that budget once. Air supply uses the existing PlayCard
+uses_3 behavior. Tactical para retains its unit binding but TacticalParaDrop
+is still unimplemented. Truck conversion is unchanged. No campaign deck,
+difficulty-dependent capacity or saved prestige balance is imported.
+The fixed weather adapter groups pure_snow with snow, very_muddy with mud,
+and very_dry with dry (hint names from state/decompiled_constants.py:8).
+These standalone conversions are UNVERIFIED against full campaign play.
+
+
+### Installed objective card catalog
+
+DLC10 ardennes.usc/scenarios/wal/objectives.yml references air_fleet_axis.
+Its base/data/entity_types/cards entry pairs air_attack with asset_1 and
+flying_artillery with uses_1. The importer reads reward and theater_asset,
+then reward_2 and theater_asset_2 as an optional complete pair. The same
+mapping handles air_hq_axis and single-effect cards. Incomplete pairs fail
+during import. EndTurn awards a free card and PlayCard applies both effects
+in order in one reversible transaction. See decompiled_card.py:119–136.
+
+Immediate and store cards use their meta-type actions. Import alone does
+not implement missing tactical commands or provide conference inventories.
+Truck rewards retain the standalone direct transport conversion for all
+three catalog factions. This policy is UNVERIFIED against campaign play.

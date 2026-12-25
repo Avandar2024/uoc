@@ -8,6 +8,6 @@ if [[ ! -d "$UOC_SOURCE_ROOT/_packages" ]]; then
     exit 1
 fi
 if (( $# == 0 )); then
-    set -- --battle _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
+    set -- --battle _packages/dlc10/data/campaigns/ardennes.usc/scenarios/wal
 fi
 exec ./scripts/dev cargo run --locked -p uoc-game -- "$@"

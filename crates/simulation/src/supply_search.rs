@@ -1006,12 +1006,9 @@ impl BattleEdgePolicy<'_> {
         }
         let code = self
             .terrain
-            .code_at(to)
+            .resolved_code_at(to)
             .map_err(|_| LogisticsError::InvalidNetwork {
                 reason: "terrain coordinate is invalid",
-            })?
-            .ok_or(LogisticsError::InvalidNetwork {
-                reason: "terrain is undefined",
             })?;
         let properties = self
             .table
@@ -1165,12 +1162,9 @@ impl SupplyStepPolicy for TerrainPositionPolicy<'_> {
     ) -> Result<Option<SupplyStep>, LogisticsError> {
         let code = self
             .terrain
-            .code_at(to)
+            .resolved_code_at(to)
             .map_err(|_| LogisticsError::InvalidNetwork {
                 reason: "terrain coordinate is invalid",
-            })?
-            .ok_or(LogisticsError::InvalidNetwork {
-                reason: "terrain is undefined",
             })?;
         let properties = self
             .table

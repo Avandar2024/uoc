@@ -18,24 +18,12 @@ pub enum LocalBattleError {
     Simulation(#[from] SimulationError),
 }
 
-/// Static display categories from the selected terrain catalog.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum BoardTerrain {
-    Sea,
-    Open,
-    Forest,
-    Hills,
-    Mountain,
-    City,
-    Marsh,
-    Desert,
-    Tundra,
-    Bocage,
-}
+pub use uoc_domain::BoardTerrain;
 
 pub struct LocalBattle {
     /// Display metadata scoped to the fixed local seat. Never export the opposing roster.
     pub own_model_tags: BTreeMap<UnitId, String>,
+    pub environment: String,
     pub initial_weather: WeatherKind,
     pub map_name: String,
     pub session: SimulationSession,
@@ -44,21 +32,33 @@ pub struct LocalBattle {
     pub coordinates: Vec<(HexId, [i32; 2])>,
 }
 
+impl WeatherKind {
+    /// Local battles use one fixed surface condition for each weather hint.
+    pub fn from_local_hint(hint: Option<&str>) -> Result<Self, LocalBattleError> {
+        match hint {
+            Some("snow" | "pure_snow") => Ok(Self::Snow),
+            Some("mud" | "very_muddy") => Ok(Self::Mud),
+            Some("dry" | "very_dry") | None => Ok(Self::Dry),
+            _ => Err(LocalBattleError::Weather),
+        }
+    }
+}
+
 impl LocalBattle {
     pub fn load(source: &Path, parquet: &Path, directory: &Path) -> Result<Self, LocalBattleError> {
         let base = source.join("_packages/base");
-        let factions = BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]);
+        let factions = BTreeMap::from([
+            ("allies", FactionId(1)),
+            ("axis", FactionId(2)),
+            ("soviet", FactionId(3)),
+        ]);
         let layers = ScenarioRasters::load(source, parquet, directory, &factions, 1_000_000)?;
         let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
         let supply = SupplyConfig::load(&base.join("config/game.yml"))?;
         let document =
             layers.load_battle(ScenarioId(1), &terrain, &base.join("data/entity_types"))?;
-        let weather = match document.scenario.balance.weather_hint.as_deref() {
-            Some("snow") => WeatherKind::Snow,
-            Some("mud") => WeatherKind::Mud,
-            Some("dry") | None => WeatherKind::Dry,
-            _ => return Err(LocalBattleError::Weather),
-        };
+        let weather =
+            WeatherKind::from_local_hint(document.scenario.balance.weather_hint.as_deref())?;
         use BoardTerrain::*;
         let types: BTreeMap<_, _> = [
             ("FOR", Forest),
@@ -89,13 +89,11 @@ impl LocalBattle {
                     )?;
                     let code = layers
                         .terrain
-                        .code_at(*id)
+                        .resolved_code_at(*id)
                         .map_err(ScenarioImportError::from)?;
                     let kind = match cell.land_sea.as_ref() {
                         Some(uoc_spatial::LandSea::Sea) => Some(Sea),
-                        Some(uoc_spatial::LandSea::Land) => {
-                            code.and_then(|c| types.get(&c).copied())
-                        }
+                        Some(uoc_spatial::LandSea::Land) => types.get(&code).copied(),
                         None => None,
                     };
                     if let Some(kind) = kind {
@@ -112,6 +110,12 @@ impl LocalBattle {
             .filter(|unit| unit.faction == first_faction)
             .map(|unit| (unit.legacy_id, unit.type_name.clone()))
             .collect();
+        let environment = document
+            .scenario
+            .balance
+            .environment
+            .clone()
+            .unwrap_or_else(|| "default".into());
         let session = SimulationSession::from_battle_document(
             document,
             &layers,
@@ -123,6 +127,7 @@ impl LocalBattle {
             [],
         )?;
         Ok(Self {
+            environment,
             initial_weather: weather,
             map_name: layers.map_name().to_owned(),
             session,

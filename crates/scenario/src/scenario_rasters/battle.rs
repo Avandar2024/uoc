@@ -1,5 +1,7 @@
 //! Read-only campaign-backed roster inputs for the original battle model.
 //! No campaign progress or mutable combat state belongs in this document.
+mod cards;
+pub use cards::{AssetCardReward, DeckReward};
 use super::ScenarioRasters;
 use crate::{
     InitialHq, InitialUnit, RecoveryMovement, ScenarioDefinition, ScenarioImportError as Error,
@@ -111,15 +113,21 @@ struct Objective {
     id: u32,
     player_faction: String,
     primary: bool,
-    model: Location,
+    model: ObjectiveModel,
     reward: Option<Reward>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ObjectiveModel {
+    Take(Location),
+    TakeHold(Location),
+    UnitKill { unit_id: u32, turns: i32 },
 }
 
 #[derive(Deserialize)]
 struct Location {
     uv: [usize; 2],
-    #[serde(rename = "type")]
-    kind: String,
     turns: u32,
     hold: Option<i32>,
 }
@@ -127,14 +135,21 @@ struct Location {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reward {
+    Prestige { prestige: u32 },
     HqUpgrade,
     Supply { orig_supply: Option<u8> },
     Specialist { spec_type: String },
     Card { card_type: String, unit_id: Option<u32> },
+    // Only the trusted catalog resolver may populate these fields.
+    #[serde(skip)]
+    DeckCard(DeckReward),
+    #[serde(skip)]
+    Truck,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hold {
+pub enum GoalCondition {
+    UnitKill,
     Capture,
     ThroughEnd,
     Rounds(u32),
@@ -143,7 +158,7 @@ pub enum Hold {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectiveRule {
     pub deadline: u32,
-    pub hold: Hold,
+    pub condition: GoalCondition,
     pub reward: Option<Reward>,
 }
 
@@ -166,6 +181,12 @@ pub struct CommandTerm {
     pub cost: u16,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ObjectiveTarget {
+    Location(HexId),
+    Unit(UnitId),
+}
+
 pub struct BattleDocument {
     pub scenario: ScenarioDefinition,
     pub strengths: BTreeMap<UnitId, Strength>,
@@ -173,7 +194,7 @@ pub struct BattleDocument {
     pub terms: Vec<CommandTerm>,
     pub assets: BTreeMap<FactionId, Vec<Asset>>,
     pub objective_rules: BTreeMap<ObjectiveId, ObjectiveRule>,
-    pub objectives: BTreeMap<ObjectiveId, (HexId, FactionId, bool)>,
+    pub objectives: BTreeMap<ObjectiveId, (ObjectiveTarget, FactionId, bool)>,
     pub defenses: BTreeMap<UnitId, uoc_domain::ActionKind>,
     pub dumps: BTreeSet<UnitId>,
 }
@@ -228,8 +249,7 @@ impl ScenarioRasters {
                     u: i32::try_from(u).map_err(|_| invalid("map width overflow"))?,
                     v: i32::try_from(v).map_err(|_| invalid("map height overflow"))?,
                 };
-                let terrain_tag = self.terrain.code_at(hex)?
-                    .map_or_else(|| "undefined".into(), |c| format!("legacy:{c}"));
+                let terrain_tag = format!("legacy:{}", self.terrain.resolved_code_at(hex)?);
                 cells.insert(hex, TerrainCell {
                     id: hex, coord, terrain_tag, land_sea: self.land_sea_at(table, hex)?, elevation: 0,
                 });
@@ -297,12 +317,23 @@ impl ScenarioRasters {
             );
             let hq = row.hq_id.filter(|id| *id != 0).map(HqId);
             if row.id == 0 || row.supply > 3 || row.xp > 399 || row.entr > 2
-                || (row.act_st == 0 && row.sup_st == 0) || !occupied.insert(at)
-                || map.land_sea(at) != Some(uoc_spatial::LandSea::Land)
-                || hq.is_some_and(|h| !hqs.iter().any(|x| x.id == h && x.faction == side))
-                || row.specs.len() > usize::from(max_specialists)
+                || (row.act_st == 0 && row.sup_st == 0)
             {
-                return Err(invalid("invalid unit counters, placement, HQ or roster capacity"));
+                return Err(invalid("invalid unit identity or counters"));
+            }
+            if !occupied.insert(at) {
+                return Err(invalid("multiple units occupy the same starting hex"));
+            }
+            match map.land_sea(at) {
+                Some(uoc_spatial::LandSea::Land) => {}
+                Some(uoc_spatial::LandSea::Sea) => return Err(invalid("unit placed at sea")),
+                None => return Err(invalid("unit placement has unknown terrain")),
+            }
+            if hq.is_some_and(|h| !hqs.iter().any(|x| x.id == h && x.faction == side)) {
+                return Err(invalid("missing unit HQ or mismatched HQ faction"));
+            }
+            if row.specs.len() > usize::from(max_specialists) {
+                return Err(invalid("unit specialist roster exceeds capacity"));
             }
             let mut keys = BTreeSet::new();
             for spec in &row.specs {
@@ -326,27 +357,60 @@ impl ScenarioRasters {
         }
         let mut objectives = BTreeMap::new();
         let mut objective_rules = BTreeMap::new();
+        let mut objective_ids = BTreeSet::new();
         for obj in read::<Vec<Objective>>(root.join("objectives.yml"))? {
-            let hold = match (obj.model.kind.as_str(), obj.model.hold) {
-                ("take", None | Some(0)) => Hold::Capture,
-                ("take_hold", Some(-1)) => Hold::ThroughEnd,
-                ("take_hold", Some(n)) if n > 0 => Hold::Rounds(n as u32),
-                _ => return Err(invalid("unsupported objective timer")),
-            };
-            if let Some(Reward::Card { card_type, .. }) = &obj.reward
-                && !matches!(card_type.as_str(), "truck_axis" | "truck_allies") {
-                return Err(invalid("unsupported objective card"));
-            }
-            if obj.model.turns == 0 {
-                return Err(invalid("objective deadline must be positive"));
-            }
-            objective_rules.insert(ObjectiveId(obj.id), ObjectiveRule {
-                deadline: obj.model.turns, hold, reward: obj.reward,
-            });
-            let value = (cell(obj.model.uv)?, faction(&obj.player_faction)?, obj.primary);
-            if objectives.insert(ObjectiveId(obj.id), value).is_some() {
+            let key = ObjectiveId(obj.id);
+            if !objective_ids.insert(key) {
                 return Err(invalid("duplicate objective identity"));
             }
+            let player = faction(&obj.player_faction)?;
+            let (target, deadline, condition) = match obj.model {
+                ObjectiveModel::Take(loc) if matches!(loc.hold, None | Some(0)) =>
+                    (ObjectiveTarget::Location(cell(loc.uv)?), loc.turns, GoalCondition::Capture),
+                ObjectiveModel::TakeHold(loc) => {
+                    let condition = match loc.hold {
+                        Some(-1) => GoalCondition::ThroughEnd,
+                        Some(n) if n > 0 => GoalCondition::Rounds(n as u32),
+                        _ => return Err(invalid("unsupported objective timer")),
+                    };
+                    (ObjectiveTarget::Location(cell(loc.uv)?), loc.turns, condition)
+                }
+                ObjectiveModel::UnitKill { unit_id, turns } => {
+                    let unit = UnitId(unit_id);
+                    if !units.iter().any(|u| u.legacy_id == unit && u.faction != player) {
+                        return Err(invalid("invalid unit kill target"));
+                    }
+                    let deadline = match turns {
+                        -1 => self.base_num_turns.get(),
+                        n if n > 0 => n as u32,
+                        _ => return Err(invalid("invalid unit kill deadline")),
+                    };
+                    (ObjectiveTarget::Unit(unit), deadline, GoalCondition::UnitKill)
+                }
+                _ => return Err(invalid("unsupported objective model or timer")),
+            };
+            let reward = obj.reward;
+            if matches!(reward, Some(Reward::Prestige { prestige: 0 })) {
+                return Err(invalid("invalid prestige reward"));
+            }
+            let reward = match reward {
+                Some(Reward::Card { card_type, unit_id }) => {
+                    let resolved = cards::resolve_card(entity_types, campaign, &identities,
+                        &obj.player_faction, card_type, unit_id)?;
+                    if matches!(resolved, Reward::DeckCard(_)) && player != self.turn_sequence[0] {
+                        return Err(invalid("objective card requires the first faction's deck"));
+                    }
+                    Some(resolved)
+                }
+                other => other,
+            };
+            if deadline == 0 {
+                return Err(invalid("objective deadline must be positive"));
+            }
+            objective_rules.insert(key, ObjectiveRule {
+                deadline, condition, reward,
+            });
+            objectives.insert(key, (target, player, obj.primary));
         }
         // Scenario flags can refer to campaign units that have no starting placement.
         let mut dumps = BTreeSet::new();

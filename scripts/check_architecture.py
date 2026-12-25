@@ -17,7 +17,8 @@ allowed={
  'persistence':{'domain','simulation','scenario','campaign','serde','ciborium','zstd','blake3','rusqlite'},
  'presentation':{'domain','observation','bevy'},
  'runtime':{'domain','observation','simulation','presentation','persistence','planning','bevy'},
- 'rendering':{'domain','numerics','presentation','bevy'},
+ 'assets':{'numerics','serde','serde_yaml_ng','image','zip','npyz','basisu_c_sys'},
+ 'rendering':{'assets','domain','numerics','presentation','bevy'},
  'interface':{'domain','presentation','bevy'},
  'editor':{'domain','scenario','spatial','bevy'},
 }

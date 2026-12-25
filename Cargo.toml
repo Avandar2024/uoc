@@ -3,7 +3,7 @@ resolver = "3"
 members = [
   "crates/kernel", "crates/domain", "crates/observation", "crates/numerics", "crates/spatial", "crates/scenario", "crates/logistics",
   "crates/simulation", "crates/campaign", "crates/planning", "crates/persistence",
-  "crates/presentation", "crates/runtime", "crates/rendering", "crates/interface", "crates/editor",
+  "crates/assets", "crates/presentation", "crates/runtime", "crates/rendering", "crates/interface", "crates/editor",
   "apps/game", "apps/map-editor", "apps/sim-cli", "apps/ai-benchmark",
 ]
 
@@ -46,6 +46,7 @@ uoc-planning = { path = "crates/planning" }
 uoc-persistence = { path = "crates/persistence" }
 uoc-presentation = { path = "crates/presentation" }
 uoc-runtime = { path = "crates/runtime" }
+uoc-assets = { path = "crates/assets" }
 uoc-rendering = { path = "crates/rendering" }
 uoc-interface = { path = "crates/interface" }
 uoc-editor = { path = "crates/editor" }

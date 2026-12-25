@@ -1,48 +1,15 @@
 //! Static diagnostic geometry. No heights flow back into movement or observation.
+use crate::{diagnostic::CELL_RADIUS, scene::StaticBoard};
 use bevy::{
     math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
     picking::mesh_picking::ray_cast::{Backfaces, ray_mesh_intersection},
     prelude::*,
 };
-use serde::Deserialize;
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum ReliefError {
-    #[error("map configuration unavailable: {0}")]
-    Config(#[from] std::io::Error),
-    #[error("invalid map configuration: {0}")]
-    Metadata(#[from] serde_yaml_ng::Error),
-    #[error("invalid map elevation: {0}")]
-    Elevation(#[from] HeightError),
-}
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
+use uoc_assets::Error as ReliefError;
 use uoc_domain::HexId;
-use uoc_numerics::legacy_height::{HeightError, HeightTiles};
-use uoc_rendering::diagnostic::CELL_RADIUS;
-
-#[derive(Deserialize)]
-struct Constants {
-    tile: Tile,
-}
-#[derive(Deserialize)]
-struct Tile {
-    size: f64,
-    height: f64,
-    heightmap_sizes: Vec<usize>,
-    texture_sizes: Vec<usize>,
-    texture_offsets: Vec<usize>,
-}
-#[derive(Deserialize)]
-struct Map {
-    hexmap: HexMap,
-    tile_size: f64,
-}
-#[derive(Deserialize)]
-struct HexMap {
-    radius: f64,
-}
+use uoc_numerics::legacy_height::HeightError;
 
 #[derive(Resource)]
 pub struct Relief {
@@ -79,25 +46,19 @@ fn lattice(n: i32) -> (Vec<Vec2>, Vec<u32>) {
 }
 
 impl Relief {
-    pub fn load(battle: &mut uoc_runtime::BattlePreview) -> Result<Self, ReliefError> {
-        let root = &battle.map_root;
-        let map: Map = serde_yaml_ng::from_str(&fs::read_to_string(root.join("map.yml"))?)?;
-        let constants: Constants = serde_yaml_ng::from_str(&fs::read_to_string(
-            root.join("../../../config/constants.yml"),
-        )?)?;
-        let t = constants.tile;
-        let radius = map.hexmap.radius;
-        if t.size != map.tile_size || !radius.is_finite() || radius <= 0. {
+    pub fn len(&self) -> usize {
+        self.patches.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.patches.is_empty()
+    }
+
+    pub fn load(battle: &mut StaticBoard) -> Result<Self, ReliefError> {
+        let radius = battle.map.radius;
+        let mut tiles = battle.map.heights()?;
+        if battle.coordinates.len() != battle.positions.len() {
             return Err(HeightError::Invalid.into());
         }
-        let mut tiles = HeightTiles::new(
-            root.join("__cache/tiles"),
-            t.size,
-            t.height,
-            *t.texture_sizes.first().ok_or(HeightError::Invalid)?,
-            *t.texture_offsets.first().ok_or(HeightError::Invalid)?,
-            *t.heightmap_sizes.first().ok_or(HeightError::Invalid)?,
-        )?;
         let pitch = radius * 3f64.sqrt();
         let (points, indices) = lattice(10);
         let uv = points
@@ -141,6 +102,14 @@ impl Relief {
             patches,
             indices,
             uv,
+        })
+    }
+
+    pub(crate) fn top_faces(&self, id: HexId) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.patches.get(&id).into_iter().flat_map(move |vertices| {
+            self.indices
+                .chunks_exact(3)
+                .map(move |face| [0, 1, 2].map(|i| Vec3::from(vertices[face[i] as usize])))
         })
     }
 
@@ -221,34 +190,4 @@ fn hex_has_complete_upward_faces_and_picks_elevated_surface() {
     };
     let ray = Ray3d::new(Vec3::new(0.01, 4., 0.02), Dir3::NEG_Y);
     assert!((terrain.hit(id, Vec3::Y, ray).unwrap() - 3.).abs() < 1e-5);
-}
-
-#[test]
-#[ignore = "requires the installed St. Vith scenario and LOD0 cache"]
-fn installed_height_tiles_match_the_playable_board() {
-    let mut battle = uoc_runtime::BattlePreview::load(std::path::Path::new(
-        "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
-    ))
-    .unwrap();
-    let terrain = Relief::load(&mut battle).unwrap();
-    assert_eq!(terrain.patches.len(), battle.positions.len());
-    assert!(
-        battle
-            .positions
-            .iter()
-            .any(|(id, _)| terrain.range(*id).unwrap() > 0.05)
-    );
-    for (id, at) in battle.positions {
-        let mesh = terrain.mesh(id).unwrap();
-        assert_eq!(mesh.count_vertices(), 331 + 60 * 4);
-        assert_eq!(mesh.indices().unwrap().len(), (600 + 120) * 3);
-        let hit = terrain
-            .hit(
-                id,
-                at,
-                Ray3d::new(at + Vec3::Y + Vec3::X * 0.01, Dir3::NEG_Y),
-            )
-            .unwrap();
-        assert!((1.0 - 1e-5..1.3).contains(&hit));
-    }
 }

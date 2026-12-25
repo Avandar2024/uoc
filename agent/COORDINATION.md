@@ -232,3 +232,44 @@
 - Codex（M9 地表材质）按用户要求删除旧 winter/ground.rs，按独立 ground.npz、地表类型和天气提示加载。涉及 game、runtime/simulation 静态天气字段及文档。
 - Codex（M9 地表）追加 numerics/terrain_raster.rs 读取独立 ground 数组，沿用 ndarray-npy。
 - Codex（M9 地表交接）删除 winter/ground.rs。按 ground.npz 与 constants.yml 解析材质，runtime 传递初始天气标签，缺图回退调色板。只读确认 Ardennes ground 为 80×69 uint8 全 0，St. Vith 提示 snow。仅格式化新增地表模块及栅格文件，按用户要求未编译测试。下一步核对 UV、混合及线状图层。
+- Codex（M9 地表混合和线贴花）修改 game/preview_board、art 错误及渲染说明，读取本地线段元数据与图集，沿用可见格投影。
+- Codex（M9 地表混合和线贴花交接）按场景线、分段、元数据与 decals_d 图集处理地表贴花，按可见格合成，均一空白格共享材质。只读核对 Ardennes 素材与反编译证据，rustfmt 已执行。按用户要求未编译、未测试。后续核对曲线、水面与桥梁。
+- Codex（M9 分层）按用户批准拆出纯 uoc-assets，迁移 Bevy 材质、地形和模型到 rendering，移除逐格 CPU 合成，更新依赖约束、应用装配与测试位置。保留 scripts/game-local 当前默认场景。
+- Codex（素材解析）追加 npyz derive 替换手写 NPY 描述符、偏移和字节解析，保留工作区 zip 6 与输入上限。
+- Codex（M9 分层交接）新增 uoc-assets，使用 npyz 0.9.1 derive 和已有 zip 6 读取模型。只读确认 ger_pz_42 的两组压缩顶点 660/4197 与树木结构字段。模型、地形、地物和 GPU 绑定迁入 rendering，HUD 与跨层集成夹具留在 game，BoardTerrain 共享类型移入 domain。逐格 CPU 合成已移除，线与图集读取保留，尚未绘制。仅 rustfmt 和 cargo tree -p uoc-assets --depth 1，未编译、未测试、未跑契约检查。下一步验证新边界及可见投影，评估 GPU 地表与贴花。
+- Codex（M9 GPU 选型）只读核对 Bevy 0.20.1、KTX2 与当前场景，更新渲染文档的选型依据，暂不改变运行路径。
+- Codex（M9 GPU 选型交接）更新 docs/RENDERING_ARCHITECTURE.md。只读 Bevy 0.20.1 源码、KTX2 描述符及 ground.npz。Sonnenwende 外接矩形 660 项全为 0，ground_ns 12 张均标记 sRGB。建议先验证道路条带裁剪，再评估多层材质。未修改运行代码、构建或测试。
+- Codex（M9 道路）实现道路条带与地形三角形裁剪，调整 assets/lines、rendering/scene、relief、preview_board。
+- Codex（M9 道路交接）仅道路按可见格地形顶面裁剪，按样式共享材质并缓存网格。核对 europe_10 三种道路声明与 Bevy 0.20.1 接口，已 rustfmt。按用户要求未编译测试，后续验证坡面、急弯及雾边界。
+- Codex（M9 WESL）接入嵌入式道路片元着色器，调整 rendering/preview_board/roads、scene 与文档。
+- Codex（M9 WESL 交接）道路使用嵌入式 road.wesl 和 ExtendedMaterial，绑定 100/101，按屏幕导数柔化路肩。只读核对 Bevy 0.20.1 PBR 源码，Rust 文件已格式化。按用户要求跳过编译测试，着色器链接和 GPU 结果待确认。
+- Codex（M9 WESL 统一）核对项目着色器与 Bevy 内置管线，更新渲染契约、文档和静态检查器。
+- Codex（M9 WESL 统一交接）项目着色器清单仅 road.wesl，内置网格与 PBR 使用 Bevy 0.20.1 WESL。道路引用改用 embedded_path，文档与静态检查器已同步。仅源码盘点、rustfmt，按约定跳过检查器、编译与测试。下一步验证 GPU 链接及雾边界。
+- Codex（M9 线状图层）共用 WESL 条带渲染铁路和河流，调整 assets/lines、rendering/preview_board、scene、渲染契约及文档。
+- Codex（M9 线状图层交接）道路、铁路、河流共用 map_line.wesl 和可见地形裁剪，样式按图层与名称区分。只读核对 europe_10 的 assets.yml、lines 元数据与 Bevy 透明排序实现，已 rustfmt。按约定未编译、未测试，交叉点和雾边界待 GPU 核对。
+- Codex（M9 河流水面）接入本地 water_n 与流速参数，调整 assets/map、lines 和 map_line WESL。
+- Codex（M9 河流水面交接）major/minor 共用两张 water_n，按 constants.yml 在 WESL 滚动，缺图保留静态条带。仅源码核对及 rustfmt，未编译测试。下一步核实缓存高度是否含河床剖面。
+- Codex（M9 Sonnenwende）核对 DLC10 场景、阵营表和本地战斗加载入口，修复苏军阵营解析。
+- Codex（M9 Sonnenwende 交接）本地预览支持 axis/soviet、保留七个据点，显式报告 prestige 和次要 unit_kill 缺口，严格导入仍拒绝。核对 main.yml、objectives.yml、兵种及模型元数据，局部 rustfmt，按用户要求未编译测试。下一步现场核对雪地模型。
+- Codex（Sonnenwende 目标）补齐战斗内声望、无坐标歼灭目标与可逆结算，移除预览降级。
+- Codex（Sonnenwende 目标交接）统一导入 7 个据点及 1 个 unit_kill，战斗内显式声望、专家奖励与 EndTurn 同步撤销，命令行按阵营展示。依据 objectives.yml、objective_models.py:270–301、objective_rewards.py:93–97。已补回归用例，动作清单通过，未编译或运行测试。战役额外评分和持久化未接入。
+- Codex（Sonnenwende 导入）核对单位部署、容量、HQ 和地形，定位合并校验错误。
+- Codex（Sonnenwende 地形交接）单位 392 在 [239,154] 的 terrain=7/SWP 且 undef_terrain=true。场景、预览、战斗及补给采用 resolved_code_at，原始诊断保留掩码；拆分单位校验错误。仅只读核对本地 NPZ、YAML 和源码，局部 rustfmt，未编译或测试。下一步核对预览启动。
+- Codex（M9 线条引用）核对 europe_10 的 points 文件名与安全路径解析。
+- Codex（M9 线条引用交接）europe_10 有 9 条河流使用含空格或括号的 points 文件名，已与本地 NPY 对照。仅放宽文件主名，保留样式和图集标识校验，错误附图层和序号。已 rustfmt，未编译测试。
+- Codex（M9 单点折线）适配 rivers/10361.npy 单点控制数据，保留空数组和非法坐标校验。
+- Codex（M9 单点折线交接）核对 europe_10 的 4567 条引用，唯一单点为 minor 河流 10361。display_line 接受非空 Nx2，windows(2) 自然生成零段，解码错误带相对路径。已 rustfmt，未编译测试。
+- Codex（Cherbourg）核对 DLC10 目标卡、战役单位映射和战斗奖励路径。
+- Codex（Cherbourg 交接）已按目标卡目录解析空中补给与战术空投卡，战役映射 753，初始战区库存随第一阵营本地牌组保留；pure_snow 映射雪地。动作清单通过，局部 rustfmt，未编译测试。下一步核对场景启动，空投指令仍未实现。
+- Codex（WAL）统一目标奖励卡目录解析和双效果发奖，核对 DLC10 WAL 及跨战役卡牌配置。
+- Codex（WAL 交接）目标卡按目录解析主副效果，资产增量与出牌共用，保留专用卡分派和运输转换。english_channel 启用冬季景物。核对 WAL、air_fleet_axis、air_hq_axis、decompiled_card.py:119–136 及地图模型。动作清单通过，局部 rustfmt，未编译测试。待现场验证 WAL 加载和双效果出牌，战术空投及登陆命令仍缺。
+- Codex（M9 海面 WESL）接入共用水面法线及可见海格 PBR 着色，保留无素材回退。
+- Codex（M9 海面 WESL 交接）海格共用 sea.wesl 材质和河流 water_n 句柄，依据 tile.water_height 与自身高程近似浅滩、泡沫，岸边及远景抑制波纹。核对英吉利海峡高度缓存、配置和 Bevy PBR 字段，已 rustfmt。未运行编译、测试、检查器，待 GPU 核对海岸和雾边界。
+- Codex（M9 地表 WESL）接入基于本格坡度的雪地与湿泥材质，保留静态回退及可见性隔离。
+- Codex（M9 地表 WESL 交接）ground.wesl 接入本地噪声和 dry_d_02 低分辨率底图，雪地与泥地按本格坡度调色及粗糙度；干地、缺图保留原材质。依据 constants.yml、ViewTile、贴图文件头。局部 rustfmt，未编译和测试。下一步 GPU 核对雪线与泥地反光。
+- Codex（M9 战役地图）独立预览入口，静态遮罩导入、数值距离场、WESL 合成。
+- Codex（M9 战役地图交接）新增 --campaign 独立画廊、灰度与有符号距离 RG8 数组、配置投影、悬停、斜线及后台翻页。依据 DLC10 cinematics、campaign_render.yml、Bevy 0.20.1 Material2d。局部 rustfmt，未编译测试。待核对投影、着色器链接和过渡显存。
+- Codex（M9 调色）接入本地 LUT 三维纹理与地形、单位 WESL，保持迷雾投影隔离。
+- Codex（M9 调色交接）按环境名读取 cg_terrain/cg_units，RGB 条带重排为 RGBA8Unorm 3D 查找表，WESL 共享采样；F6/F7 只预览可见地形色调。依据 env.yml、textures.yml 和 renderer3d.py 302–305、854–878。rustfmt、桥接与渲染静态契约通过，未编译或运行测试；下一步核对 LUT 传递函数及 GPU 画面。
+- Codex（M9 调色注册）修正组合材质注册的 E0277 泛型约束。
+- Codex（M9 调色注册交接）register 直接要求完整 MaterialPlugin 实现 Plugin，由 Bevy 检查组合绑定数据。已 rustfmt，按约定未编译测试，待确认编译结果。

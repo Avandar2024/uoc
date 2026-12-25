@@ -16,18 +16,13 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error
     let source = root("UOC_SOURCE_ROOT")?;
     let parquet = root("UOC_PARQUET_ROOT")?;
     let base = source.join("_packages/base");
-    let factions = BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]);
+    let factions = BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2)), ("soviet", FactionId(3))]);
     let layers = ScenarioRasters::load(&source, &parquet, Path::new(directory), &factions, 1_000_000)?;
     let [first, second] = layers.turn_sequence;
     let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
     let config = SupplyConfig::load(&base.join("config/game.yml"))?;
     let doc = layers.load_battle(ScenarioId(1), &terrain, &base.join("data/entity_types"))?;
-    let weather = match doc.scenario.balance.weather_hint.as_deref() {
-        Some("snow") => WeatherKind::Snow,
-        Some("mud") => WeatherKind::Mud,
-        Some("dry") | None => WeatherKind::Dry,
-        Some(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported weather hint").into()),
-    };
+    let weather = WeatherKind::from_local_hint(doc.scenario.balance.weather_hint.as_deref())?;
     // Explicit portfolio defaults for this local host only.
     let mut session = SimulationSession::from_battle_document(
         doc, &layers, &terrain, &config, 0, weather, 4, [],
@@ -124,12 +119,18 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> Result<(), Box<dyn std::error
 fn print_goals(session: &SimulationSession, side: FactionId) -> Result<(), Box<dyn std::error::Error>> {
     let view = session.observe(side)?;
     let mut count = 0;
+    if let Some(total) = session.objective_prestige(side) {
+        println!("Objective prestige earned: {total}");
+    }
     for (id, goal) in session.battle_goals(side) {
         let at = view.visible_objectives().iter().find(|o| o.id == id).and_then(|o| o.at);
         let category = if goal.primary { "Primary" } else { "Secondary" };
-        let location = at.map_or_else(|| "unknown".into(), |h| h.0.to_string());
-        println!("{category} goal {} at hex {location} | deadline {} | {:?} | {:?} | reward {:?}",
-            id.0, goal.rule.deadline, goal.rule.hold, goal.status, goal.rule.reward);
+        let location = match goal.rule.condition {
+            uoc_scenario::scenario_rasters::battle::GoalCondition::UnitKill => String::new(),
+            _ => at.map_or_else(|| " at unknown hex".into(), |h| format!(" at hex {}", h.0)),
+        };
+        println!("{category} goal {}{location} | deadline {} | {:?} | {:?} | reward {:?}",
+            id.0, goal.rule.deadline, goal.rule.condition, goal.status, goal.rule.reward);
         count += 1;
     }
     if count == 0 { println!("No timed objectives for faction {}.", side.0); }

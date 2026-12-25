@@ -1,16 +1,16 @@
 //! Bind one shared visual per approved friendly tag. The projected
 //! parent carries only the transform and visibility, never a base mesh.
 use crate::art::{Error, FigureSource};
+use crate::{RenderBound, RenderStage};
 use bevy::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use uoc_domain::{FactionId, UnitId};
 use uoc_presentation::{BridgeStage, ProjectedObject, VisibleFrame, VisibleHex, VisibleKey};
-use uoc_rendering::{RenderBound, RenderStage};
 
 struct Figure {
     name: String,
     mesh: Handle<Mesh>,
-    paint: Handle<StandardMaterial>,
+    paint: crate::colorgrade::Paint,
     poses: Vec<Transform>,
 }
 #[derive(Resource)]
@@ -25,7 +25,7 @@ pub fn install(
     viewer: FactionId,
     tags: &BTreeMap<UnitId, String>,
     sources: &[&dyn FigureSource],
-) -> Result<(), Error> {
+) -> Result<BTreeMap<UnitId, String>, Error> {
     let mut catalog = BTreeMap::new();
     for tag in tags.values().collect::<BTreeSet<_>>() {
         for source in sources {
@@ -49,10 +49,7 @@ pub fn install(
                 .world_mut()
                 .resource_mut::<Assets<Mesh>>()
                 .add(asset.mesh);
-            let paint = app
-                .world_mut()
-                .resource_mut::<Assets<StandardMaterial>>()
-                .add(material);
+            let paint = crate::colorgrade::Paint::new(app.world_mut(), material, true);
             catalog.insert(
                 tag.clone(),
                 Figure {
@@ -77,27 +74,26 @@ pub fn install(
         names.len(),
         catalog.len()
     );
-    app.insert_resource(uoc_interface::OwnUnitLabels { viewer, names })
-        .insert_resource(Figures {
-            viewer,
-            tags: tags.clone(),
-            catalog,
-        })
-        .add_systems(
-            Update,
-            attach
-                .in_set(BridgeStage::Animate)
-                .after(RenderStage::AttachPose)
-                .before(RenderStage::BindMesh),
-        )
-        .add_systems(
-            Update,
-            ground
-                .in_set(BridgeStage::Animate)
-                .after(RenderStage::Position)
-                .before(RenderStage::Visibility),
-        );
-    Ok(())
+    app.insert_resource(Figures {
+        viewer,
+        tags: tags.clone(),
+        catalog,
+    })
+    .add_systems(
+        Update,
+        attach
+            .in_set(BridgeStage::Animate)
+            .after(RenderStage::AttachPose)
+            .before(RenderStage::BindMesh),
+    )
+    .add_systems(
+        Update,
+        ground
+            .in_set(BridgeStage::Animate)
+            .after(RenderStage::Position)
+            .before(RenderStage::Visibility),
+    );
+    Ok(names)
 }
 
 fn attach(
@@ -127,13 +123,13 @@ fn attach(
             ModelParent,
         ));
         for &pose in &figure.poses {
-            commands.spawn((
+            let mut child = commands.spawn((
                 ChildOf(entity),
                 GroundOffset(pose.translation.y),
                 Mesh3d(figure.mesh.clone()),
-                MeshMaterial3d(figure.paint.clone()),
                 pose,
             ));
+            figure.paint.attach(&mut child);
         }
     }
 }

@@ -1,0 +1,15 @@
+[package]
+name = "uoc-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+basisu_c_sys = { version = "=0.9.1", features = ["extra"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "dds"] }
+zip = { version = "=6.0.0", default-features = false, features = ["deflate"] }
+npyz = { version = "=0.9.1", features = ["derive"] }
+uoc-numerics.workspace = true
+serde_yaml_ng.workspace = true
+serde.workspace = true
+thiserror.workspace = true

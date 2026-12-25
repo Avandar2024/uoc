@@ -247,11 +247,7 @@ pub struct BattleDeckCard {
     pub recoup: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AssetCardReward {
-    pub reward_type: String,
-    pub asset: String,
-}
+pub use uoc_scenario::scenario_rasters::battle::AssetCardReward;
 
 /// Resolved unit type and nationality rows, keyed by the battle's unit IDs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +309,9 @@ pub struct BattleCardBudget {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BattleResources {
+    /// Private target identities never enter a viewer's goal description.
+    pub(crate) kill_targets: BTreeMap<ObjectiveId, UnitId>,
+    pub(crate) objective_prestige: BTreeMap<FactionId, i64>,
     pub(crate) goals: BTreeMap<ObjectiveId, BattleGoal>,
     pub(crate) surrendered_by: Option<FactionId>,
     pub(crate) command_bonus: BTreeMap<FactionId, i32>,

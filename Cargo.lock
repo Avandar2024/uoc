@@ -4470,6 +4470,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51"
 
 [[package]]
+name = "npyz"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a01a88a1d2f89d362475ad16f34de3994f7c86b12259236f5d33537b040bcd4"
+dependencies = [
+ "byteorder",
+ "npyz-derive",
+ "num-bigint 0.4.8",
+ "py_literal",
+]
+
+[[package]]
+name = "npyz-derive"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daff720d24579c449d2abe802dadd65719ab711b28d718e3d2bf5f76995c8732"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 1.0.109",
+]
+
+[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6049,6 +6072,17 @@ dependencies = [
 
 [[package]]
 name = "syn"
+version = "1.0.109"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
+
+[[package]]
+name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
@@ -6530,6 +6564,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "uoc-assets"
+version = "0.2.0"
+dependencies = [
+ "basisu_c_sys",
+ "image",
+ "npyz",
+ "serde",
+ "serde_yaml_ng",
+ "thiserror 2.0.21",
+ "uoc-numerics",
+ "zip",
+]
+
+[[package]]
 name = "uoc-campaign"
 version = "0.2.0"
 dependencies = [
@@ -6561,20 +6609,14 @@ dependencies = [
 name = "uoc-game"
 version = "0.2.0"
 dependencies = [
- "basisu_c_sys",
  "bevy",
- "image",
- "serde",
- "serde_yaml_ng",
  "thiserror 2.0.21",
  "uoc-domain",
  "uoc-interface",
- "uoc-numerics",
  "uoc-observation",
  "uoc-presentation",
  "uoc-rendering",
  "uoc-runtime",
- "zip",
 ]
 
 [[package]]
@@ -6679,6 +6721,7 @@ version = "0.2.0"
 dependencies = [
  "bevy",
  "thiserror 2.0.21",
+ "uoc-assets",
  "uoc-domain",
  "uoc-numerics",
  "uoc-presentation",

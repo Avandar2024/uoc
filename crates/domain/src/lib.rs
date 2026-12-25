@@ -12,3 +12,18 @@ pub use action_payloads::*;
 pub use actions::*;
 pub use events::*;
 pub use ids::*;
+
+/// Static display categories from the selected terrain catalog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum BoardTerrain {
+    Sea,
+    Open,
+    Forest,
+    Hills,
+    Mountain,
+    City,
+    Marsh,
+    Desert,
+    Tundra,
+    Bocage,
+}

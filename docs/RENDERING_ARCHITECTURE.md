@@ -4,6 +4,17 @@
 
 This renderer is **not** a second `GameState`. It consumes the sanitized `uoc-presentation::ProjectedObject`, `VisibleHex`, `ViewDetails`, `PresentationCue` and `VisibleFrame`. It MUST NOT import simulation, runtime or planning. It cannot infer a hex coordinate from `HexId`. The installed Ardennes LOD0 cache and its map registration are documented below. Other map families, LOD selection and full legacy shader parity remain **UNVERIFIED**.
 
+## Shader sources
+
+Use WESL for all project vertex, fragment and compute shaders. Keep custom
+modules alongside their Rust renderer and register them with Bevy's
+`embedded_asset!` and `embedded_path!`. Standard materials reuse Bevy
+0.20.1's `mesh.wesl`, `pbr.wesl` and `pbr_prepass.wesl`. The weather, line and sea materials use forward
+fragment stages in `preview_board/ground.wesl`, `preview_board/map_line.wesl`
+and `preview_board/sea.wesl`.
+The rendering contract checker covers project shader files and direct
+Rust shader constructors in apps, crates and assets.
+
 ## Technology selection
 
 | Area | Framework / format | Decision |
@@ -16,9 +27,139 @@ This renderer is **not** a second `GameState`. It consumes the sanitized `uoc-pr
 | Diagnostics | `DiagnosticRenderingPlugin` | Explicitly opt-in shared primitives, a 3D camera and light |
 | Animations | bounded `VisualCueQueue` from `PresentationCue` | Playback implementation deferred; never modify rules, do not guess timings |
 | Map overlays | `OverlayRegistry` and typed `OverlayLayer` | Reject unseen hex IDs and clear stale revisions. Diagnostic outlines use approved centers |
-| Advanced GPU features | **none yet** | No meshlets, compute culling, custom shaders, asset pipelines or hand-rolled instancing before profiling |
+| Advanced GPU features | **none yet** | No meshlets, compute culling, custom render graphs, asset pipelines or hand-rolled instancing before profiling |
 
 Avoid `petgraph`, reintroducing `GameState`, and adding render-graph plugins without evidence.
+
+## M9 terrain and decal decision for Bevy 0.20.1
+
+Dry terrain uses shared materials with the optional color grade. Roads, railways and rivers use indexed strips on visible relief patches.
+Their shared forward material extends StandardMaterial with the embedded
+`crates/rendering/src/preview_board/map_line.wesl` fragment shader. Bindings
+100 and 101 supply the strip and sampler. The shader feathers the strip edges
+using screen-space derivatives and feeds the sampled color and coverage
+to Bevy PBR lighting and post-processing. GPU appearance and performance remain UNVERIFIED.
+
+### Installed color lookup tables
+
+The battle adapter passes the scenario environment name to the renderer.
+The base config/env.yml selects cg_terrain and cg_units. The local default
+uses cg_neutral for terrain and cg_units_default for installed figures.
+Terrain includes the ground, vegetation, buildings, water and linear decals.
+Diagnostic flags, the HUD and campaign gallery retain their own colors.
+
+The original colorgrade entry in config/textures.yml specifies uncompressed
+RGB8, no sRGB conversion and no mip chain. The installed PNG strips place
+red along columns, green along rows and blue in horizontal slices, inferred
+from channel ramps. The upload uses RGBA8Unorm 3D textures with one level.
+cg_neutral is 32 × 32 × 32. The other three installed tables are 64 × 64 × 32.
+The WESL library colorgrade/lut.wesl samples at texel centers using hardware
+linear filtering on all three axes. Each name is uploaded once and the
+material extensions share bindings 110 and 111. Missing optional tables
+leave the corresponding base appearance unchanged.
+
+Hold F6 to preview cg_fow or F7 for cg_unplayable on projected terrain.
+Releasing both restores the environment grade. These controls neither
+request hidden cells nor change the playable area. No automatic tinted fog
+surface is drawn because concealed geometry is removed from this view.
+
+decompiled_renderer3d.py lines 302–305, 854–878 and 1001–1023 distinguish
+terrain and unit lookup tables using stencil and framebuffer passes. Here
+the forward materials convert bounded linear RGB to sRGB code values for
+lookup after PBR processing, then return to linear RGB and restore the HDR
+residual. Alpha is preserved. The lookup transfer function and visual parity
+with the original fullscreen pass are UNVERIFIED.
+
+### Snow and mud
+
+For snow and mud, ground.wesl uses the installed weather diffuse as its
+PBR base. The matching dry level-two texture supplies exposed soil at a
+lower resolution. The extension binds that texture and sampler at 100–101,
+a shared linear ground_noise image at 102 and its UV scale and weather
+selector at 103. The noise uses tile.ground_noise_ws_size from constants.yml
+with continuous map coordinates. See decompiled_view_tile.py NOISE_MAP_SCALE
+and decompiled_renderer3d.py ground_noise. Exact tile offsets, noise channel
+weights, slope response and roughness are UNVERIFIED preview choices.
+
+The fragment stage varies cover on the current cell only. It does not
+sample adjacent terrain or move vertices. The dry underlay adds about
+5.33 MiB per eligible index at 1024 square with mips. The shared 3000 by
+2580 noise image adds about 29.53 MiB as RGBA8. Missing optional data
+keeps the original diffuse material. Ground normal maps remain disabled.
+
+### Sea and river surfaces
+
+The board uploads the two water_n images once as linear repeating textures.
+Each layer uses its own constants.yml water velocity and scale. The sea
+extension binds the images at 100 and 102, the sampler at 101, flow vectors
+at 103 and 104 and the normalized water level at 105. The sea material is
+shared by visible sea meshes, including on maps without river lines. Missing
+water inputs retain the diagnostic sea palette. Missing normals also leave
+river decals static.
+
+The fragment shader compares the current fragment's elevation with
+tile.water_height divided by row pitch. Normal perturbation, shallow water
+tint, foam and grazing-angle color are visual approximations (UNVERIFIED).
+No neighboring cell or scene depth is sampled. The relief mesh, dark cut
+sides, selection anchors and picking geometry are unchanged. Screen-space
+derivatives attenuate distant waves. River strips also damp ripples and
+raise roughness near their painted banks.
+
+### Evidence from the local installation
+
+The launcher selects Sonnenwende. Its main.yml specifies europe_10 and snow.
+The inclusive bounds of playable_area are u=211..240 and v=147..168.
+All 660 entries in that **bounding rectangle** of game_data/ground.npz
+have index 0 (clear). This is not a playable-cell count. Ardennes also has
+only index 0. For a blending fixture, select an actual boundary in normandy_2
+(indices 0 and 3) and verify that both sides are in the observer's mask.
+
+The 12 level-zero ground_d KTX2 files are 4096 square, ETC1S, sRGB, with
+13 mip levels. At the current RGBA8 upload format, each full chain costs
+89,478,484 bytes, about 85.33 MiB. All 12 would total about 1 GiB before
+staging, CPU copies or normals. These numbers are computed from dimensions,
+not measured GPU residency. Only consider layers used by the selected
+map area and initial weather. Files ending in _01 through _05 are legacy
+mip levels, not additional material layers.
+
+All 12 ground_ns level-zero headers report ETC1S and sRGB. The base
+model_ns set reports UASTC and linear encoding. The filename rule in
+convert_dds.sh matches model_ns and names ending in _ns.dds but misses
+ground_ns/*_ns_00.dds. Verify source channel values and the conversion
+before enabling ground normals. Changing the GPU view alone cannot prove
+that the source samples survived conversion.
+
+### Choice by rendering job
+
+| Job | Proposed Bevy path | Constraints |
+|---|---|---|
+| Dry terrain | Shared base material with optional 3D LUT | No secondary soil texture |
+| Static road, rail and river markings | Indexed ribbon meshes using the diffuse atlas and StandardMaterial | Clip to visible relief triangles, interpolate elevation, carry cumulative distance across cuts and exclude from picking. Reuse atlas handles. |
+| Mixed ground after profiling | ExtendedMaterial with StandardMaterial as base and a 2D array binding | Validate equal extents, mip count and format. Set the layer and mip data order explicitly. Use separate layer indices and weights and blend before lighting. |
+| Small local marks | Optional ForwardDecal | Requires DepthPrepass. The diagnostic camera's SSAO already requires it. Screen-depth projection can hit units or extend beyond the allowed cell. Use only after receiver and visibility isolation are demonstrated. |
+| ClusteredDecal | Defer | Requires bindless textures and compatible hardware. Box projection can affect unrelated surfaces. |
+
+The 0.20.1 source references are bevy/examples/shader/extended_material.rs,
+array_texture.rs, bevy_pbr/src/decal/{forward,clustered}.rs and
+bevy_pbr/src/ssao/mod.rs. The extension example reserves bindings from
+100 and uses WESL. The array example uses a 2d_array binding and MeshTag.
+A tag selects a single layer. It cannot supply a spatial blend by itself.
+A texture array is independent of the bindless feature used by clustered
+decals. Keep the existing render graph.
+
+### Prototype acceptance
+
+1. Gather a baseline for visible cells, loaded materials, draw calls,
+   texture bytes, frame time and camera movement with the same camera path.
+2. Use one road crossing a slope and a visibility boundary. Attach the
+   clipped geometry to the visible parent, with no shadow casting or picking.
+   Validate disappearance on concealment, observer reset and observation
+   failure. No partial chunk may be shown without a validated fog mask.
+3. Compare the same scene with and without strips. Check joins, depth
+   fighting, atlas bleed and selection. Keep material handles shared.
+4. Only evaluate a mixed-ground shader on a verified multi-index scene.
+   Check palette fallback, array length and device limits. If chunk masking
+   is later introduced, test depth, shadow and prepass visibility too.
 
 ## Ordered ECS integration
 
@@ -105,7 +246,7 @@ parity and original parameter values are UNVERIFIED.
 | `build_tile_heightmap` | Requires a validated mapping from feature textures and scale parameters to height samples. |
 | `build_tile_normalmap` | Diagnostic terrain uses area-weighted mesh normals. Baking a normal texture is deferred. |
 | `trees` | Ardennes winter reads tree CSV instances, model geometry and the local cutout atlas. |
-| `water` | Sea cells use a shared wave pattern. Wave normals remain pending. Refraction also requires resolved scene color and depth. |
+| `water` | Sea and river materials share two animated normal maps. Refraction remains deferred. |
 | `render_fow_map` | The board uses a CPU visibility mask from `VisibleFrame`. A GPU mask is still needed for partial terrain chunks. |
 | `fog_of_war` | The board removes concealed cells and markers. Soft screen-space compositing requires a validated GPU mask. |
 | `unplayable_area` | Board geometry is limited to the approved playable layout. Edge shading still requires boundary geometry. |
@@ -189,10 +330,12 @@ playable patches. The images cover framing, relief, shadows, selection
 and fog boundaries. Movement and surface picking have separate Rust tests.
 These still frames provide no frame-time or interactive input measurements.
 
-## Installed Ardennes winter scenery
+## Installed winter scenery
 
-The preview selects this adapter only for the validated ardennes map and
-the scenario's initial snow hint. St. Vith main.yml supplies both values.
+The preview selects this adapter for snow on ardennes and english_channel.
+St. Vith uses snow and WAL uses pure_snow. The two maps reference the same
+supported winter tree variants and building meshes. WAL visual alignment
+remains UNVERIFIED.
 All textures and geometry are read from the user's trusted installation
 at runtime. No asset pack or extracted meshes are written by the adapter.
 Generated screenshots remain local. Redistribution rights are UNVERIFIED.
@@ -204,14 +347,35 @@ Generated screenshots remain local. Redistribution rights are UNVERIFIED.
   A weather-independent name is also supported. The suffix 00 denotes level
   zero. KTX2 files carry their own mip chain. Each used index shares a material.
   Missing archives or maps retain the diagnostic palette. Invalid arrays fail.
-  Water and unmapped cells keep their existing presentation.
+  Water uses the sea material when available. Unmapped cells keep their existing presentation.
 - Evidence comes from tools/map/decompiled_vector_map_base.py get_ground(),
   uoc2/common/decompiled_world_view.py lines 38–59, tools/map/processing/
   decompiled_ground_raster.py lines 64–80 and tools/prep/decompiled_ground.py
   lines 22–58. Ardennes contains only ground index 0 (clear), and St. Vith
   supplies snow. Map-space UVs repeat at tile_size / ground_color_map_scale.
   Exact orientation, blending and per-cell weather remain UNVERIFIED.
-  The former road, river and railway composite has been removed.
+  The preview binds shared ground materials directly. It does not blend edges.
+- Road, rail and river artwork comes from lines/*.yml and the matching NPY
+  coordinates. The map's assets.yml orders layers. Line parts can override
+  the subtype or feature. The lookup follows tools/map/decompiled_map_line.py
+  lines 143–169 and decompiled_line_parts.py lines 15–25. The strip size
+  comes from assets/meta/map/<layer>/<feature>.yml, as in
+  processing/decompiled_decal_tiles.py lines 21–28. Each referenced strip
+  is cropped from the level-zero decals_d atlas using its bin layout.
+  The preview selects rivers, roads and rail. Layer order comes from
+  assets.yml with a stable road-before-rail tie break. Material depth bias
+  follows this order. Major and minor rivers share two repeating water_n
+  normal maps when both files and constants.yml water settings exist. Missing
+  inputs leave the static decal intact. Wadi and ridge strips stay static.
+  World XZ scrolling, equal normal weighting and roughness are preview choices
+  (UNVERIFIED). Channel excavation remains deferred. The importer skips rotated entries.
+  Each style shares a repeating texture cropped from the atlas. The renderer
+  clips relief top faces against the strip sides and bisector planes, interpolating
+  heights and using cumulative map distance for U. Each cell caches the resulting
+  mesh per style on first visibility. Child entities follow parent concealment
+  and ignore picking and shadow casting. The two-half-width miter limit, straight
+  segments and depth bias are preview choices. Sharp turns, bridge spans and
+  transitions across the diagnostic bevel gaps remain UNVERIFIED.
 - The two tree models use the snow quadrants documented in
   assets/atlases/trees_d/0001_0512.yml. The UV transform follows
   decompiled/engine/gl/decompiled_model_manager.py lines 84–91.
@@ -228,18 +392,32 @@ Generated screenshots remain local. Redistribution rights are UNVERIFIED.
   are spawned. The installed_winter_features_follow_visibility test checks
   picking invariance and removal of a visible cell with its children.
 
-## Presentation art interfaces
+## Asset and presentation boundaries
 
-Implement `FigureSource::load` in apps/game/src/art.rs or a provider module.
-Register providers in priority order at the figures::install call in main.rs.
-Return Ok(None) for unsupported tags, Err for corrupt data and Ok(Some(FigureAsset))
-for a mesh, material, optional diffuse image and local poses. The first match
-wins. The installer resolves each unique tag once and shares GPU handles.
-Installed selects the scenario package or base for unpackaged scenarios.
+- `crates/assets` reads trusted local metadata and compressed content. It
+  returns CPU geometry, RGBA mip levels, placement records and static map data.
+  `zip` opens NPZ members. `npyz` derives typed readers for packed, floating
+  point and tree vertices. The model adapter bounds the decoded payload,
+  validates indices and converts packed normals and UVs. Numeric fields for
+  existing grid and height adapters continue through `uoc-numerics`.
+- `crates/rendering/src/scene.rs` takes a static board, a fixed viewer and
+  approved friendly tags. It creates Bevy meshes, textures, shared handles
+  and the terrain layout. Only projected identities and the current visible
+  mask drive spawning. Asset loading never receives a simulation session.
+- `apps/game/src/scene.rs` separates runtime ownership from the static
+  inputs and gives the returned friendly labels to the HUD. Cross-crate
+  integration fixtures live beside this adapter.
 
-For scenery attached to visible cells implement BoardArt and wrap it in
-BoardSkin at startup. Keep visibility and picking in the board projection.
-Winter is the reference provider.
+Implement `FigureSource::load` in `crates/rendering/src/art.rs` or a provider
+module. Register providers at the call to `figures::install` in the renderer.
+Return `Ok(None)` for unsupported tags and an error for corrupt resources.
+The first provider returning a figure wins. Meshes and materials are shared
+per unique tag. The installed catalog selects the scenario package or base
+for unpackaged scenarios.
+
+For scenery implement `BoardArt` and wrap it in `BoardSkin`. The scenery
+adapter in `uoc-assets` selects verified variants. Visibility and picking
+stay with the projected board. Earlier GPU captures predate this split.
 
 ## Friendly unit figures
 
@@ -266,12 +444,47 @@ The installed_figures_follow_projected_units_only test verifies turret and
 body counts, child selection, the HUD name, projected movement, cleanup and
 contact isolation. Local Vulkan captures are in generated-game-assets/st-vith-models.
 
+## Static campaign gallery
+
+```sh
+./scripts/game-local --campaign _packages/dlc10/data/campaigns/ardennes.usc
+```
+
+This entry point opens a separate 2D gallery without a battle session. Left
+and right arrows select pages, equals and minus zoom, WASD pans, Home resets
+the view, and H toggles hatching. Hover selects the last covered layer.
+Campaign branch alternatives from segments_in and tokens_in are browsable
+independently. The gallery makes no progression decisions. Pages with the
+same backdrop and ordered mask references appear once. Labels and cinematic
+scripts are outside this preview.
+
+The camera, placement, border and reference UV rectangle come from
+base/config/campaign_render.yml. See decompiled_campaign_renderer.py
+lines 39–91 and the selected cinematics/*/campaign_map.yml. An inverse
+plane projection maps the paper image to the mask coordinates. Alignment,
+palette, line weights and transition timing are UNVERIFIED visual choices.
+
+The CPU computes a bounded eight-neighbor signed chamfer distance. RG8Unorm
+stores source coverage and distance in eighth-pixel units centered at 128.
+The WESL material composites up to four layers in declared order. Equal PNG
+bytes reuse CPU fields across adjacent requests. Later pages build masks
+on a worker. Transitions temporarily retain two GPU arrays (about 81 MiB
+each at 3366 by 3164), then release the former handle. Only pages sharing
+a backdrop interpolate. Stage changes do not represent a simulated front.
+
 ## Converted local assets
 
-Run `./scripts/game-local` to open St. Vith with models and textures from
+Run `./scripts/game-local` to open Sonnenwende with models and textures from
 `local-game-assets`, even when the original installation exists. To choose
 another scenario, pass `--battle _packages/…` relative to that root.
 The launcher leaves the default source for other development tools unchanged.
+
+Sonnenwende uses europe_10, snow and the Axis seat followed by the Soviet
+seat (DLC10 ardennes.usc/scenarios/sonnenwende/main.yml). Local IDs are
+Allies 1, Axis 2 and Soviet 3. The preview and terminal import all seven
+take_hold locations and the unit_kill goal from objectives.yml. A unit
+target has no map marker. Its identity stays inside the simulation.
+The terminal's goals command reports earned objective prestige.
 
 From the workspace root, explicitly select the converted installation when
 the original installation also exists. The preview still needs the matching

@@ -109,12 +109,8 @@ pub(crate) fn initialize_hub_network(
     }
     let mut relief = BTreeMap::new();
     for (&id, cell) in state.map().cells() {
-        if let Some(properties) = layers
-            .terrain
-            .code_at(id)
-            .map_err(|_| mismatch.clone())?
-            .and_then(|c| table.properties(c))
-        {
+        let code = layers.terrain.resolved_code_at(id).map_err(|_| mismatch.clone())?;
+        if let Some(properties) = table.properties(code) {
             relief.insert(id, properties.relief);
         }
         let uv = grid.uv(id).map_err(|_| mismatch.clone())?;

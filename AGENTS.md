@@ -4,7 +4,7 @@ This file is the authoritative instruction set. [`docs/README.md`](docs/README.m
 
 ## Workflow and evidence
 
-- Follow the applicable milestone in `agent/tasks.yaml`; do not implement unrelated gameplay. Check the working diff and `agent/COORDINATION.md` before potentially overlapping work.
+- Follow the applicable milestone in `agent/tasks.yaml`; do not implement unrelated gameplay. Check the working diff before potentially overlapping work.
 - Read the contract documents relevant to files being changed, rather than pre-reading unrelated areas. The type, action, error, ECS, rendering, persistence, numerical, and AI gates below name those documents.
 - Before implementing any command, read `docs/ACTION_CONTRACTS.md`; preserve every entry in `docs/action_inventory.csv` and run `python3 scripts/check_action_inventory.py`.
 - Decompiled files are evidence, not guaranteed-correct source. Ninety of 272 `uoc2` Python files have failure markers. Never execute extracted Python. Do not invent game rules, save schemas, or asset rights; mark uncertainty `UNVERIFIED` and cite evidence.

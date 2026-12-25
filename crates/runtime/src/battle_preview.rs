@@ -3,8 +3,8 @@ use crate::RuntimePlugin;
 use bevy::prelude::Vec3;
 use std::path::Path;
 use thiserror::Error;
+pub use uoc_domain::BoardTerrain;
 use uoc_domain::HexId;
-pub use uoc_simulation::BoardTerrain;
 use uoc_simulation::{LocalBattle, LocalBattleError};
 
 #[derive(Debug, Error)]
@@ -20,6 +20,7 @@ pub struct BattlePreview {
     pub own_model_tags: std::collections::BTreeMap<uoc_domain::UnitId, String>,
     /// Static material selector for the initial preview.
     pub ground_weather: &'static str,
+    pub environment: String,
     pub map_root: std::path::PathBuf,
     pub coordinates: Vec<(HexId, [i32; 2])>,
     pub runtime: RuntimePlugin,
@@ -52,6 +53,7 @@ impl BattlePreview {
                 uoc_simulation::WeatherKind::Mud => "mud",
                 uoc_simulation::WeatherKind::Dry => "dry",
             },
+            environment: battle.environment,
             viewer: battle.first_faction,
             own_model_tags: battle.own_model_tags,
             map_root: Path::new(&source)

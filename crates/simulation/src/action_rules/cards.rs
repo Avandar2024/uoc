@@ -184,16 +184,14 @@ fn apply_asset_reward(
     reward: &crate::AssetCardReward,
     secondary: bool,
 ) -> Result<DomainEvent, SimulationError> {
-    let (num, total) = match reward.reward_type.as_str() {
-        "asset_1" => (1, false),
-        "uses_1" => (1, true),
-        "uses_3" => (3, true),
-        _ if secondary => {
+    let (num, total) = match reward.increment() {
+        Some(increment) => increment,
+        None if secondary => {
             return Err(SimulationError::InvariantViolation {
                 reason: "invalid secondary theater asset reward",
             });
         }
-        _ => return Err(RuleRejection::InvalidCardReward.into()),
+        None => return Err(RuleRejection::InvalidCardReward.into()),
     };
     let add = |counter: &mut u32, n| -> Result<(), SimulationError> {
         *counter = counter

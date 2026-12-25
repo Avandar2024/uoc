@@ -442,7 +442,7 @@ fn turn_start_requires_incoming_seat_and_round_trips_both_sides() {
 
 #[test]
 fn final_phase_settles_goal_and_reward_in_one_reversible_transition() {
-    use uoc_scenario::scenario_rasters::battle::{Hold, ObjectiveRule, Reward};
+    use uoc_scenario::scenario_rasters::battle::{GoalCondition, ObjectiveRule, Reward};
 
     let mut s = marching_session();
     s.state.num_turns = 1;
@@ -457,7 +457,7 @@ fn final_phase_settles_goal_and_reward_in_one_reversible_transition() {
             primary: true,
             rule: ObjectiveRule {
                 deadline: 1,
-                hold: Hold::ThroughEnd,
+                condition: GoalCondition::ThroughEnd,
                 reward: Some(Reward::HqUpgrade),
             },
             status: GoalStatus::Pending,
@@ -543,4 +543,109 @@ fn tactical_observation_is_unchanged_by_hidden_enemy_state() {
         .remove(&TARGET);
     let revealed = s.tactical_observation(F).unwrap();
     assert!(revealed.tactics().unwrap().attacks.contains(&(A, D)));
+}
+
+#[test]
+fn objective_rewards_are_atomic_reversible_and_paid_once() {
+    use uoc_scenario::scenario_rasters::battle::{GoalCondition, ObjectiveRule, Reward};
+
+    let mut s = marching_session();
+    s.state.num_turns = 2;
+    let location = ObjectiveId(1);
+    let kill = ObjectiveId(2);
+    let obj = s.state.objectives.get_mut(&location).unwrap();
+    obj.at = Some(FROM);
+    obj.player_faction = Some(F);
+    obj.controlling_faction = Some(F);
+    s.state.objectives.insert(
+        kill,
+        ObjectiveState {
+            id: kill,
+            at: None,
+            player_faction: Some(F),
+            controlling_faction: None,
+            primary: false,
+        },
+    );
+    s.state.battle_resources.kill_targets.insert(kill, D);
+    for (id, condition, reward) in [
+        (
+            location,
+            GoalCondition::Capture,
+            Reward::Prestige { prestige: 30 },
+        ),
+        (
+            kill,
+            GoalCondition::UnitKill,
+            Reward::Specialist {
+                spec_type: "fixture".into(),
+            },
+        ),
+    ] {
+        s.state.battle_resources.goals.insert(
+            id,
+            BattleGoal {
+                primary: id == location,
+                rule: ObjectiveRule {
+                    deadline: 2,
+                    condition,
+                    reward: Some(reward),
+                },
+                status: GoalStatus::Pending,
+            },
+        );
+    }
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    let original = s.state.clone();
+    let target = s.state.units.get_mut(&D).unwrap();
+    target.active_steps = 0;
+    target.action_points = 0;
+    target.move_points = 0;
+    target.suppressed_steps = 2;
+    target.recovery_queue.as_mut().unwrap().inactive = vec![RecoveryLoss::Step; 2];
+    let pending = s.player_seat(F).submit(end.clone()).unwrap();
+    assert_eq!(
+        s.state.battle_resources.goals[&kill].status,
+        GoalStatus::Pending
+    );
+    assert!(s.state.battle_resources.specialist_reserves.is_empty());
+    crate::transition::undo_delta(&mut s.state, pending.delta()).unwrap();
+
+    s.state = original;
+    let target = s.state.units.get_mut(&D).unwrap();
+    target.active_steps = 0;
+    target.action_points = 0;
+    target.move_points = 0;
+    target.at = None;
+    s.state
+        .battle_resources
+        .objective_prestige
+        .insert(F, i64::MAX);
+    let before = s.state.clone();
+    assert!(matches!(
+        s.player_seat(F).submit(end.clone()),
+        Err(SimulationError::InvalidPatch(_))
+    ));
+    assert_eq!(s.state, before);
+    s.state.battle_resources.objective_prestige.clear();
+    let initial = s.state.clone();
+    let first = s.player_seat(F).submit(end).unwrap();
+    assert_eq!(
+        s.state.battle_resources.goals[&kill].status,
+        GoalStatus::Achieved
+    );
+    let start = ActionIntent::new(s.revision(), GameAction::StartTurn { complete: false });
+    let second = s.player_seat(E).submit(start).unwrap();
+    assert_eq!(s.objective_prestige(F), None);
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    let third = s.player_seat(E).submit(end).unwrap();
+    assert_eq!(s.objective_prestige(F), Some(30));
+    assert_eq!(
+        s.state.battle_resources.specialist_reserves[&F],
+        ["fixture"]
+    );
+    for transition in [third, second, first] {
+        crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+    }
+    assert_eq!(s.state, initial);
 }

@@ -1,10 +1,15 @@
-use super::*;
+use bevy::prelude::*;
 use std::path::Path;
 use uoc_domain::HexId;
 use uoc_interface::{CommandHudPlugin, InterfacePlugin};
 use uoc_observation::{EnemyContact, OwnUnitView, PlayerObservation, VisibleParts};
 use uoc_presentation::{InspectedObject, PresentationPlugin};
+use uoc_presentation::{ProjectedObject, VisibleFrame, VisibleKey};
 use uoc_rendering::{RenderSpatialLayout, RenderingPlugin, VisualAssetCatalog};
+use uoc_rendering::{
+    art::{FigureSource, Installed},
+    figures::install,
+};
 use uoc_runtime::BattlePreview;
 
 #[test]
@@ -39,24 +44,24 @@ fn installed_figures_follow_projected_units_only() {
             ])
             .unwrap(),
         );
-    let source =
-        crate::art::installed::Installed::open(&battle.map_root, Path::new("_packages/dlc10"))
-            .unwrap();
-    install(&mut app, battle.viewer, &battle.own_model_tags, &[&source]).unwrap();
-    let figures = app.world().resource::<Figures>();
-    assert_eq!(figures.tags.len(), 17);
-    assert_eq!(figures.catalog.len(), 4);
-    let tank = &figures.catalog["ger_pz_dlc10"];
-    let mesh = app
-        .world()
-        .resource::<Assets<Mesh>>()
-        .get(&tank.mesh)
-        .unwrap();
+    let map =
+        uoc_rendering::scene::MapAssets::open(&battle.map_root, battle.ground_weather).unwrap();
+    let source = Installed::open(&map, Path::new("_packages/dlc10")).unwrap();
+    let names = install(&mut app, battle.viewer, &battle.own_model_tags, &[&source]).unwrap();
+    assert_eq!(names.len(), 17);
+    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 4);
+    app.insert_resource(uoc_interface::OwnUnitLabels {
+        viewer: battle.viewer,
+        names,
+    });
+    let tank = source.load("ger_pz_dlc10").unwrap().unwrap();
+    let mesh = &tank.mesh;
     assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_TANGENT));
-    let paint = app
-        .world()
-        .resource::<Assets<StandardMaterial>>()
-        .get(&tank.paint)
+    let materials = app.world().resource::<Assets<StandardMaterial>>();
+    let paint = materials
+        .iter()
+        .map(|(_, m)| m)
+        .find(|m| m.base_color_texture.is_some() && m.normal_map_texture.is_some())
         .unwrap();
     assert_eq!(paint.normal_map_texture, paint.specular_texture);
     let map = app
@@ -68,9 +73,17 @@ fn installed_figures_follow_projected_units_only() {
         map.texture_descriptor.format,
         bevy::render::render_resource::TextureFormat::Rgba8Unorm
     );
+    assert!(tank.normal_specular.is_some());
     assert_eq!(mesh.count_vertices(), 660 + 4197);
     assert_eq!(mesh.indices().unwrap().len(), 3 * (569 + 3190));
-    let id_for = |tag: &str| *figures.tags.iter().find(|(_, t)| *t == tag).unwrap().0;
+    let id_for = |tag: &str| {
+        *battle
+            .own_model_tags
+            .iter()
+            .find(|(_, t)| *t == tag)
+            .unwrap()
+            .0
+    };
     let infantry = id_for("ger_wvg_dlc10");
     let vehicle = id_for("ger_pzgr_dlc10");
     // Even a contact whose numeric ID matches a catalog entry cannot bind it.
@@ -166,73 +179,4 @@ fn installed_figures_follow_projected_units_only() {
         app.world_mut().query::<&Mesh3d>().iter(app.world()).count(),
         0
     );
-}
-
-struct TestSource {
-    calls: std::cell::Cell<usize>,
-    result: Result<Option<&'static str>, &'static str>,
-}
-
-impl TestSource {
-    fn new(result: Result<Option<&'static str>, &'static str>) -> Self {
-        Self {
-            calls: default(),
-            result,
-        }
-    }
-}
-
-impl FigureSource for TestSource {
-    fn load(&self, _: &str) -> Result<Option<crate::art::FigureAsset>, Error> {
-        self.calls.set(self.calls.get() + 1);
-        Ok(self
-            .result
-            .map_err(Error::Format)?
-            .map(|name| crate::art::FigureAsset {
-                name: name.into(),
-                mesh: Cuboid::default().into(),
-                material: default(),
-                diffuse: None,
-                normal_specular: None,
-                poses: vec![Transform::IDENTITY],
-            }))
-    }
-}
-
-#[test]
-fn ordered_sources_decode_each_type_once_and_share_handles() {
-    let mut app = App::new();
-    app.init_resource::<Assets<Mesh>>()
-        .init_resource::<Assets<StandardMaterial>>();
-    let first = TestSource::new(Ok(None));
-    let second = TestSource::new(Ok(Some("model")));
-    let unused = TestSource::new(Err("unexpected source"));
-    let tags = BTreeMap::from([
-        (UnitId(1), "same".to_string()),
-        (UnitId(2), "same".to_string()),
-    ]);
-    install(&mut app, FactionId(1), &tags, &[&first, &second, &unused]).unwrap();
-    assert_eq!(
-        (first.calls.get(), second.calls.get(), unused.calls.get()),
-        (1, 1, 0)
-    );
-    assert_eq!(app.world().resource::<Figures>().catalog.len(), 1);
-    assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 1);
-    assert_eq!(
-        app.world()
-            .resource::<uoc_interface::OwnUnitLabels>()
-            .names
-            .len(),
-        2
-    );
-}
-
-#[test]
-fn corrupt_source_does_not_silently_substitute_art() {
-    let failed = TestSource::new(Err("bad metadata"));
-    let unused = TestSource::new(Ok(Some("wrong")));
-    let tags = BTreeMap::from([(UnitId(1), "unit".to_string())]);
-    let result = install(&mut App::new(), FactionId(1), &tags, &[&failed, &unused]);
-    assert!(matches!(result, Err(Error::Format("bad metadata"))));
-    assert_eq!(unused.calls.get(), 0);
 }

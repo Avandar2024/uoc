@@ -7,11 +7,7 @@ use bevy::{
 #[error("invalid RGBA8 mip chain")]
 pub struct InvalidMipChain;
 
-#[derive(Clone, Copy)]
-pub enum TextureRole {
-    Diffuse,
-    NormalSpecular,
-}
+pub use uoc_assets::texture::TextureRole;
 
 /// Build a single texture from consecutive RGBA8 levels, largest first.
 pub fn material_rgba(
@@ -42,7 +38,7 @@ pub fn material_rgba(
         TextureDimension::D2,
         match role {
             TextureRole::Diffuse => TextureFormat::Rgba8UnormSrgb,
-            TextureRole::NormalSpecular => TextureFormat::Rgba8Unorm,
+            TextureRole::NormalSpecular | TextureRole::Noise => TextureFormat::Rgba8Unorm,
         },
         Default::default(),
     );

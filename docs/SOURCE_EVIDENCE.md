@@ -216,8 +216,14 @@ weather, traffic, bridge or ownership costs.
 and `undef_terrain` arrays from `game_data/terrain.npz`;
 `decompiled_calculate_terrain.py:52-60` constructs a boolean undefined mask.
 The numeric adapter reads these with `ndarray-npy` and rejects mismatched shapes.
-It conservatively reports masked cells as undefined; no conclusion about their
-gameplay impassability is implied. `decompiled_hexmap.py:30-62` gives the UV
+The raw code_at API preserves the undefined mask for raster diagnostics.
+Installed battles use resolved_code_at for terrain, matching the sea predicate
+in decompiled_vector_map_base.py:358–359. The mask comes from two coastline
+thresholds, separately from the terrain assignment (decompiled_calculate_terrain.py:49–60).
+Sonnenwende units.yml places unit 392 at [239, 154], where europe_10
+terrain.npz records undef_terrain=true and terrain=7 (SWP in terrain.yml).
+Applying the same classification to supply and combat is inferred, with
+legacy routing parity UNVERIFIED. `decompiled_hexmap.py:30-62` gives the UV
 neighbor table and bounds; `decompiled_vector_map_base.py:359,389-396` uses UV
 to index terrain. `LegacyGrid` uses that explicit convention and creates a
 scaffold-owned grid-local linear ID (not an original game identifier). The

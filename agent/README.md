@@ -1,6 +1,6 @@
 # Agent task index
 
-For repository rules, read [`../AGENTS.md`](../AGENTS.md). Before editing, inspect the working diff and [`COORDINATION.md`](COORDINATION.md), then select the relevant milestone from [`tasks.yaml`](tasks.yaml). Read only the task contract and design references relevant to the files you will change. These task files do not override `AGENTS.md`.
+For repository rules, read [`../AGENTS.md`](../AGENTS.md). Before editing, inspect the working diff , then select the relevant milestone from [`tasks.yaml`](tasks.yaml). Read only the task contract and design references relevant to the files you will change. These task files do not override `AGENTS.md`.
 
 | Area | Task contract | Main design reference |
 |---|---|---|
@@ -13,4 +13,4 @@ For repository rules, read [`../AGENTS.md`](../AGENTS.md). Before editing, inspe
 | AI lifecycle | [`AI_BEHAVIOR_TASK.md`](AI_BEHAVIOR_TASK.md) | `docs/AI_BEHAVIOR_SOURCE_MAP.md` |
 | AI strategy | [`AI_STRATEGY_TASK.md`](AI_STRATEGY_TASK.md) | `docs/AI_STRATEGY_ARCHITECTURE.md` |
 
-`COORDINATION.md` is an asynchronous log, not a specification. `tasks.yaml` is a milestone checklist, not permission to infer unverified game rules.
+`tasks.yaml` is a milestone checklist, not permission to infer unverified game rules.

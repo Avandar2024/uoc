@@ -109,18 +109,45 @@ impl SimulationSession {
         if !doc.objectives.keys().eq(doc.objective_rules.keys()) {
             return Err(invalid());
         }
+        use uoc_scenario::scenario_rasters::battle::{GoalCondition, ObjectiveTarget};
+        // The first seat's theater inventory has a single owner. Move it into
+        // the deck budget only for battles that can award playable cards.
+        if doc.objective_rules.values().any(|rule| matches!(
+            &rule.reward, Some(uoc_scenario::scenario_rasters::battle::Reward::DeckCard(_))
+        )) {
+            let first = layers.turn_sequence[0];
+            session = session.with_card_budget(crate::BattleCardBudget {
+                deck: BTreeMap::new(),
+                prestige: 0,
+                player_assets: stocks.remove(&first).ok_or_else(invalid)?,
+                pending_rewards: None,
+                conference_stores: None,
+            })?;
+        }
+        let mut objectives = Vec::new();
         for (id, rule) in doc.objective_rules {
-            let &(_, _, primary) = doc.objectives.get(&id).ok_or_else(invalid)?;
+            let &(target, player, primary) = doc.objectives.get(&id).ok_or_else(invalid)?;
+            let at = match (target, rule.condition) {
+                (ObjectiveTarget::Unit(unit), GoalCondition::UnitKill) => {
+                    let target = session.state.units.get(&unit).ok_or_else(invalid)?;
+                    if target.faction == player || target.at.is_none() {
+                        return Err(invalid());
+                    }
+                    session.state.battle_resources.kill_targets.insert(id, unit);
+                    None
+                }
+                (ObjectiveTarget::Location(hex), condition) if condition != GoalCondition::UnitKill =>
+                    Some(hex),
+                _ => return Err(invalid()),
+            };
             session.state.battle_resources.goals.insert(id, crate::BattleGoal {
                 primary, rule, status: crate::GoalStatus::Pending,
             });
+            objectives.push(ObjectiveState {
+                id, at, player_faction: Some(player), primary,
+                controlling_faction: at.and_then(|h| doc.scenario.initial_ownership.get(&h).copied().flatten()),
+            });
         }
-        let objectives = doc.objectives.into_iter().map(|(id, (at, player, primary))| {
-            ObjectiveState {
-                id, at: Some(at), player_faction: Some(player), primary,
-                controlling_faction: doc.scenario.initial_ownership.get(&at).copied().flatten(),
-            }
-        });
         session = session.with_recon_inputs(layers.terrain.grid(), stocks)?
             .with_routed_combat(orders, seed, objectives)?;
         // Only the original scenario entry point creates initial sight. Ordinary
@@ -149,6 +176,14 @@ impl SimulationSession {
                 || self.state.turn.phase_kind == uoc_domain::PhaseKind::Completed))
                 .then_some((id, goal))
         })
+    }
+
+    /// Earned in this battle only. Use the same seat policy as battle_goals.
+    pub fn objective_prestige(&self, viewer: uoc_domain::FactionId) -> Option<i64> {
+        (self.state.factions.contains_key(&viewer)
+            && (viewer == self.state.turn.active_faction
+                || self.state.turn.phase_kind == uoc_domain::PhaseKind::Completed))
+            .then(|| self.state.battle_resources.objective_prestige.get(&viewer).copied().unwrap_or(0))
     }
 
     /// Outcome is relative to the first faction. Surrender identifies the conceding seat.

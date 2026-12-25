@@ -32,7 +32,7 @@ fn current(frame: &VisibleFrame, request: &RouteRequest) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn collect(
-    relief: Option<Res<crate::relief::Relief>>,
+    relief: Option<Res<uoc_rendering::relief::Relief>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     frame: Res<VisibleFrame>,

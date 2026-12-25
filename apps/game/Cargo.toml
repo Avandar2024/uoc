@@ -5,14 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-basisu_c_sys = { version = "=0.9.1", features = ["extra"] }
-image = { version = "=0.25.10", default-features = false, features = ["png", "dds"] }
-zip = { version = "=6.0.0", default-features = false, features = ["deflate"] }
-uoc-numerics.workspace = true
-serde_yaml_ng.workspace = true
-serde.workspace = true
 thiserror.workspace = true
-bevy = { workspace = true, features = ["pbr_specular_textures"] }
+bevy.workspace = true
 uoc-runtime = { workspace = true }
 uoc-rendering = { workspace = true }
 uoc-interface = { workspace = true }

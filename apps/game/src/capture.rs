@@ -15,7 +15,7 @@ pub fn run(
     output: Res<Capture>,
     frame: Res<VisibleFrame>,
     layout: Res<RenderSpatialLayout>,
-    relief: Res<crate::relief::Relief>,
+    relief: Res<uoc_rendering::relief::Relief>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     mut count: Local<u32>,
 ) {

@@ -8,5 +8,6 @@ license.workspace = true
 uoc-domain.workspace = true
 uoc-numerics.workspace = true
 uoc-presentation.workspace = true
-bevy.workspace = true
+uoc-assets.workspace = true
+bevy = { workspace = true, features = ["pbr_specular_textures"] }
 thiserror.workspace = true
