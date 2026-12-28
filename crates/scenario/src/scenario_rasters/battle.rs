@@ -3,13 +3,13 @@
 mod branches;
 mod cards;
 mod map;
-pub use branches::HqBranch;
-pub use cards::{AssetCardReward, DeckReward};
 use super::ScenarioRasters;
 use crate::{
     InitialHq, InitialUnit, RecoveryMovement, ScenarioDefinition, ScenarioImportError as Error,
     ScenarioParameters, ScenarioResult, terrain_supply::TerrainSupplyTable,
 };
+pub use branches::HqBranch;
+pub use cards::{AssetCardReward, DeckReward};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -161,12 +161,23 @@ struct Location {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reward {
-    Token { token: String },
-    Prestige { prestige: u32 },
+    Token {
+        token: String,
+    },
+    Prestige {
+        prestige: u32,
+    },
     HqUpgrade,
-    Supply { orig_supply: Option<u8> },
-    Specialist { spec_type: String },
-    Card { card_type: String, unit_id: Option<u32> },
+    Supply {
+        orig_supply: Option<u8>,
+    },
+    Specialist {
+        spec_type: String,
+    },
+    Card {
+        card_type: String,
+        unit_id: Option<u32>,
+    },
     // Only the trusted catalog resolver may populate these fields.
     #[serde(skip)]
     DeckCard(DeckReward),
@@ -243,8 +254,16 @@ fn read<T: serde::de::DeserializeOwned>(path: PathBuf) -> ScenarioResult<T> {
     Ok(serde_yaml_ng::from_str(&text)?)
 }
 
-fn catalog<T: serde::de::DeserializeOwned>(root: &Path, group: &str, tag: &str) -> ScenarioResult<T> {
-    if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+fn catalog<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    group: &str,
+    tag: &str,
+) -> ScenarioResult<T> {
+    if tag.is_empty()
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
         return Err(invalid("invalid entity type identifier"));
     }
     read(root.join(group).join(format!("{tag}.yml")))
@@ -271,8 +290,11 @@ impl ScenarioRasters {
     ) -> ScenarioResult<BattleDocument> {
         use uoc_domain::ActionKind::{ElasticDefense, NoRetreat, Rearguard};
         let root = &self.scenario_root;
-        let campaign = root.parent().filter(|p| p.ends_with("scenarios"))
-            .and_then(Path::parent).ok_or_else(|| invalid("expected campaign scenario directory"))?;
+        let campaign = root
+            .parent()
+            .filter(|p| p.ends_with("scenarios"))
+            .and_then(Path::parent)
+            .ok_or_else(|| invalid("expected campaign scenario directory"))?;
         let main: Main = read(root.join("main.yml"))?;
         let grid = self.terrain.grid();
         let cell = |[u, v]: [usize; 2]| -> ScenarioResult<HexId> {
@@ -282,11 +304,16 @@ impl ScenarioRasters {
             }
             Ok(h)
         };
-        let faction = |name: &str| self.phase_factions.get(name).copied()
-            .ok_or_else(|| invalid("unknown roster faction"));
+        let faction = |name: &str| {
+            self.phase_factions
+                .get(name)
+                .copied()
+                .ok_or_else(|| invalid("unknown roster faction"))
+        };
         let objects = self.load_initial_objects(table)?;
         let map = self.battle_map(table, &objects)?;
-        let nationalities: BTreeMap<String, Nationality> = read(entity_types.join("nationalities.yml"))?;
+        let nationalities: BTreeMap<String, Nationality> =
+            read(entity_types.join("nationalities.yml"))?;
         let mut recovery_terms = BTreeMap::new();
         let mut pools = BTreeMap::new();
         let mut hqs = Vec::new();
@@ -297,8 +324,13 @@ impl ScenarioRasters {
             let ty: HqType = catalog(entity_types, "hq_types", &h.template)?;
             let hq = HqId(h.id);
             if h.force_pool.iter().any(|row| {
-                row.nationality.is_empty() || row.equipment.is_some() == row.spec.is_some()
-                    || row.equipment.as_ref().or(row.spec.as_ref()).is_some_and(String::is_empty)
+                row.nationality.is_empty()
+                    || row.equipment.is_some() == row.spec.is_some()
+                    || row
+                        .equipment
+                        .as_ref()
+                        .or(row.spec.as_ref())
+                        .is_some_and(String::is_empty)
             }) {
                 return Err(invalid("invalid HQ force pool row"));
             }
@@ -307,21 +339,32 @@ impl ScenarioRasters {
             branch_levels.insert(hq, branches::roster(&h.branch_levels)?);
             terms.extend(branches::command_terms(hq, h.branch_levels, h.branches)?);
             hqs.push(InitialHq {
-                id: hq, faction: faction(&ty.faction)?, at: h.uv.map(cell).transpose()?,
-                supply: h.supply, max_cp: h.max_cp, cp: h.cp.unwrap_or(h.max_cp),
-                motor_pool_branch: None, motor_pool_flag: false,
+                id: hq,
+                faction: faction(&ty.faction)?,
+                at: h.uv.map(cell).transpose()?,
+                supply: h.supply,
+                max_cp: h.max_cp,
+                cp: h.cp.unwrap_or(h.max_cp),
+                motor_pool_branch: None,
+                motor_pool_flag: false,
             });
         }
         let mut identities = BTreeMap::new();
         for identity in read::<Vec<Identity>>(campaign.join("units.yml"))? {
-            let model = upgrades.model(UnitId(identity.id)).map(str::to_owned).unwrap_or(identity.tag);
+            let model = upgrades
+                .model(UnitId(identity.id))
+                .map(str::to_owned)
+                .unwrap_or(identity.tag);
             if identities.insert(identity.id, model).is_some() {
                 return Err(invalid("duplicate campaign unit identity"));
             }
         }
         let mut defenses = BTreeMap::new();
-        for (ids, order) in [(main.no_retreat_units, NoRetreat), (main.rearguard_units, Rearguard),
-            (main.elastic_defense_units, ElasticDefense)] {
+        for (ids, order) in [
+            (main.no_retreat_units, NoRetreat),
+            (main.rearguard_units, Rearguard),
+            (main.elastic_defense_units, ElasticDefense),
+        ] {
             for raw in ids {
                 if defenses.insert(UnitId(raw), order).is_some() {
                     return Err(invalid("conflicting unit defense orders"));
@@ -334,25 +377,33 @@ impl ScenarioRasters {
         let mut occupied = BTreeSet::new();
         for row in read::<Vec<Placement>>(root.join("units.yml"))? {
             let unit = UnitId(row.id);
-            let tag = row.tag.or_else(|| identities.get(&row.id).cloned())
+            let tag = row
+                .tag
+                .or_else(|| identities.get(&row.id).cloned())
                 .ok_or_else(|| invalid("unit missing campaign identity"))?;
             if !types.contains_key(&tag) {
                 types.insert(tag.clone(), catalog(entity_types, "unit_types", &tag)?);
             }
-            let ty = types.get(&tag).ok_or_else(|| invalid("missing unit type"))?;
+            let ty = types
+                .get(&tag)
+                .ok_or_else(|| invalid("missing unit type"))?;
             let equipment = match (&ty.equipment, ty.equipment_q) {
                 (None, 0) => None,
-                (Some(tag), q @ (1 | 2)) if !tag.is_empty() && tag != "infantry" => {
-                    Some((tag.clone(), std::num::NonZeroU8::new(q).ok_or_else(|| invalid("zero equipment count"))?))
-                }
+                (Some(tag), q @ (1 | 2)) if !tag.is_empty() && tag != "infantry" => Some((
+                    tag.clone(),
+                    std::num::NonZeroU8::new(q).ok_or_else(|| invalid("zero equipment count"))?,
+                )),
                 _ => return Err(invalid("invalid unit recovery equipment")),
             };
             if let Some(nat) = nationalities.get(&ty.nationality) {
-                recovery_terms.insert(unit, RecoveryTerms {
-                    nationality: ty.nationality.clone(),
-                    parent: nat.parent_nationality.clone(),
-                    equipment,
-                });
+                recovery_terms.insert(
+                    unit,
+                    RecoveryTerms {
+                        nationality: ty.nationality.clone(),
+                        parent: nat.parent_nationality.clone(),
+                        equipment,
+                    },
+                );
             }
             let at = cell(row.uv)?;
             let side = faction(&ty.faction)?;
@@ -361,7 +412,10 @@ impl ScenarioRasters {
             }
             let max_specialists = ty.max_spec;
             let hq = row.hq_id.filter(|id| *id != 0).map(HqId);
-            if row.id == 0 || row.supply > 3 || row.xp > 399 || row.entr > 2
+            if row.id == 0
+                || uoc_domain::SupplyLevel::checked(row.supply).is_none()
+                || uoc_domain::UnitExperience::checked(row.xp).is_none()
+                || row.entr > uoc_domain::MAX_ENTRENCHMENT
                 || (row.act_st == 0 && row.sup_st == 0)
             {
                 return Err(invalid("invalid unit identity or counters"));
@@ -388,19 +442,34 @@ impl ScenarioRasters {
             }
             let campaign_identity = identities.get(&row.id) == Some(&tag);
             units.push(InitialUnit {
-                legacy_id: unit, faction: side, hq, at, type_name: tag,
+                legacy_id: unit,
+                faction: side,
+                hq,
+                at,
+                type_name: tag,
                 recovery_movement: Some(if ty.movement == "mountain" {
                     RecoveryMovement::Mountain
-                } else { RecoveryMovement::Other }),
+                } else {
+                    RecoveryMovement::Other
+                }),
                 has_equipment: ty.equipment.is_some(),
                 has_defense_flag: defenses.contains_key(&unit),
             });
-            strengths.insert(unit, Strength {
-                campaign_identity, max_steps: Some(ty.max_st),
-                active: row.act_st, suppressed: row.sup_st, supply: row.supply,
-                experience: row.xp, entrenchment: row.entr, movement: ty.allowance, max_specialists,
-                specialists: row.specs,
-            });
+            strengths.insert(
+                unit,
+                Strength {
+                    campaign_identity,
+                    max_steps: Some(ty.max_st),
+                    active: row.act_st,
+                    suppressed: row.sup_st,
+                    supply: row.supply,
+                    experience: row.xp,
+                    entrenchment: row.entr,
+                    movement: ty.allowance,
+                    max_specialists,
+                    specialists: row.specs,
+                },
+            );
         }
         let mut objectives = BTreeMap::new();
         let mut objective_rules = BTreeMap::new();
@@ -412,19 +481,29 @@ impl ScenarioRasters {
             }
             let player = faction(&obj.player_faction)?;
             let (target, deadline, condition) = match obj.model {
-                ObjectiveModel::Take(loc) if matches!(loc.hold, None | Some(0)) =>
-                    (ObjectiveTarget::Location(cell(loc.uv)?), loc.turns, GoalCondition::Capture),
+                ObjectiveModel::Take(loc) if matches!(loc.hold, None | Some(0)) => (
+                    ObjectiveTarget::Location(cell(loc.uv)?),
+                    loc.turns,
+                    GoalCondition::Capture,
+                ),
                 ObjectiveModel::TakeHold(loc) => {
                     let condition = match loc.hold {
                         Some(-1) => GoalCondition::ThroughEnd,
                         Some(n) if n > 0 => GoalCondition::Rounds(n as u32),
                         _ => return Err(invalid("unsupported objective timer")),
                     };
-                    (ObjectiveTarget::Location(cell(loc.uv)?), loc.turns, condition)
+                    (
+                        ObjectiveTarget::Location(cell(loc.uv)?),
+                        loc.turns,
+                        condition,
+                    )
                 }
                 ObjectiveModel::UnitKill { unit_id, turns } => {
                     let unit = UnitId(unit_id);
-                    if !units.iter().any(|u| u.legacy_id == unit && u.faction != player) {
+                    if !units
+                        .iter()
+                        .any(|u| u.legacy_id == unit && u.faction != player)
+                    {
                         return Err(invalid("invalid unit kill target"));
                     }
                     let deadline = match turns {
@@ -432,7 +511,11 @@ impl ScenarioRasters {
                         n if n > 0 => n as u32,
                         _ => return Err(invalid("invalid unit kill deadline")),
                     };
-                    (ObjectiveTarget::Unit(unit), deadline, GoalCondition::UnitKill)
+                    (
+                        ObjectiveTarget::Unit(unit),
+                        deadline,
+                        GoalCondition::UnitKill,
+                    )
                 }
                 _ => return Err(invalid("unsupported objective model or timer")),
             };
@@ -442,8 +525,14 @@ impl ScenarioRasters {
             }
             let reward = match reward {
                 Some(Reward::Card { card_type, unit_id }) => {
-                    let resolved = cards::resolve_card(entity_types, campaign, &identities,
-                        &obj.player_faction, card_type, unit_id)?;
+                    let resolved = cards::resolve_card(
+                        entity_types,
+                        campaign,
+                        &identities,
+                        &obj.player_faction,
+                        card_type,
+                        unit_id,
+                    )?;
                     if matches!(resolved, Reward::DeckCard(_)) && player != self.turn_sequence[0] {
                         return Err(invalid("objective card requires the first faction's deck"));
                     }
@@ -454,9 +543,14 @@ impl ScenarioRasters {
             if deadline == 0 {
                 return Err(invalid("objective deadline must be positive"));
             }
-            objective_rules.insert(key, ObjectiveRule {
-                deadline, condition, reward,
-            });
+            objective_rules.insert(
+                key,
+                ObjectiveRule {
+                    deadline,
+                    condition,
+                    reward,
+                },
+            );
             objectives.insert(key, (target, player, obj.primary));
         }
         // Scenario flags can refer to campaign units that have no starting placement.
@@ -471,12 +565,20 @@ impl ScenarioRasters {
         }
         let phase = self.load_phase_supply()?;
         let scenario = ScenarioDefinition {
-            id, map_name: self.map_name.clone(), map, turn_sequence: self.turn_sequence.to_vec(),
+            id,
+            map_name: self.map_name.clone(),
+            map,
+            turn_sequence: self.turn_sequence.to_vec(),
             playable_hexes: self.control.playable_hexes.clone(),
             initial_ownership: self.control.ownership.clone(),
             initial_fow: BTreeMap::new(),
-            deployment_enabled: self.turn_sequence.into_iter().zip(main.deployment).collect(),
-            initial_units: units, initial_hqs: hqs,
+            deployment_enabled: self
+                .turn_sequence
+                .into_iter()
+                .zip(main.deployment)
+                .collect(),
+            initial_units: units,
+            initial_hqs: hqs,
             initial_supply_hubs: Some(self.load_supply_hubs()?),
             initial_supply_sources: Some(self.load_supply_sources()?),
             initial_truck_queues: phase.iter().map(|(&f, p)| (f, p.trucks.clone())).collect(),
@@ -484,15 +586,29 @@ impl ScenarioRasters {
             initial_map_objects: Some(objects),
             variants: Vec::new(),
             balance: ScenarioParameters {
-                base_num_turns: self.base_num_turns.get(), weather_hint: main.weather_hint,
-                environment: main.env, raw_config_ref: None,
+                base_num_turns: self.base_num_turns.get(),
+                weather_hint: main.weather_hint,
+                environment: main.env,
+                raw_config_ref: None,
             },
         };
         scenario.validate()?;
         Ok(BattleDocument {
-            scenario, strengths, ranges, terms, branch_levels, defenses, objectives, objective_rules,
-            pools, recovery_terms,
-            assets: self.turn_sequence.into_iter().zip(main.theater_assets).collect(),
+            scenario,
+            strengths,
+            ranges,
+            terms,
+            branch_levels,
+            defenses,
+            objectives,
+            objective_rules,
+            pools,
+            recovery_terms,
+            assets: self
+                .turn_sequence
+                .into_iter()
+                .zip(main.theater_assets)
+                .collect(),
             dumps,
         })
     }

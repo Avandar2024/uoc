@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 //! Stable identifiers and game commands. This crate knows no engine or rules.
+mod counters;
+pub use counters::{
+    MAX_ENTRENCHMENT, MAX_HQ_BRANCH_LEVEL, SupplyLevel, UnitExperience, full_branch_level,
+};
 pub mod error;
 pub use error::*;
 pub mod action_catalog;

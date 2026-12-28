@@ -100,11 +100,11 @@ impl Plan {
             GuardProvenance::Unverified => true,
             GuardProvenance::SourceReviewed { source } => source.trim().is_empty(),
             GuardProvenance::OriginalPolicy { contract } => {
-                contract.trim().is_empty() || step.can_play_when.is_empty()
+                contract.trim().is_empty()
+                    || step.can_play_when.is_empty()
                     || step.check_after.is_empty()
             }
-        })
-        {
+        }) {
             return Err(PlanningError::InvalidCandidate {
                 reason: "action callback guard contract not source-reviewed",
             });

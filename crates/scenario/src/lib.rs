@@ -57,6 +57,22 @@ pub struct InitialSupplyHub {
     pub trucks: i32,
     pub value: i32,
 }
+
+impl InitialSupplyHub {
+    /// Input schema limits, independent of the simulation's allocation policy.
+    pub const MAX_TRUCKS: u8 = 5;
+}
+
+// The file format defaults omitted values to full. Explicit values use the
+// same validity predicate as routing, including signed direct inputs.
+fn full_supply_value() -> u8 {
+    100
+}
+
+fn valid_supply_value(value: impl Into<i32>) -> bool {
+    uoc_kernel::network::supply_deficit(value.into()).is_some()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialHq {
     pub id: uoc_domain::HqId,
@@ -190,7 +206,7 @@ impl ScenarioDefinition {
             if !factions.contains(faction) {
                 return Err(ScenarioValidationError::UnknownFaction(*faction));
             }
-            if *value > 100 {
+            if !valid_supply_value(*value) {
                 return Err(ScenarioValidationError::InvalidPhaseSupplyValue(*faction));
             }
         }
@@ -221,7 +237,7 @@ impl ScenarioDefinition {
             if id.0 == 0 {
                 return Err(ScenarioValidationError::InvalidSupplySourceId);
             }
-            if source.value > 100 {
+            if !valid_supply_value(source.value) {
                 return Err(ScenarioValidationError::InvalidSupplySourceValue(*id));
             }
             if !factions.contains(&source.faction) {
@@ -242,10 +258,10 @@ impl ScenarioDefinition {
             if hub.id.0 == 0 {
                 return Err(ScenarioValidationError::InvalidSupplyHubId);
             }
-            if !(1..=5).contains(&hub.trucks) {
+            if !(1..=i32::from(InitialSupplyHub::MAX_TRUCKS)).contains(&hub.trucks) {
                 return Err(ScenarioValidationError::InvalidSupplyHubTrucks(hub.id));
             }
-            if !(0..=100).contains(&hub.value) {
+            if !valid_supply_value(hub.value) {
                 return Err(ScenarioValidationError::InvalidSupplyHubValue(hub.id));
             }
             if !hub_ids.insert(hub.id) {
@@ -269,7 +285,7 @@ impl ScenarioDefinition {
             if hq.id.0 == 0
                 || hq_factions.insert(hq.id, hq.faction).is_some()
                 || hq.at.is_some_and(|at| !self.map.has_hex(at))
-                || hq.supply > 3
+                || uoc_domain::SupplyLevel::checked(hq.supply).is_none()
                 || !(0..=hq.max_cp).contains(&hq.cp)
             {
                 return Err(ScenarioValidationError::InvalidHq(hq.id));
@@ -448,6 +464,13 @@ mod validation_tests {
         assert_eq!(scenario.validate(), Err(invalid));
         scenario.initial_hqs[0].faction = FactionId(1);
         assert_eq!(scenario.validate(), Ok(()));
+        scenario.initial_hqs[0].supply = 4;
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidHq(id))
+        );
+        scenario.initial_hqs[0].supply = 3;
+        assert_eq!(scenario.validate(), Ok(()));
         scenario.initial_hqs[0].at = Some(HexId(2));
         scenario.playable_hexes.remove(&HexId(2));
         assert_eq!(
@@ -518,6 +541,38 @@ mod validation_tests {
             scenario.validate(),
             Err(ScenarioValidationError::InvalidMapObjects)
         );
+    }
+
+    #[test]
+    fn phase_and_source_values_use_network_bounds_with_distinct_errors() {
+        let mut scenario = valid();
+        let faction = FactionId(1);
+        let id = SupplySourceId(1);
+        for value in [0, 100, 101, u8::MAX] {
+            scenario.initial_supply_values.insert(faction, value);
+            scenario.initial_supply_sources = Some(vec![(
+                id,
+                supply_sources::InitialSupplySource {
+                    at: HexId(1),
+                    faction,
+                    kind: supply_sources::SourceKind::Rail,
+                    value,
+                },
+            )]);
+            if value <= 100 {
+                assert_eq!(scenario.validate(), Ok(()));
+            } else {
+                assert_eq!(
+                    scenario.validate(),
+                    Err(ScenarioValidationError::InvalidPhaseSupplyValue(faction))
+                );
+                scenario.initial_supply_values.clear();
+                assert_eq!(
+                    scenario.validate(),
+                    Err(ScenarioValidationError::InvalidSupplySourceValue(id))
+                );
+            }
+        }
     }
 
     #[test]

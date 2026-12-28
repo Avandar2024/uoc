@@ -706,7 +706,10 @@ fn visible_attack_candidates_do_not_disclose_defender_suppression() {
 
     let before = s.state.clone();
     let suppressed_view = s.tactical_observation(F).unwrap();
-    assert_eq!(suppressed_view.enemy_contacts(), active_view.enemy_contacts());
+    assert_eq!(
+        suppressed_view.enemy_contacts(),
+        active_view.enemy_contacts()
+    );
     assert_eq!(&suppressed_view.tactics().unwrap().attacks, candidates);
     assert_eq!(attack(&mut s), Err(RuleRejection::UnitIneligible.into()));
     assert_eq!(s.state, before);

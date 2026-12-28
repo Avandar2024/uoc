@@ -11,7 +11,7 @@ use std::path::Path;
 /// many unrelated settings. Every field below is required and nonnegative.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct SupplyConfig {
-    pub supply_hubs_ranges: [u32; 5],
+    pub supply_hubs_ranges: [u32; crate::InitialSupplyHub::MAX_TRUCKS as usize],
     pub supply_hub_road_connection: u32,
     pub supply_source_mp: u32,
     pub supply_ship_distance: u32,

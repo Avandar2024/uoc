@@ -2,7 +2,7 @@
 use crate::supply_search::{BattleEdgePolicy, StateInfrastructure};
 use crate::transition::{Change, StatePatch};
 use crate::{GameState, HqState, SimulationError};
-use uoc_domain::{DomainEvent, FactionId, HexId, PhaseKind};
+use uoc_domain::{DomainEvent, FactionId, HexId, PhaseKind, SupplyLevel};
 
 // Game.set_hqs_data (game.py:1549-1566) applies supply before assigning CP.
 // HQ.apply_supply and current_max_cp (entities/hq.py:93-108,234-263).
@@ -16,7 +16,7 @@ fn refreshed(
         next.command_points = 0;
     } else if let Some(at) = hq.at {
         next.supply = if supplied(at) {
-            3
+            SupplyLevel::Full.get()
         } else {
             hq.supply
                 .checked_sub(1)
@@ -24,10 +24,10 @@ fn refreshed(
                     "unresolved deployment HQ outage",
                 ))?
         };
-        next.command_points = match next.supply {
-            3 => hq.max_cp,
-            2 if hq.max_cp >= 2 => hq.max_cp - 2,
-            2 => {
+        next.command_points = match SupplyLevel::checked(next.supply) {
+            Some(SupplyLevel::Full) => hq.max_cp,
+            Some(SupplyLevel::Partial) if hq.max_cp >= 2 => hq.max_cp - 2,
+            Some(SupplyLevel::Partial) => {
                 return Err(SimulationError::NotImplemented(
                     "deployment HQ capacity below suppression",
                 ));

@@ -630,7 +630,8 @@ impl Arrival {
 pub(crate) struct Orders {
     /// Generated on the first weighted HQ outage. Reused for this battle.
     pub hq_salt: Option<u32>,
-    pub branches: BTreeMap<HqId, BTreeMap<uoc_scenario::scenario_rasters::battle::HqBranch, HqBranchState>>,
+    pub branches:
+        BTreeMap<HqId, BTreeMap<uoc_scenario::scenario_rasters::battle::HqBranch, HqBranchState>>,
     /// Full levels for suppressed action terms. Cleared on recovery or HQ reorganization.
     pub recovery_levels: BTreeMap<HqId, BTreeMap<uoc_domain::ActionKind, u8>>,
     pub disbanded: BTreeMap<HqId, u32>,

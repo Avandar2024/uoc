@@ -33,11 +33,8 @@ struct Record {
     faction: String,
     #[serde(rename = "type")]
     kind: SourceKind,
-    #[serde(default = "full_value")]
+    #[serde(default = "crate::full_supply_value")]
     value: u8,
-}
-fn full_value() -> u8 {
-    100
 }
 
 pub(crate) fn decode(
@@ -48,7 +45,7 @@ pub(crate) fn decode(
     let mut sources = Vec::new();
     let mut ids = BTreeSet::new();
     for r in serde_yaml_ng::from_str::<Vec<Record>>(yaml)? {
-        if r.value > 100 {
+        if !crate::valid_supply_value(r.value) {
             return Err(ScenarioImportError::InvalidData {
                 reason: "invalid supply source value",
             });

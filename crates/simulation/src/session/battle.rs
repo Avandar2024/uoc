@@ -57,10 +57,7 @@ impl SimulationSession {
             }
             let mut roster = BTreeMap::new();
             for (branch, (level, suppressed)) in levels {
-                let full = level
-                    .checked_add(suppressed)
-                    .filter(|&n| n <= 3)
-                    .ok_or_else(invalid)?;
+                let full = uoc_domain::full_branch_level(level, suppressed).ok_or_else(invalid)?;
                 roster.insert(
                     branch,
                     crate::state::HqBranchState {
@@ -79,11 +76,7 @@ impl SimulationSession {
                 // The source catalog can include abilities outside the action inventory.
                 continue;
             };
-            let full = t
-                .level
-                .checked_add(t.suppressed)
-                .filter(|n| *n <= 3)
-                .ok_or_else(invalid)?;
+            let full = uoc_domain::full_branch_level(t.level, t.suppressed).ok_or_else(invalid)?;
             match branches.get_mut(&t.hq).and_then(|b| b.get_mut(&t.branch)) {
                 Some(b) if b.level == t.level && b.full == full => {
                     b.actions.insert(kind);
@@ -127,9 +120,9 @@ impl SimulationSession {
         let deploying = session.state.turn().phase_kind == uoc_domain::PhaseKind::Deployment;
         for (id, row) in doc.strengths {
             let unit = session.state.units.get_mut(&id).ok_or_else(invalid)?;
-            if row.experience > 399
-                || row.supply > 3
-                || row.entrenchment > 2
+            if uoc_domain::UnitExperience::checked(row.experience).is_none()
+                || uoc_domain::SupplyLevel::checked(row.supply).is_none()
+                || row.entrenchment > uoc_domain::MAX_ENTRENCHMENT
                 || (row.active == 0 && row.suppressed == 0)
             {
                 return Err(invalid());
@@ -381,10 +374,9 @@ impl SimulationSession {
             let active = u16::try_from(unit.active_steps).map_err(|_| invalid())?;
             let suppressed = u16::try_from(unit.suppressed_steps).map_err(|_| invalid())?;
             let steps = active.checked_add(suppressed).ok_or_else(invalid)?;
-            let experience = u16::try_from(unit.experience).map_err(|_| invalid())?;
-            if experience > 399 {
-                return Err(invalid());
-            }
+            let experience = uoc_domain::UnitExperience::checked(unit.experience)
+                .ok_or_else(invalid)?
+                .get();
             roster.insert(
                 id,
                 ReturningUnit {

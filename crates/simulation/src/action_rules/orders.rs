@@ -392,7 +392,7 @@ pub(super) fn arrive(
         .map(|q| q.tow_blocked)
         .unwrap_or_default();
     super::unit_supply::rebuild_losses(&mut unit, steps, tow);
-    unit.supply_level = 3;
+    unit.supply_level = i32::from(uoc_domain::SupplyLevel::Full.get());
     unit.supplied_by = 0;
     unit.action_points = 3;
     unit.move_points = i32::from(*data.movement.get(&id).ok_or_else(|| missing(c))?);

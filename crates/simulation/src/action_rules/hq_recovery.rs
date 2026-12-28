@@ -88,7 +88,7 @@ pub(super) fn refresh(
         .as_mut()
         .ok_or(Error::InvalidPatch("missing HQ inputs"))?;
     for b in branches.values() {
-        if b.full > 3
+        if b.full > uoc_domain::MAX_HQ_BRANCH_LEVEL
             || b.level > b.full
             || b.actions.iter().any(|kind| {
                 inputs.terms.get(&(hq.id, *kind)).map(|term| term.level) != Some(b.level)
@@ -97,7 +97,8 @@ pub(super) fn refresh(
             return Err(Error::InvalidPatch("inconsistent HQ branch"));
         }
     }
-    let limited = hq.supply < 3 || inputs.mobility.get(&hq.id).is_some_and(|m| m.moved);
+    let limited = hq.supply < uoc_domain::SupplyLevel::Full.get()
+        || inputs.mobility.get(&hq.id).is_some_and(|m| m.moved);
     let total = branches
         .iter()
         .map(|(&name, b)| weight(name, b, supplied))

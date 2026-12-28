@@ -35,7 +35,7 @@ pub(crate) fn initial_unit(unit: &uoc_scenario::InitialUnit) -> UnitState {
         suppressed_steps: 0,
         experience: 0,
         entrenchment: 0,
-        supply_level: SUPPLY_FULL,
+        supply_level: i32::from(uoc_domain::SupplyLevel::Full.get()),
         move_points: 0,
         action_points: AP_FULL,
         losses: 0,
@@ -49,7 +49,6 @@ pub(crate) fn initial_unit(unit: &uoc_scenario::InitialUnit) -> UnitState {
 }
 
 const AP_FULL: i32 = 3;
-const SUPPLY_FULL: i32 = 3;
 
 /// Recover only the initial active-side hub flags that do not require a route search.
 /// StartDeployment/StartTurn both refresh these flags. With no truck/rail/port
@@ -105,7 +104,10 @@ pub(crate) fn initialize_hub_network(
     }
     let mut relief = BTreeMap::new();
     for (&id, cell) in state.map().cells() {
-        let code = layers.terrain.resolved_code_at(id).map_err(|_| mismatch.clone())?;
+        let code = layers
+            .terrain
+            .resolved_code_at(id)
+            .map_err(|_| mismatch.clone())?;
         if let Some(properties) = table.properties(code) {
             relief.insert(id, properties.relief);
         }

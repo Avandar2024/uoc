@@ -4,15 +4,23 @@ use crate::RecoveryLoss;
 use uoc_domain::{ActionKind, ActionKind::*};
 
 pub(super) fn strength(u: &UnitState, cover: u8) -> i64 {
-    let grade = u.experience.clamp(0, 399) / 100;
+    let grade = u
+        .experience
+        .clamp(0, i32::from(uoc_domain::UnitExperience::MAX))
+        / 100;
+    let supply = u
+        .supply_level
+        .clamp(0, i32::from(uoc_domain::SupplyLevel::Full.get()));
+    let entrenchment = u
+        .entrenchment
+        .clamp(0, i32::from(uoc_domain::MAX_ENTRENCHMENT));
     let specialists = u
         .specialists
         .iter()
         .filter(|x| x.active && !x.captured)
         .count() as i64;
-    (i64::from(u.active_steps) * i64::from(6 + grade + u.supply_level.clamp(0, 3))
-        + specialists * 3)
-        * (10 + i64::from(cover) + i64::from(u.entrenchment.clamp(0, 2)))
+    (i64::from(u.active_steps) * i64::from(6 + grade + supply) + specialists * 3)
+        * (10 + i64::from(cover) + i64::from(entrenchment))
         / 10
 }
 

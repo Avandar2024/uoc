@@ -9,8 +9,8 @@
 //! -> FutureStateActions.get_next_action -> action-record -> check result -> next tick.
 //! See docs/AI_BEHAVIOR_SOURCE_MAP.md before implementing any algorithm.
 pub mod actions;
-pub mod board;
 pub mod basic;
+pub mod board;
 pub mod catalog;
 pub mod config;
 pub mod coordinator;

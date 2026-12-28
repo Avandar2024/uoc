@@ -259,7 +259,9 @@ impl SimulationSession {
                 .units
                 .get_mut(&id)
                 .ok_or(crate::RuleRejection::UnknownUnit(id))?;
-            if row.level > 3 || row.xp > 399 {
+            if uoc_domain::SupplyLevel::checked(row.level).is_none()
+                || uoc_domain::UnitExperience::checked(row.xp).is_none()
+            {
                 return Err(SimulationError::UnsupportedAction(
                     "invalid initial unit supply condition".into(),
                 ));
@@ -509,6 +511,39 @@ mod tests {
     }
 
     #[test]
+    fn initial_supply_checks_identity_before_counter_bounds() {
+        let load = |id, level, xp| {
+            let row = InitialSupplyCondition {
+                level,
+                xp,
+                ap: 0,
+                mp: 0,
+            };
+            SimulationSession::from_scenario(&uoc_scenario::fixtures::synthetic_duel())
+                .unwrap()
+                .with_supply_conditions(Default::default(), [(id, row)].into())
+        };
+        let id = uoc_domain::UnitId(1);
+        for (level, xp) in [(0, 0), (3, 399)] {
+            let session = load(id, level, xp).unwrap();
+            let unit = &session.state.units[&id];
+            assert_eq!(unit.supply_level, i32::from(level));
+            assert_eq!(unit.experience, i32::from(xp));
+        }
+        for (level, xp) in [(4, 399), (3, 400)] {
+            assert!(matches!(
+                load(id, level, xp),
+                Err(SimulationError::UnsupportedAction(_))
+            ));
+        }
+        let unknown = uoc_domain::UnitId(999);
+        assert_eq!(
+            load(unknown, 4, 400).err(),
+            Some(crate::RuleRejection::UnknownUnit(unknown).into())
+        );
+    }
+
+    #[test]
     fn unauthorized_faction_is_rejected_before_unimplemented_rules() {
         let state = GameState::empty_for_tests(
             Arc::new(HexMap::empty_for_tests()),
@@ -630,7 +665,7 @@ impl SimulationSession {
                 a.unit.id != *id
                     || a.unit.active_steps < 0
                     || u16::try_from(a.unit.suppressed_steps).is_err()
-                    || !(0..=399).contains(&a.unit.experience)
+                    || uoc_domain::UnitExperience::checked(a.unit.experience).is_none()
                     || state.units.contains_key(id)
                     || !inputs.movement.contains_key(id)
                     || !state.factions.contains_key(&a.unit.faction)

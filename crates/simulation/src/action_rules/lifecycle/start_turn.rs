@@ -139,7 +139,7 @@ impl<'a> TurnStart<'a> {
             let mut next = u.clone();
             if let Some(field) = supply {
                 next.supply_level = if dump || field.contains_key(&at) {
-                    3
+                    i32::from(uoc_domain::SupplyLevel::Full.get())
                 } else {
                     (u.supply_level - 1).max(0)
                 };
@@ -151,7 +151,7 @@ impl<'a> TurnStart<'a> {
             next.motor_pool = None;
             recover_one(&mut next)?;
             if next.active_steps > 0
-                && next.supply_level == 3
+                && next.fully_supplied()
                 && inputs
                     .specialist_limits
                     .get(&u.id)
@@ -220,7 +220,7 @@ impl<'a> TurnStart<'a> {
                     state.map(),
                 )?;
                 if supplied {
-                    next.supply = 3;
+                    next.supply = uoc_domain::SupplyLevel::Full.get();
                 } else if let Some(reorganized) =
                     headquarters::outage(h, resources, state.turn.turn)?
                 {
@@ -413,7 +413,7 @@ impl<'a> TurnStart<'a> {
 
 /// Recover at most one eligible loss, in queue order, before allocating reserves.
 fn recover_one(next: &mut crate::UnitState) -> Result<(), SimulationError> {
-    if next.supply_level == 3
+    if next.fully_supplied()
         && (next.suppressed_steps > 0 || next.specialists.iter().any(|x| !x.active))
     {
         let queue = next.recovery_queue.as_mut().ok_or_else(missing)?;

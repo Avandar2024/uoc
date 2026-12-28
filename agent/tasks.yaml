@@ -94,6 +94,12 @@ milestones:
   sources: [docs/SIMULATION_RULES.md, docs/TYPE_BOUNDARIES.md, docs/ACTION_CONTRACTS.md]
   deliver: [private validated combat and authorized unit orders, consuming proposal methods]
   accept: [no replacement snapshot or unit at proposal, preserve rejection order, late failures discard payment and RNG]
+- id: R12
+  title: Unify parameter constraints and input boundaries
+  deps: [R2, R7, R11]
+  sources: [docs/SIMULATION_RULES.md, docs/TYPE_BOUNDARIES.md, docs/NUMERICAL_ARCHITECTURE.md]
+  deliver: [shared domain counter checks, scenario schema limits, compiled truck rules compatible with routing]
+  accept: [consistent import and session bounds, atomic campaign rejection, unchanged gameplay and balance identity]
 - id: M0
   title: Compile the architecture scaffold and audit claims
   deps: [T0, E0]

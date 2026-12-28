@@ -55,16 +55,16 @@ impl CampaignState {
         hqs.retain(|id, _| self.persistent_hqs.contains(id));
         if hqs.values().any(|levels| {
             levels.len() != 5
-                || levels
-                    .values()
-                    .any(|&(level, suppressed)| u16::from(level) + u16::from(suppressed) > 3)
+                || levels.values().any(|&(level, suppressed)| {
+                    uoc_domain::full_branch_level(level, suppressed).is_none()
+                })
         }) {
             return Err(CampaignError::InvalidOutcome);
         }
         let previous = self.phase;
         if roster.values().any(|u| {
             u.model.is_empty()
-                || u.experience > 399
+                || uoc_domain::UnitExperience::checked(u.experience).is_none()
                 || u.specialists.iter().any(|(tag, _)| tag.is_empty())
         }) {
             return Err(CampaignError::InvalidOutcome);
@@ -185,7 +185,7 @@ fn rebuild(
     }
     row.active = 3;
     row.suppressed = 0;
-    row.supply = 3;
+    row.supply = uoc_domain::SupplyLevel::Full.get();
     row.specialists.clear();
     row.experience = old.experience.min(100);
     Some(taken)
@@ -203,7 +203,7 @@ fn restore(row: &mut Strength, old: &uoc_scenario::campaign_route::ReturningUnit
     row.active = old.steps;
     row.suppressed = 0;
     row.experience = old.experience;
-    row.supply = 3;
+    row.supply = uoc_domain::SupplyLevel::Full.get();
     row.specialists = old
         .specialists
         .iter()
@@ -461,6 +461,42 @@ mod tests {
         assert_eq!((row.entrenchment, row.movement), (2, 4));
         assert!(row.specialists[0].active && row.specialists[0].captured);
     }
+    #[test]
+    fn invalid_experience_leaves_battle_open_for_a_corrected_roster() -> CampaignResult<()> {
+        let player = FactionId(1);
+        let scenario = ScenarioId(1);
+        let id = UnitId(4);
+        let mut state = CampaignState::new(CampaignId(1), player, vec![vec![scenario]])?;
+        state.start(scenario)?;
+        let outcome = BattleOutcome {
+            scenario,
+            player,
+            opponent: FactionId(2),
+            winner: Some(player),
+            objective_prestige: 1,
+        };
+        let forces = |experience| ReturningForces {
+            units: [(
+                id,
+                ReturningUnit {
+                    experience,
+                    ..veteran()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        let before = state.clone();
+        assert!(matches!(
+            state.commit_with_roster(&outcome, forces(400)),
+            Err(CampaignError::InvalidOutcome)
+        ));
+        assert_eq!(state, before);
+        state.commit_with_roster(&outcome, forces(399))?;
+        assert_eq!(state.persistent_units[&id].experience, 399);
+        Ok(())
+    }
+
     #[test]
     fn absence_preserves_veterans_and_zero_strength_supersedes_them() -> CampaignResult<()> {
         let player = FactionId(1);

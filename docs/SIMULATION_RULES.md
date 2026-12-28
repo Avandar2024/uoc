@@ -70,8 +70,8 @@ Migrate one command family at a time and keep existing handlers working.
 ### Implemented pilots and limits
 
 - **R2.** Scenario battle rows and initial supply conditions accept 0 through
-  3. The stored signed integer still accommodates invalid inputs. The private
-  [supply view](../crates/simulation/src/action_rules/unit_supply.rs) recognizes
+  3. The stored signed integer still accommodates invalid inputs. The shared
+  [supply view](../crates/domain/src/counters.rs) recognizes
   exactly those four values. Only 3 passes the full-supply gates for dumps,
   entrenchment, defense, store and force-pool orders. Motor pool has no supply
   gate. Emergency HQ and air delivery reject 3 as ineligible. Values outside
@@ -262,6 +262,24 @@ Both types have private fields and consume themselves through `propose(self)`.
 That call accepts no replacement state, unit or command. The result still
 passes through normal history preparation and revision-checked commit.
 Neither type crosses the simulation boundary or survives as a replay record.
+
+### R12 — Parameter constraints and input boundaries
+
+| Owner | Constraint | Consumers |
+|---|---|---|
+| [Domain](../crates/domain/src/counters.rs) | Unit and HQ supply 0–3, unit XP 0–399, entrenchment 0–2 | Scenario import, session setup and applicable campaign transfers |
+| Domain | HQ active plus suppressed branch levels must fit 0–3, without wrapping | Branch import, session rosters and terms, campaign returns |
+| [Network kernel](../crates/kernel/src/network.rs) | Phase, source and hub values 0–100 | Scenario validation uses the same `supply_deficit` check as routing. An omitted file value defaults to 100. |
+| [Scenario](../crates/scenario/src/lib.rs) | Initial hub trucks 1–5; one routing slot per size | Direct scenario validation and `SupplyConfig` |
+| [Simulation](../crates/simulation/src/balance.rs) | Compiled truck capacity, new hub value and refund delays | Capacity must cover all initial sizes without exceeding the routing table. A new hub's value must be routable; it is not an input limit. |
+
+Validate public DTOs even if the file decoder already checked them. Preserve
+caller-specific errors and ordering: unknown unit precedes invalid counters,
+and recovery with no eligible losses need not inspect XP. Invalid returning
+forces cannot advance a campaign. Combat still clamps its scoring inputs;
+that policy does not repair malformed imports. Stored field types, balance
+identity bytes and action semantics are unchanged. Equal numbers such as
+full supply, branch capacity and starting AP are not interchangeable.
 
 ### R7 — Balance parameters
 

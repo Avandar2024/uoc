@@ -76,7 +76,7 @@ pub(super) fn command_terms(
 ) -> ScenarioResult<Vec<CommandTerm>> {
     for (name, branch) in &levels {
         branch_id(name)?;
-        if u16::from(branch.level) + u16::from(branch.suppressed) > 3 {
+        if uoc_domain::full_branch_level(branch.level, branch.suppressed).is_none() {
             return Err(invalid("HQ branch level and suppression exceed three"));
         }
     }

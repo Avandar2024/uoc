@@ -17,6 +17,9 @@ pub(crate) const TRUCKS: TruckRules = TruckRules {
     isolated_delay: 2,
 };
 
+// All initial hubs must fit, and every allocatable size needs a routing slot.
+const _: () = assert!(TRUCKS.capacity == uoc_scenario::InitialSupplyHub::MAX_TRUCKS);
+
 impl TruckRules {
     fn identity(self) -> [u8; 6] {
         let [lo, hi] = self.initial_value.to_le_bytes();
@@ -40,6 +43,12 @@ pub fn balance_identity() -> [u8; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_hub_value_is_routable() {
+        let value = i32::from(TRUCKS.initial_value);
+        assert!(uoc_logistics::supply_network::SupplyDeficit::from_value(value).is_some());
+    }
 
     #[test]
     fn identity_pins_defaults_and_distinguishes_each_parameter() {

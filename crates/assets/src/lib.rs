@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Read-only adapters for a trusted local installation. No ECS or GPU objects.
-pub mod catalog;
 pub mod campaign;
+pub mod catalog;
 pub mod colorgrade;
 pub mod error;
 pub mod lines;

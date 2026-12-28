@@ -42,11 +42,12 @@ fn recovery_count(
     if eligible == 0 {
         return Ok(0);
     }
-    let base = match experience {
+    let experience =
+        uoc_domain::UnitExperience::checked(experience).ok_or(EffectError::MissingInputs)?;
+    let base = match experience.get() {
         0..=99 => 1,
         100..=199 => 2,
-        200..=399 => 3,
-        _ => return Err(EffectError::MissingInputs),
+        _ => 3,
     };
     let penalty = match (relief, movement) {
         (Some(TerrainRelief::Other | TerrainRelief::Alpine), _)
@@ -124,6 +125,8 @@ mod tests {
             (200, 2, Ok(2)),
             (399, 3, Err(EffectError::MissingInputs)),
             (400, 0, Ok(0)),
+            (400, 1, Err(EffectError::MissingInputs)),
+            (-1, 1, Err(EffectError::MissingInputs)),
         ] {
             assert_eq!(recovery_count(xp, None, eligible, None), expected);
         }

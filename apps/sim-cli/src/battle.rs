@@ -20,7 +20,7 @@ fn root(name: &str) -> io::Result<PathBuf> {
 
 type ResultBox<T> = Result<T, Box<dyn std::error::Error>>;
 struct Battle {
-    map_name:String,
+    map_name: String,
     session: SimulationSession,
     seats: [FactionId; 2],
     weather: WeatherKind,
@@ -50,7 +50,8 @@ fn load(
     let [first, second] = layers.turn_sequence;
     let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
     let config = SupplyConfig::load(&base.join("config/game.yml"))?;
-    let mut doc = layers.load_segment_battle(id, &terrain, &base.join("data/entity_types"), upgrades)?;
+    let mut doc =
+        layers.load_segment_battle(id, &terrain, &base.join("data/entity_types"), upgrades)?;
     let campaign_ids = doc
         .strengths
         .iter()
@@ -60,7 +61,12 @@ fn load(
         let report = state.prepare_roster(&mut doc);
         println!(
             "Returning HQs {} | returning units {} | rebuilt {} | steps from HQ {} | granted steps {} | scenario defaults {}",
-            report.returning_hqs, report.returning, report.rebuilt, report.pool_steps, report.granted_steps, report.scenario_defaults
+            report.returning_hqs,
+            report.returning,
+            report.rebuilt,
+            report.pool_steps,
+            report.granted_steps,
+            report.scenario_defaults
         );
     }
     let weather = WeatherKind::from_local_hint(doc.scenario.balance.weather_hint.as_deref())?;
@@ -77,7 +83,7 @@ fn load(
         [],
     )?;
     Ok(Battle {
-        map_name:layers.map_name().to_owned(),
+        map_name: layers.map_name().to_owned(),
         session,
         seats: [first, second],
         weather,
@@ -104,7 +110,7 @@ fn play(
     vs_ai: bool,
     scenario: ScenarioId,
     campaign: bool,
-    mut journal:Option<&mut uoc_persistence::replay::BattleJournal>,
+    mut journal: Option<&mut uoc_persistence::replay::BattleJournal>,
 ) -> ResultBox<
     Option<(
         uoc_campaign::BattleOutcome,
@@ -133,11 +139,16 @@ fn play(
     let mut lines = stdin.lock().lines();
     loop {
         let (turn, side, phase) = session.active_phase();
-        println!("Turn {turn} | faction {} | {phase:?} | revision {}", side.0, session.revision());
+        println!(
+            "Turn {turn} | faction {} | {phase:?} | revision {}",
+            side.0,
+            session.revision()
+        );
         if phase == PhaseKind::Completed {
             match session.battle_result() {
-                Some((uoc_simulation::BattleOutcome::Surrender, Some(side))) =>
-                    println!("Faction {} surrendered.", side.0),
+                Some((uoc_simulation::BattleOutcome::Surrender, Some(side))) => {
+                    println!("Faction {} surrendered.", side.0)
+                }
                 Some((result, _)) => println!("Faction {} finished with {result:?}.", first.0),
                 None => println!("Battle ended without a scored objective set."),
             }
@@ -181,15 +192,25 @@ fn play(
                 let view = session.observe(side)?;
                 for u in view.own_units() {
                     if let Some(at) = u.at {
-                        println!("unit {} hex {} steps {} suppressed {} AP {} MP {} supply {}",
-                            u.id.0, at.0, u.active_steps, u.suppressed_steps,
-                            u.action_points, u.move_points, u.supply_level);
+                        println!(
+                            "unit {} hex {} steps {} suppressed {} AP {} MP {} supply {}",
+                            u.id.0,
+                            at.0,
+                            u.active_steps,
+                            u.suppressed_steps,
+                            u.action_points,
+                            u.move_points,
+                            u.supply_level
+                        );
                     }
                 }
                 for e in view.enemy_contacts() {
                     println!("contact {} hex {}", e.id.0, e.last_seen_at.0);
                 }
-                println!("visible {:?}", view.visible_hexes().iter().map(|h| h.0).collect::<Vec<_>>());
+                println!(
+                    "visible {:?}",
+                    view.visible_hexes().iter().map(|h| h.0).collect::<Vec<_>>()
+                );
                 continue;
             }
             ["deploy-end"] => GameAction::DeploymentEnd,
@@ -202,7 +223,10 @@ fn play(
                 };
                 let unit_id = UnitId(id);
                 if *verb == "attack" {
-                    GameAction::Combat { att_id: unit_id, dfe_id: UnitId(dest) }
+                    GameAction::Combat {
+                        att_id: unit_id,
+                        dfe_id: UnitId(dest),
+                    }
                 } else {
                     let Ok(Some(route)) = session.movement_route(side, unit_id, HexId(dest)) else {
                         println!("No legal route available");
@@ -229,24 +253,35 @@ fn play(
     Ok(None)
 }
 
-fn print_goals(session: &SimulationSession, side: FactionId) -> Result<(), Box<dyn std::error::Error>> {
+fn print_goals(
+    session: &SimulationSession,
+    side: FactionId,
+) -> Result<(), Box<dyn std::error::Error>> {
     let view = session.observe(side)?;
     let mut count = 0;
     if let Some(total) = session.objective_prestige(side) {
         println!("Objective prestige earned: {total}");
     }
     for (id, goal) in session.battle_goals(side) {
-        let at = view.visible_objectives().iter().find(|o| o.id == id).and_then(|o| o.at);
+        let at = view
+            .visible_objectives()
+            .iter()
+            .find(|o| o.id == id)
+            .and_then(|o| o.at);
         let category = if goal.primary { "Primary" } else { "Secondary" };
         let location = match goal.rule.condition {
             uoc_scenario::scenario_rasters::battle::GoalCondition::UnitKill => String::new(),
             _ => at.map_or_else(|| " at unknown hex".into(), |h| format!(" at hex {}", h.0)),
         };
-        println!("{category} goal {}{location} | deadline {} | {:?} | {:?} | reward {:?}",
-            id.0, goal.rule.deadline, goal.rule.condition, goal.status, goal.rule.reward);
+        println!(
+            "{category} goal {}{location} | deadline {} | {:?} | {:?} | reward {:?}",
+            id.0, goal.rule.deadline, goal.rule.condition, goal.status, goal.rule.reward
+        );
         count += 1;
     }
-    if count == 0 { println!("No timed objectives for faction {}.", side.0); }
+    if count == 0 {
+        println!("No timed objectives for faction {}.", side.0);
+    }
     Ok(())
 }
 
@@ -254,11 +289,11 @@ fn computer_phase(
     session: &mut SimulationSession,
     side: FactionId,
     phase: PhaseKind,
-    journal:&mut Option<&mut uoc_persistence::replay::BattleJournal>,
+    journal: &mut Option<&mut uoc_persistence::replay::BattleJournal>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use uoc_planning::{
-        ActionCommitFeedback, ActionCommitStatus, AiPulse, SearchBudget,
-        basic::BasicOpponent, coordinator::RejectionClass,
+        ActionCommitFeedback, ActionCommitStatus, AiPulse, SearchBudget, basic::BasicOpponent,
+        coordinator::RejectionClass,
     };
     use uoc_simulation::SimulationError;
     let stop = || io::Error::other("computer turn interrupted before completion");
@@ -279,27 +314,40 @@ fn computer_phase(
                         let status = match session.ai_seat(side).submit(intent) {
                             Ok(transition) => {
                                 saves::record(journal, &transition)?;
-                                ActionCommitStatus::Accepted { revision: session.revision() }
-                            },
+                                ActionCommitStatus::Accepted {
+                                    revision: session.revision(),
+                                }
+                            }
                             Err(e) => ActionCommitStatus::Rejected {
                                 reason: match e {
                                     SimulationError::Rejected(_) => RejectionClass::InvalidAction,
-                                    SimulationError::StaleCommand { .. } => RejectionClass::StaleRevision,
-                                    SimulationError::PermissionDenied => RejectionClass::PermissionDenied,
+                                    SimulationError::StaleCommand { .. } => {
+                                        RejectionClass::StaleRevision
+                                    }
+                                    SimulationError::PermissionDenied => {
+                                        RejectionClass::PermissionDenied
+                                    }
                                     _ => RejectionClass::InternalFailure,
-                                }
+                                },
                             },
                         };
-                        let fatal = matches!(&status, ActionCommitStatus::Rejected {
-                            reason: RejectionClass::InternalFailure | RejectionClass::PermissionDenied
-                        });
+                        let fatal = matches!(
+                            &status,
+                            ActionCommitStatus::Rejected {
+                                reason: RejectionClass::InternalFailure
+                                    | RejectionClass::PermissionDenied
+                            }
+                        );
                         opponent.feedback(ActionCommitFeedback { id: p.id, status })?;
-                        if fatal { return Err(stop().into()); }
+                        if fatal {
+                            return Err(stop().into());
+                        }
                     }
                     AiPulse::Interrupted { .. } => continue,
                     AiPulse::FinishedTurn => break,
-                    AiPulse::AwaitingCommit { .. } | AiPulse::BlockedOnEvidence { .. }
-                        | AiPulse::NeedObservation { .. } => return Err(stop().into()),
+                    AiPulse::AwaitingCommit { .. }
+                    | AiPulse::BlockedOnEvidence { .. }
+                    | AiPulse::NeedObservation { .. } => return Err(stop().into()),
                 }
             }
             // The host alone decides when a no-candidate result ends the phase.

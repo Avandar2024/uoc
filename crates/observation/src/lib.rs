@@ -132,12 +132,22 @@ impl PlayerObservation {
 
     pub fn with_tactics(mut self, mut options: TacticalOptions) -> Self {
         let own: BTreeSet<_> = self.own_units.iter().map(|u| u.id).collect();
-        let contacts: BTreeSet<_> = self.enemy_contacts.iter()
-            .filter(|c| self.visible_hexes.contains(&c.last_seen_at)).map(|c| c.id).collect();
-        options.attacks.retain(|(a, d)| own.contains(a) && contacts.contains(d));
-        options.moves.retain(|(u, h)| own.contains(u) && self.visible_hexes.contains(h));
-        options.coordinates.retain(|h, _| self.visible_hexes.contains(h)
-            || self.visible_objectives.iter().any(|o| o.at == Some(*h)));
+        let contacts: BTreeSet<_> = self
+            .enemy_contacts
+            .iter()
+            .filter(|c| self.visible_hexes.contains(&c.last_seen_at))
+            .map(|c| c.id)
+            .collect();
+        options
+            .attacks
+            .retain(|(a, d)| own.contains(a) && contacts.contains(d));
+        options
+            .moves
+            .retain(|(u, h)| own.contains(u) && self.visible_hexes.contains(h));
+        options.coordinates.retain(|h, _| {
+            self.visible_hexes.contains(h)
+                || self.visible_objectives.iter().any(|o| o.at == Some(*h))
+        });
         self.tactics = Some(options);
         self
     }

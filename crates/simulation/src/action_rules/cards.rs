@@ -351,7 +351,7 @@ pub(crate) fn action_power_hq(
     if hq.faction != state.turn().active_faction {
         return Err(RuleRejection::ForeignHq.into());
     }
-    if hq.supply != 3 || hq.command_points >= hq.max_cp {
+    if hq.supply != uoc_domain::SupplyLevel::Full.get() || hq.command_points >= hq.max_cp {
         return Err(RuleRejection::HqCannotRefill.into());
     }
     let mut p = propose_cards(state, cards, vec![DomainEvent::HqChanged { hq: *hq_id }])?;

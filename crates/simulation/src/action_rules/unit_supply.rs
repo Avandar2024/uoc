@@ -2,26 +2,7 @@
 pub(super) use super::recovery::EffectError;
 use super::recovery::emergency_plan;
 use crate::state::UnitState;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SupplyLevel {
-    Empty,
-    Low,
-    Partial,
-    Full,
-}
-
-impl SupplyLevel {
-    fn checked(raw: i32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Empty),
-            1 => Some(Self::Low),
-            2 => Some(Self::Partial),
-            3 => Some(Self::Full),
-            _ => None,
-        }
-    }
-}
+use uoc_domain::SupplyLevel;
 
 impl UnitState {
     pub(super) fn fully_supplied(&self) -> bool {
@@ -80,7 +61,7 @@ pub(super) fn emergency_resupply(
     if matches!(level, SupplyLevel::Empty | SupplyLevel::Low) {
         next.action_points = 3;
     }
-    next.supply_level = 3;
+    next.supply_level = i32::from(SupplyLevel::Full.get());
     next.supplied_by = match source {
         SupplySource::Hq => 1,
         SupplySource::Air => 2,

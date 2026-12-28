@@ -1,7 +1,7 @@
 //! Static raster inputs for one explicitly selected map/scenario pair.
 pub mod battle;
 use crate::{
-    InitialSupplyHub, ScenarioImportError, initial_control::InitialControl,
+    InitialSupplyHub, ScenarioImportError, full_supply_value, initial_control::InitialControl,
     map_metadata::MapMetadata,
 };
 use std::{
@@ -166,10 +166,6 @@ struct HubRecord {
     value: u8,
 }
 
-fn full_supply_value() -> u8 {
-    100
-}
-
 impl ScenarioRasters {
     pub fn map_name(&self) -> &str {
         &self.map_name
@@ -205,7 +201,7 @@ impl ScenarioRasters {
             .into_iter()
             .zip(document.supply)
             .map(|(faction, data)| {
-                if data.supply_value > 100 {
+                if !crate::valid_supply_value(data.supply_value) {
                     return Err(
                         crate::ScenarioValidationError::InvalidPhaseSupplyValue(faction).into(),
                     );

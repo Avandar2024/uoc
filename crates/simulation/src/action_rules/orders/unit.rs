@@ -52,7 +52,7 @@ pub(super) fn resolve(
         Entrench
             if supplied
                 && u.has_active_steps()
-                && u.entrenchment < 2
+                && u.entrenchment < i32::from(uoc_domain::MAX_ENTRENCHMENT)
                 && !orders.entrenched.contains(&id) =>
         {
             if phase != PhaseKind::Deployment

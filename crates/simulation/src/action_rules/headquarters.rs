@@ -43,7 +43,7 @@ fn recover_supplied(
     let Some(levels) = orders.recovery_levels.get(&hq.id) else {
         return Ok(false);
     };
-    if turn <= 1 || hq.at.is_none() || hq.supply != 3 {
+    if turn <= 1 || hq.at.is_none() || hq.supply != uoc_domain::SupplyLevel::Full.get() {
         return Ok(false);
     }
     let inputs = orders.inputs.as_mut().ok_or(SimulationError::InvalidPatch(
@@ -53,7 +53,7 @@ fn recover_supplied(
         return Ok(false);
     }
     for (&kind, &full) in levels {
-        if full > 3
+        if full > uoc_domain::MAX_HQ_BRANCH_LEVEL
             || !inputs
                 .terms
                 .get(&(hq.id, kind))
@@ -202,7 +202,7 @@ fn reorganized(
     let mut after = hq.clone();
     after.at = None;
     after.force_pool.clear();
-    after.supply = 3;
+    after.supply = uoc_domain::SupplyLevel::Full.get();
     after.command_points = after.command_points.saturating_sub(2).max(after.max_cp);
     if let Some((level, _)) = &mut after.motor_pool_branch {
         *level = 0;
