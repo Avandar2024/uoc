@@ -1,3 +1,4 @@
+use crate::test_support::{assert_recorded, undo_all};
 use crate::*;
 use uoc_domain::*;
 use uoc_spatial::{HexMap, LandSea, legacy_grid::LegacyGrid};
@@ -7,6 +8,18 @@ const H: HqId = HqId(7);
 const U: UnitId = UnitId(1);
 const A: HexId = HexId(1);
 const B: HexId = HexId(4);
+const MOTOR: GameAction = GameAction::MotorPool {
+    hq_id: H,
+    unit_id: U,
+};
+const DUMP: GameAction = GameAction::SupplyDump {
+    hq_id: H,
+    unit_id: U,
+};
+const ELASTIC: GameAction = GameAction::ElasticDefense {
+    hq_id: H,
+    unit_id: U,
+};
 fn grid() -> LegacyGrid {
     LegacyGrid::new(2, 3, 6).unwrap()
 }
@@ -26,11 +39,11 @@ fn battle(
 ) -> SimulationSession {
     let mut scenario = uoc_scenario::fixtures::synthetic_duel();
     let mut cells = scenario.map.cells().clone();
-    let mut extra = cells[&A].clone();
-    extra.id = HexId(0);
-    cells.insert(extra.id, extra.clone());
-    extra.id = HexId(5);
-    cells.insert(extra.id, extra);
+    for id in [HexId(0), HexId(5)] {
+        let mut extra = cells[&A].clone();
+        extra.id = id;
+        cells.insert(id, extra);
+    }
     for (id, c) in &mut cells {
         let uv = grid().uv(*id).unwrap();
         c.coord.u = uv.u as i32;
@@ -143,59 +156,74 @@ fn submit(s: &mut SimulationSession, a: GameAction) -> SimulationResult<Transiti
     let intent = ActionIntent::new(s.revision(), a);
     s.player_seat(F).submit(intent)
 }
-fn success(mut s: SimulationSession, a: GameAction, check: impl FnOnce(&GameState)) {
+
+#[track_caller]
+fn step(s: &mut SimulationSession, a: GameAction) -> (GameState, Transition) {
     let before = s.state_for_tests().clone();
+    let t = submit(s, a).unwrap();
+    assert_recorded(&before, s.state_for_tests());
+    (before, t)
+}
+
+// Undo on a copy: the session itself is modified only through the player seat.
+#[track_caller]
+fn round_trip(
+    mut s: SimulationSession,
+    a: GameAction,
+    check: impl FnOnce(&GameState, &Transition, &GameState),
+) {
+    use crate::transition::StatePatch;
+    use ActionKind::*;
     let kind = a.kind();
-    let t = submit(&mut s, a).unwrap();
+    let (before, t) = step(&mut s, a);
     if matches!(
         kind,
-        ActionKind::SupplyDump
-            | ActionKind::Entrench
-            | ActionKind::NoRetreat
-            | ActionKind::Rearguard
-            | ActionKind::ElasticDefense
-            | ActionKind::BridgeRepair
-            | ActionKind::MotorPool
+        SupplyDump | Entrench | NoRetreat | Rearguard | ElasticDefense | BridgeRepair | MotorPool
     ) {
+        let patches = &t.delta().patches;
         assert!(
-            !t.delta()
-                .patches
+            !patches
                 .iter()
-                .any(|p| matches!(p, crate::transition::StatePatch::BattleResources(_)))
+                .any(|p| matches!(p, StatePatch::BattleResources(_)))
         );
     }
     let mut after = s.state_for_tests().clone();
-    check(&after);
-    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-    assert_eq!(after, before);
+    check(&after, &t, &before);
+    undo_all(&mut after, [(before, t)]);
 }
-fn reject(mut s: SimulationSession, a: GameAction) {
+
+#[track_caller]
+fn failure(s: &mut SimulationSession, a: GameAction) -> SimulationError {
     let before = s.state_for_tests().clone();
-    assert!(matches!(
-        submit(&mut s, a),
-        Err(SimulationError::Rejected(_))
-    ));
+    let error = submit(s, a).unwrap_err();
     assert_eq!(s.state_for_tests(), &before);
+    error
+}
+
+#[track_caller]
+fn reject(mut s: SimulationSession, a: GameAction) {
+    assert!(matches!(failure(&mut s, a), SimulationError::Rejected(_)));
+}
+
+fn priced(action: &GameAction, ap: i32, cost: u16) -> SimulationSession {
+    battle(action, false, ap, |d| {
+        d.terms.get_mut(&(H, action.kind())).unwrap().cost = cost
+    })
 }
 #[test]
 fn hq_orders_spend_once_and_preserve_distinct_flags() {
     let (hq_id, unit_id) = (H, U);
     for a in [
-        GameAction::MotorPool { hq_id, unit_id },
-        GameAction::SupplyDump { hq_id, unit_id },
+        MOTOR,
+        DUMP,
         GameAction::Entrench { hq_id, unit_id },
         GameAction::NoRetreat { hq_id, unit_id },
         GameAction::Rearguard { hq_id, unit_id },
-        GameAction::ElasticDefense { hq_id, unit_id },
+        ELASTIC,
     ] {
         let kind = a.kind();
-        reject(
-            battle(&a, false, 3, |d| {
-                d.terms.get_mut(&(H, kind)).unwrap().cost = 4
-            }),
-            a.clone(),
-        );
-        success(battle(&a, false, 3, |_| {}), a, |s| {
+        reject(priced(&a, 3, 4), a.clone());
+        round_trip(battle(&a, false, 3, |_| {}), a, |s, _, _| {
             assert_eq!(s.hqs[&H].command_points, 1);
             let u = &s.units[&U];
             let flags = &s.battle_resources.orders;
@@ -226,49 +254,43 @@ fn hq_orders_spend_once_and_preserve_distinct_flags() {
 }
 #[test]
 fn exceptional_unit_conditions() {
-    let (hq_id, unit_id) = (H, U);
-    let a = GameAction::MotorPool { hq_id, unit_id };
-    reject(battle(&a, false, 2, |_| {}), a.clone());
-    success(battle(&a, false, 1, |_| {}), a, |s| {
+    reject(battle(&MOTOR, false, 2, |_| {}), MOTOR);
+    round_trip(battle(&MOTOR, false, 1, |_| {}), MOTOR, |s, _, _| {
         assert_eq!(s.units[&U].move_points, 7);
         assert_eq!(
             s.units[&U].motor_pool,
             Some(crate::state::MotorPoolState::Used)
         )
     });
-    let a = GameAction::Entrench { hq_id, unit_id };
+    let a = GameAction::Entrench {
+        hq_id: H,
+        unit_id: U,
+    };
     reject(battle(&a, false, 1, |_| {}), a.clone());
-    success(battle(&a, true, 1, |_| {}), a, |s| {
+    round_trip(battle(&a, true, 1, |_| {}), a, |s, _, _| {
         assert_eq!(s.units[&U].entrenchment, 1)
     });
-    let a = GameAction::SupplyDump { hq_id, unit_id };
     for (deploying, expected) in [(false, (3, 4)), (true, (0, 0))] {
-        success(
-            battle(&a, deploying, 3, |d| {
-                d.oversupply.insert(H);
-            }),
-            a.clone(),
-            |s| {
-                let unit = &s.units[&U];
-                assert_eq!((unit.action_points, unit.move_points), expected);
-                assert!(s.battle_resources.orders.dumps.contains(&U));
-            },
-        );
+        let session = battle(&DUMP, deploying, 3, |d| {
+            d.oversupply.insert(H);
+        });
+        round_trip(session, DUMP, |s, _, _| {
+            let unit = &s.units[&U];
+            assert_eq!((unit.action_points, unit.move_points), expected);
+            assert!(s.battle_resources.orders.dumps.contains(&U));
+        });
     }
-    let a = GameAction::ElasticDefense { hq_id, unit_id };
-    reject(battle(&a, false, 3, |d| d.elastic_terrain.clear()), a);
+    reject(
+        battle(&ELASTIC, false, 3, |d| d.elastic_terrain.clear()),
+        ELASTIC,
+    );
 }
 #[test]
 fn bridges_require_control_and_stay_pending() {
+    let (hq_id, uvt) = (H, side());
     for a in [
-        GameAction::BridgeCreate {
-            hq_id: H,
-            uvt: side(),
-        },
-        GameAction::BridgeRepair {
-            hq_id: H,
-            uvt: side(),
-        },
+        GameAction::BridgeCreate { hq_id, uvt },
+        GameAction::BridgeRepair { hq_id, uvt },
     ] {
         reject(
             battle(&a, false, 3, |d| {
@@ -277,7 +299,7 @@ fn bridges_require_control_and_stay_pending() {
             a.clone(),
         );
         let repair = a.kind() == ActionKind::BridgeRepair;
-        success(battle(&a, false, 3, |_| {}), a, |s| {
+        round_trip(battle(&a, false, 3, |_| {}), a, |s, _, _| {
             let edge = HexEdge::new(A, B).unwrap();
             assert_eq!(s.hqs[&H].command_points, 1);
             if repair {
@@ -307,7 +329,7 @@ fn upgrades_consume_one_choice_and_reverse_costs() {
                 d.upgrades.get_mut(&H).unwrap()[0].free = None;
             }
         });
-        success(session, a, |s| {
+        round_trip(session, a, |s, _, _| {
             let data = s.battle_resources.orders.inputs.as_ref().unwrap();
             assert!(data.upgrades[&H].is_empty());
             assert_eq!(data.terms[&(H, ActionKind::MotorPool)].cost, cost);
@@ -327,7 +349,7 @@ fn arrivals_use_resolved_record_and_owned_vacancy() {
         battle(&a, false, 3, |_| {}),
         GameAction::EnrouteUnit { unit_id: id, uv: A },
     );
-    success(battle(&a, false, 1, |_| {}), a, |s| {
+    round_trip(battle(&a, false, 1, |_| {}), a, |s, _, _| {
         let u = &s.units[&id];
         assert_eq!(
             (u.at, u.move_points, u.action_points, u.supply_level),
@@ -349,52 +371,37 @@ fn consecutive_upgrades_recompute_free_eligibility_and_preserve_the_queue_on_rej
         let q = d.upgrades.get_mut(&H).unwrap();
         q.push_back(q[0].clone());
     });
-    let start = session.state_for_tests().clone();
-    assert_eq!(
-        submit(&mut session, action("prestige")),
-        Err(RuleRejection::InvalidUpgrade.into())
-    );
-    assert_eq!(session.state_for_tests(), &start);
-    let first = submit(&mut session, free.clone()).unwrap();
-    let middle = session.state_for_tests().clone();
-    assert_eq!(
-        submit(&mut session, free),
-        Err(RuleRejection::InvalidUpgrade.into())
-    );
-    assert_eq!(session.state_for_tests(), &middle);
-    let second = submit(&mut session, action("prestige")).unwrap();
+    let invalid = SimulationError::Rejected(RuleRejection::InvalidUpgrade);
+    assert_eq!(failure(&mut session, action("prestige")), invalid);
+    let first = step(&mut session, free.clone());
+    assert_eq!(failure(&mut session, free), invalid);
+    let second = step(&mut session, action("prestige"));
     let mut after = session.state_for_tests().clone();
     assert_eq!(after.battle_resources.cards.as_ref().unwrap().prestige, 12);
-    crate::transition::undo_delta(&mut after, second.delta()).unwrap();
-    assert_eq!(after, middle);
-    crate::transition::undo_delta(&mut after, first.delta()).unwrap();
-    assert_eq!(after, start);
+    undo_all(&mut after, [first, second]);
 }
 #[test]
 fn missing_inputs_and_repeated_arrivals_do_not_commit() {
-    let motor = GameAction::MotorPool {
-        hq_id: H,
-        unit_id: U,
-    };
-    let mut session = battle(&motor, false, 1, |d| d.motor_pool_mp = None);
-    let before = session.state_for_tests().clone();
+    let mut session = battle(&MOTOR, false, 1, |d| d.motor_pool_mp = None);
     assert_eq!(
-        submit(&mut session, motor),
-        Err(SimulationError::MissingActionInputs(ActionKind::MotorPool))
+        failure(&mut session, MOTOR),
+        SimulationError::MissingActionInputs(ActionKind::MotorPool)
     );
-    assert_eq!(session.state_for_tests(), &before);
     let arrival = GameAction::EnrouteUnit {
         unit_id: UnitId(9),
         uv: B,
     };
-    submit(&mut session, arrival.clone()).unwrap();
-    reject(session, arrival);
+    let first = step(&mut session, arrival.clone());
+    assert!(matches!(
+        failure(&mut session, arrival),
+        SimulationError::Rejected(_)
+    ));
+    undo_all(&mut session.state_for_tests().clone(), [first]);
 }
 
-#[test]
-fn hq_move_keeps_pre_suppression_level_for_recovery_and_undo() {
+fn check_hq_move(deployment: bool) {
     let action = GameAction::HqMove { hq_id: H, uv: B };
-    let session = battle(&action, false, 3, |input| {
+    let session = battle(&action, deployment, 3, |input| {
         input.mobility.insert(
             H,
             HqMobility {
@@ -406,129 +413,92 @@ fn hq_move_keeps_pre_suppression_level_for_recovery_and_undo() {
     })
     .with_initial_stragglers([])
     .unwrap();
-    success(session, action, |state| {
+    round_trip(session, action, |state, _, _| {
         let orders = &state.battle_resources.orders;
         let inputs = orders.inputs.as_ref().unwrap();
-        assert_eq!(inputs.terms[&(H, ActionKind::MotorPool)].level, 0);
-        assert_eq!(orders.recovery_levels[&H][&ActionKind::MotorPool], 1);
+        let level = inputs.terms[&(H, ActionKind::MotorPool)].level;
         assert!(inputs.mobility[&H].moved);
+        if deployment {
+            assert_eq!(level, 1);
+            assert!(!orders.recovery_levels.contains_key(&H));
+            assert_eq!(state.hqs[&H].at, Some(B));
+            assert_eq!(state.hqs[&H].command_points, 0);
+        } else {
+            assert_eq!(level, 0);
+            assert_eq!(orders.recovery_levels[&H][&ActionKind::MotorPool], 1);
+        }
     });
+}
+
+#[test]
+fn hq_move_keeps_pre_suppression_level_for_recovery_and_undo() {
+    check_hq_move(false);
 }
 
 #[test]
 fn paid_motor_pool_reports_spending_before_unit_change() {
-    let action = GameAction::MotorPool {
-        hq_id: H,
-        unit_id: U,
-    };
-    let mut session = battle(&action, false, 1, |_| {});
-    let before = session.state_for_tests().clone();
-    let t = submit(&mut session, action).unwrap();
-    assert_eq!(
-        t.events(),
-        &[
-            DomainEvent::HqChanged { hq: H },
-            DomainEvent::UnitMotorPoolChanged { unit: U },
-        ]
-    );
-    let mut after = session.state_for_tests().clone();
-    assert_eq!(after.hqs[&H].command_points, 1);
-    assert_eq!(after.battle_resources, before.battle_resources);
-    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-    assert_eq!(after, before);
+    check_motor_pool(1, 2);
+}
+
+#[test]
+fn motor_pool_authorizes_before_unit_checks_and_spends_only_on_success() {
+    for ap in 0..=3 {
+        for cost in [0, 1, 2, 3, 4, u16::MAX] {
+            check_motor_pool(ap, cost);
+        }
+    }
+}
+
+fn check_motor_pool(ap: i32, cost: u16) {
+    let mut session = priced(&MOTOR, ap, cost);
+    use RuleRejection::{InsufficientResources, UnitIneligible};
+    match (cost, ap) {
+        (4.., _) => assert_eq!(failure(&mut session, MOTOR), InsufficientResources.into()),
+        (_, 0 | 2) => assert_eq!(failure(&mut session, MOTOR), UnitIneligible.into()),
+        _ => round_trip(session, MOTOR, |after, t, before| {
+            let events = [
+                DomainEvent::HqChanged { hq: H },
+                DomainEvent::UnitMotorPoolChanged { unit: U },
+            ];
+            assert_eq!(t.events(), &events[usize::from(cost == 0)..]);
+            assert_eq!(after.hqs[&H].command_points, 3 - i32::from(cost));
+            assert_eq!(after.battle_resources, before.battle_resources);
+        }),
+    }
 }
 
 #[test]
 fn free_supply_dump_records_the_order_without_a_spending_event() {
-    let action = GameAction::SupplyDump {
-        hq_id: H,
-        unit_id: U,
-    };
-    let mut session = battle(&action, false, 3, |data| {
-        data.terms
-            .get_mut(&(H, ActionKind::SupplyDump))
-            .unwrap()
-            .cost = 0;
+    round_trip(priced(&DUMP, 3, 0), DUMP, |after, t, before| {
+        assert!(t.events().is_empty());
+        assert_eq!(after.hqs[&H], before.hqs[&H]);
+        assert!(after.battle_resources.orders.dumps.contains(&U));
     });
-    let before = session.state_for_tests().clone();
-    let t = submit(&mut session, action).unwrap();
-    assert!(t.events().is_empty());
-    let mut after = session.state_for_tests().clone();
-    assert_eq!(after.hqs[&H], before.hqs[&H]);
-    assert!(after.battle_resources.orders.dumps.contains(&U));
-    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-    assert_eq!(after, before);
 }
 
 #[test]
 fn free_motor_pool_emits_only_the_unit_event_and_undoes() {
-    let action = GameAction::MotorPool {
-        hq_id: H,
-        unit_id: U,
-    };
-    let mut session = battle(&action, false, 3, |data| {
-        data.terms
-            .get_mut(&(H, ActionKind::MotorPool))
-            .unwrap()
-            .cost = 0;
-    });
-    let before = session.state_for_tests().clone();
-    let t = submit(&mut session, action).unwrap();
-    assert_eq!(t.events(), &[DomainEvent::UnitMotorPoolChanged { unit: U }]);
-    let mut after = session.state_for_tests().clone();
-    assert_eq!(after.hqs[&H].command_points, 3);
-    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-    assert_eq!(after, before);
+    check_motor_pool(3, 0);
 }
 
 #[test]
 fn branch_and_command_points_precede_defense_terrain_checks() {
-    let action = GameAction::ElasticDefense {
-        hq_id: H,
-        unit_id: U,
-    };
     for (level, cost, rejection) in [
         (0, 4, RuleRejection::HqActionUnavailable),
         (1, 4, RuleRejection::InsufficientResources),
         (1, 2, RuleRejection::UnitIneligible),
     ] {
-        let mut session = battle(&action, false, 3, |data| {
-            let terms = data
-                .terms
-                .get_mut(&(H, ActionKind::ElasticDefense))
-                .unwrap();
+        let mut session = battle(&ELASTIC, false, 3, |data| {
+            let terms = data.terms.get_mut(&(H, ELASTIC.kind())).unwrap();
             terms.level = level;
             terms.cost = cost;
             data.elastic_terrain.clear();
         });
-        let before = session.state_for_tests().clone();
-        assert_eq!(submit(&mut session, action.clone()), Err(rejection.into()));
-        assert_eq!(session.state_for_tests(), &before);
+        assert_eq!(failure(&mut session, ELASTIC), rejection.into());
     }
 }
 
 #[test]
 fn deployment_hq_move_preserves_branch_levels() {
-    let action = GameAction::HqMove { hq_id: H, uv: B };
-    let session = battle(&action, true, 3, |input| {
-        input.mobility.insert(
-            H,
-            HqMobility {
-                destinations: [B].into(),
-                suppressed_levels: [(ActionKind::MotorPool, 0)].into(),
-                ..Default::default()
-            },
-        );
-    })
-    .with_initial_stragglers([])
-    .unwrap();
-    success(session, action, |state| {
-        let orders = &state.battle_resources.orders;
-        let inputs = orders.inputs.as_ref().unwrap();
-        assert_eq!(inputs.terms[&(H, ActionKind::MotorPool)].level, 1);
-        assert!(!orders.recovery_levels.contains_key(&H));
-        assert!(inputs.mobility[&H].moved);
-        assert_eq!(state.hqs[&H].at, Some(B));
-        assert_eq!(state.hqs[&H].command_points, 0);
-    });
+    check_hq_move(true);
 }

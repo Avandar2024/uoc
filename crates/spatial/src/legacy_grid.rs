@@ -535,68 +535,89 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn raster_addresses_cover_all_and_only_adjacent_pairs_without_aliasing() {
-        for width in 1..=6 {
-            for height in 1..=6 {
-                let grid = LegacyGrid::new(width, height, 36).unwrap();
-                let mut seen = std::collections::BTreeSet::new();
-                for i in 0..width * height {
-                    let from = HexId(i as u32);
-                    let neighbors = grid.neighbors(from).unwrap();
-                    for j in i..width * height {
-                        let to = HexId(j as u32);
-                        let sample = grid.sample_uvt(from, to);
-                        if !neighbors.contains(&Some(to)) {
-                            assert!(sample.is_err());
-                            continue;
-                        }
-                        let side = sample.unwrap();
-                        assert_eq!(grid.sample_uvt(to, from).unwrap(), side);
-                        assert!(seen.insert((side.u, side.v, side.t)));
-                        if grid.uv(to).unwrap().u == 0 {
-                            assert_eq!(
-                                side,
-                                LegacyUvt {
-                                    u: width - 1,
-                                    v: i,
-                                    t: 0
-                                }
-                            );
-                            assert!(grid.edge_from_uvt(side).is_err());
-                        } else {
-                            assert_eq!(grid.edge_uvt(from, to).unwrap(), side);
-                            assert_eq!(
-                                grid.edge_from_uvt(side).unwrap(),
-                                HexEdge::new(from, to).unwrap()
-                            );
-                        }
-                    }
+    fn check_raster_pair(grid: LegacyGrid, from: HexId, to: HexId) -> LegacyUvt {
+        let side = grid.sample_uvt(from, to).unwrap();
+        assert_eq!(grid.sample_uvt(to, from).unwrap(), side);
+        let a = grid.uv(from).unwrap();
+        let b = grid.uv(to).unwrap();
+        if a.u == 0 && b.u == 0 {
+            // Only raster reads wrap the left boundary to the last column.
+            assert_eq!((side.u, side.v, side.t), (grid.width - 1, a.v.min(b.v), 0));
+            assert!(grid.edge_from_uvt(side).is_err());
+        } else {
+            assert_eq!(grid.edge_uvt(from, to).unwrap(), side);
+            assert_eq!(grid.edge_uvt(to, from).unwrap(), side);
+            assert_eq!(
+                grid.edge_from_uvt(side).unwrap(),
+                HexEdge::new(from, to).unwrap()
+            );
+        }
+        side
+    }
+
+    fn check_grid(width: usize, height: usize) {
+        let grid = LegacyGrid::new(width, height, width * height).unwrap();
+        let graph = grid.topology().unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let cells = (0..width).flat_map(|u| (0..height).map(move |v| LegacyUv { u, v }));
+        for uv in cells {
+            let from = grid.id(uv).unwrap();
+            assert_eq!(grid.uv(from).unwrap(), uv);
+            let mut expected: Vec<_> = grid
+                .neighbors(from)
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect();
+            expected.sort_unstable();
+            let actual = graph.neighbors(from).unwrap().map(|(target, _)| target);
+            assert!(actual.eq(expected.iter().copied()), "CSR row {from:?}");
+            for to in expected {
+                assert!(graph.neighbors(to).unwrap().any(|(back, _)| back == from));
+                if from < to {
+                    let side = check_raster_pair(grid, from, to);
+                    assert!(seen.insert((side.u, side.v, side.t)), "alias at {side:?}");
                 }
-                assert!(
-                    grid.sample_uvt(HexId(0), HexId((width * height) as u32))
-                        .is_err()
+            }
+        }
+        assert!(grid.sample_uvt(HexId(0), HexId(grid.count as u32)).is_err());
+    }
+
+    // Keep quadratic non-neighbor checks off the larger generated grids.
+    fn check_all_pairs(grid: LegacyGrid) {
+        let ids = (0..grid.count as u32).map(HexId);
+        for from in ids.clone() {
+            let neighbors = grid.neighbors(from).unwrap();
+            for to in ids.clone() {
+                assert_eq!(
+                    grid.sample_uvt(from, to).is_ok(),
+                    neighbors.contains(&Some(to)),
+                    "{from:?} -> {to:?}"
                 );
             }
         }
     }
 
     #[test]
-    fn hexside_indices_are_reciprocal_and_match_source_tables() {
-        let grid = LegacyGrid::new(5, 5, 25).unwrap();
-        for u in 1..4 {
-            for v in 1..4 {
-                let from = grid.id(LegacyUv { u, v }).unwrap();
-                for to in grid.neighbors(from).unwrap().into_iter().flatten() {
-                    let side = grid.edge_uvt(from, to).unwrap();
-                    assert_eq!(side, grid.edge_uvt(to, from).unwrap());
-                    assert_eq!(
-                        grid.edge_from_uvt(side).unwrap(),
-                        HexEdge::new(from, to).unwrap()
-                    );
-                }
+    fn small_grids_exhaust_all_pairs_including_self_and_non_neighbors() {
+        for width in 1..=6 {
+            for height in 1..=6 {
+                check_grid(width, height);
+                check_all_pairs(LegacyGrid::new(width, height, 36).unwrap());
             }
         }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn grid_ids_raster_edges_and_csr_agree(width in 1usize..=32, height in 1usize..=32) {
+            check_grid(width, height);
+        }
+    }
+
+    #[test]
+    fn hexside_indices_match_source_tables() {
+        let grid = LegacyGrid::new(5, 5, 25).unwrap();
         let from = grid.id(LegacyUv { u: 2, v: 2 }).unwrap();
         let expected = [
             (1, 1, 0),
@@ -625,14 +646,8 @@ mod tests {
     }
 
     #[test]
-    fn uv_ids_round_trip_and_six_directions_follow_column_parity() {
+    fn six_directions_follow_column_parity() {
         let grid = LegacyGrid::new(5, 5, 25).unwrap();
-        for u in 0..5 {
-            for v in 0..5 {
-                let uv = LegacyUv { u, v };
-                assert_eq!(grid.uv(grid.id(uv).unwrap()).unwrap(), uv);
-            }
-        }
         let coords = |u, v| {
             grid.neighbors(grid.id(LegacyUv { u, v }).unwrap())
                 .unwrap()
@@ -650,25 +665,5 @@ mod tests {
         assert!(grid.uv(HexId(25)).is_err());
         assert!(LegacyGrid::new(0, 5, 25).is_err());
         assert!(LegacyGrid::new(5, 5, 24).is_err());
-    }
-
-    #[test]
-    fn topology_matches_neighbors_and_is_reciprocal_at_boundaries() {
-        let grid = LegacyGrid::new(4, 3, 12).unwrap();
-        let graph = grid.topology().unwrap();
-        for index in 0..12 {
-            let id = HexId(index);
-            let mut expected: Vec<_> = grid.neighbors(id).unwrap().into_iter().flatten().collect();
-            expected.sort_unstable();
-            let actual: Vec<_> = graph
-                .neighbors(id)
-                .unwrap()
-                .map(|(target, _)| target)
-                .collect();
-            assert_eq!(actual, expected);
-            for target in actual {
-                assert!(graph.neighbors(target).unwrap().any(|(back, _)| back == id));
-            }
-        }
     }
 }

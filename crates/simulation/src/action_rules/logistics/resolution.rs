@@ -312,30 +312,54 @@ mod tests {
 
     #[test]
     fn deployment_can_reuse_removed_maximum_id_and_refund_in_one_batch() {
-        let old = hub(2, false);
+        check_replacement(2, 2);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn replacement_uses_the_live_maximum(max_id in 2..u32::MAX, trucks in 1..=5) {
+            check_replacement(max_id, trucks);
+        }
+    }
+
+    fn check_replacement(max_id: u32, trucks: i32) {
+        let mut old = hub(max_id, false);
+        old.at = HexId(2);
+        old.trucks = trucks;
         let facts = TruckFacts {
             actor: old.faction,
             phase: PhaseKind::Deployment,
             queue: &TruckQueue::from_slots(vec![0]),
             hubs: &[(SupplyHubId(1), hub(1, true)), (old.id, old.clone())].into(),
         };
-        let changes = [
-            withdraw(&old),
+        let mut changes = [
+            TruckChange {
+                at: old.at,
+                hub: Some(&old),
+                amount: -trucks,
+            },
             TruckChange {
                 at: HexId(3),
                 hub: None,
-                amount: 2,
+                amount: trucks,
             },
         ];
-        let result = resolve(facts, ActionKind::SetTrucks, &changes).unwrap();
-        assert_eq!(result.queue.available(0), 0);
-        assert_eq!(result.refund, Some((0, 2)));
-        assert_eq!(result.hubs.len(), 2);
-        assert!(matches!(&result.hubs[0], HubOutcome::Delete(h) if h == &old));
-        let HubOutcome::Insert(new) = &result.hubs[1] else {
-            panic!("expected insertion")
-        };
-        assert_eq!((new.id, new.at, new.trucks), (old.id, HexId(3), 2));
+        // Deleting first leaves only ID 1. Inserting first still sees max_id.
+        for (insert, expected) in [(1, 2), (0, max_id + 1)] {
+            let result = resolve(TruckFacts { ..facts }, ActionKind::SetTrucks, &changes).unwrap();
+            assert_eq!(result.queue.slots(), &[0]);
+            assert_eq!(result.refund, Some((0, trucks as u32)));
+            assert_eq!(result.hubs.len(), 2);
+            assert!(matches!(&result.hubs[1 - insert], HubOutcome::Delete(h) if h == &old));
+            let HubOutcome::Insert(new) = &result.hubs[insert] else {
+                panic!("expected insertion")
+            };
+            assert_eq!(
+                (new.id, new.at, new.trucks),
+                (SupplyHubId(expected), HexId(3), trucks)
+            );
+            changes.reverse();
+        }
     }
 }
 

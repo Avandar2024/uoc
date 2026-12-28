@@ -38,6 +38,8 @@ mod card_action_tests;
 mod error_tests;
 #[cfg(test)]
 mod legacy_terrain_search_tests;
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 mod order_tests;

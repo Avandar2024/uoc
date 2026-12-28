@@ -11,3 +11,6 @@ uoc-domain.workspace = true
 uoc-numerics.workspace = true
 
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
