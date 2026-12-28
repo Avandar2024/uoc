@@ -137,6 +137,66 @@ mod tests {
         assert_eq!(g.arc_count(), 2);
     }
     #[test]
+    fn csr_checks_offsets_before_slicing_rows() {
+        let nodes = vec![HexId(7), HexId(91)];
+        let edge = HexEdge::new(nodes[0], nodes[1]).unwrap();
+        for (offsets, error) in [
+            (vec![], TopologyError::OffsetsLength),
+            (vec![0, 1], TopologyError::OffsetsLength),
+            (vec![0, 0, 1, 1], TopologyError::OffsetsLength),
+            (vec![1, 1, 1], TopologyError::InvalidOffsets),
+            (vec![0, 0, 0], TopologyError::InvalidOffsets),
+            (vec![0, usize::MAX, 1], TopologyError::InvalidOffsets),
+        ] {
+            assert_eq!(
+                CsrTopology::from_parts(nodes.clone(), offsets, vec![(1, edge)]),
+                Err(error)
+            );
+        }
+        let empty = CsrTopology::from_parts(vec![], vec![0], vec![]).unwrap();
+        assert_eq!((empty.node_count(), empty.arc_count()), (0, 0));
+        assert!(empty.neighbors(HexId(0)).is_none());
+    }
+
+    #[test]
+    fn csr_rejects_invalid_nodes_targets_and_duplicate_arcs() {
+        let [a, b] = [HexId(7), HexId(91)];
+        let edge = HexEdge::new(a, b).unwrap();
+        for nodes in [vec![a, a], vec![b, a]] {
+            assert_eq!(
+                CsrTopology::from_parts(nodes, vec![0, 0, 0], vec![]),
+                Err(TopologyError::NodeOrder)
+            );
+        }
+        for (targets, error) in [
+            (vec![2], TopologyError::InvalidTarget),
+            (vec![usize::MAX], TopologyError::InvalidTarget),
+            (vec![0], TopologyError::InvalidEdge),
+            (vec![1, 1], TopologyError::ArcOrder),
+        ] {
+            let offsets = vec![0, targets.len(), targets.len()];
+            let arcs = targets.into_iter().map(|target| (target, edge)).collect();
+            assert_eq!(
+                CsrTopology::from_parts(vec![a, b], offsets, arcs),
+                Err(error)
+            );
+        }
+    }
+
+    #[test]
+    fn sparse_ids_preserve_direction_and_distinguish_empty_from_absent_rows() {
+        let [a, isolated, b] = [HexId(7), HexId(91), HexId(u32::MAX)];
+        let edge = HexEdge::new(a, b).unwrap();
+        let graph =
+            CsrTopology::from_parts(vec![a, isolated, b], vec![0, 1, 1, 1], vec![(2, edge)])
+                .unwrap();
+        assert_eq!(graph.neighbors(a).unwrap().collect::<Vec<_>>(), [(b, edge)]);
+        assert_eq!(graph.neighbors(isolated).unwrap().count(), 0);
+        assert_eq!(graph.neighbors(b).unwrap().count(), 0);
+        assert!(graph.neighbors(HexId(2)).is_none());
+    }
+
+    #[test]
     fn csr_rejects_ambiguous_ordering() {
         let e12 = HexEdge::new(HexId(1), HexId(2)).unwrap();
         let e13 = HexEdge::new(HexId(1), HexId(3)).unwrap();

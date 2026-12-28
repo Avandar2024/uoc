@@ -1,12 +1,12 @@
 # UOC Engine
 
-A source-informed Rust scaffold for a hex-based wargame engine. The repository focuses on typed boundaries, reversible simulation transactions, faction-safe observations, and a Bevy presentation bridge. It is **not yet a playable game** and does not claim to reproduce unverified gameplay rules.
+A source-informed Rust scaffold for a hex-based wargame engine. The repository focuses on typed boundaries, reversible simulation transactions, faction-safe observations, and a Bevy presentation bridge. It is **not yet a playable game** and can evolve its own [gameplay rules](docs/SIMULATION_RULES.md) independently of the reference game.
 
 ## Project status
 
 Implemented infrastructure includes typed action APIs for the legacy 63-action inventory, a private simulation authority boundary, validated scenario/map structure, faction-filtered observations, reversible action-record bookkeeping, selected phase transitions, and a view-only Bevy bridge.
 
-Most gameplay remains unimplemented: legacy scenario/asset import, movement and combat, supply and fog propagation, AI decision algorithms, persistence codecs, and production visuals. Unported actions fail explicitly rather than guessing at rules. `StartTurn` and `StartDeployment` remain blocked on unported side effects. See [open rule questions](docs/RULE_QUESTIONS.md) and the [legacy feature matrix](docs/LEGACY_FEATURE_MATRIX.md).
+The terminal supports selected installed scenarios, battle commands, campaign progression and local journal replay. The opt-in battle model includes movement, combat, supply and sight updates. The Bevy client and general checkpoint restore remain incomplete. The [action status](docs/LEGACY_FEATURE_MATRIX.md#current-implementation-status) distinguishes partial implementations from unconditional stubs. See [open rule questions](docs/RULE_QUESTIONS.md) for historical uncertainties.
 
 ## Documentation
 
@@ -43,7 +43,7 @@ The development wrapper uses the locked default flake and caches its generated e
 - `uoc-simulation` is the sole owner of mutable live battle state; UI and planning consume sanitized observations, not `GameState`.
 - Commands are typed and dispatched through the action API. Rejection must not mutate state; successful deltas support exact undo.
 - Numerical and graph code belongs behind the project-owned typed interfaces. `petgraph` is prohibited.
-- Decompiled material is evidence, not authoritative source; unresolved behavior must remain explicitly unverified.
+- Decompiled material is evidence, not authoritative source; mark unresolved claims about legacy behavior as unverified.
 - Game assets stay outside Git and retain their original licenses. Do not execute extracted game code.
 
 ## Scope and provenance

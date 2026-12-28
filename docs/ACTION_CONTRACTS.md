@@ -1,10 +1,10 @@
 # Source action contracts (63/63)
 
-This document is normative for **structure**, not rule correctness.
+The inventory defines the command interface. The domain sections record current behavior. Follow [Simulation rules](SIMULATION_RULES.md) when changing gameplay. Preserve interface checks independently of gameplay decisions.
 
 ## Invariants
 
-1. Every method in `docs/action_inventory.csv` has exactly one `GameAction` variant, `ActionKind`, `ActionSpec`, and typed rule preparation stub.
+1. Every method in `docs/action_inventory.csv` has exactly one `GameAction` variant, `ActionKind`, `ActionSpec`, and typed rule preparation handler.
 2. `GameAction::kind()` and `ActionKind::spec()` are exhaustive Rust matches. No catch-all, no `LegacyUnmapped` escape hatch.
 3. `ActionIntent` has private fields and **no actor**. `IssuedCommand` is minted inside `SimulationSession`.
 4. A normal `PlayerSeat` cannot request `DebugEndGame`, and `StartTurn { complete: true }` is reserved because source's `complete` affects replay/schema handling.
@@ -13,13 +13,13 @@ This document is normative for **structure**, not rule correctness.
 7. `action_start_turn` bypasses `@action` decorators in source; model as `StartTurnOnly`. Debug action uses `TrustedDebug` and `PlayingOnly` metadata. These two phase assignments are project policy, checked even without the reference file. Other broad phase families follow recovered decorators. This does NOT substitute for exact action-specific permission checks.
 8. `ActionSpec::source_parameters` preserves legacy parameter order, names and defaults; the typed Rust command representation is a new interface, not an exact Python/YAML wire codec. Dispatcher patterns bind fields by their original names. Calls forward them after state and command in inventory order, including same-typed pairs such as att_id and dfe_id (decompiled_game.py:893).
 9. Never expose full `GameState`, `StateDelta` or internal diagnostics to AI/UI.
-10. Do not implement guessed formulas from damaged PyLingual output. Mark missing semantics in `docs/RULE_QUESTIONS.md`.
+10. Document and test project formulas. Track uncertain legacy semantics in `docs/RULE_QUESTIONS.md` when relevant. Damaged output cannot establish equivalence.
 
 ## Workflow for Agent
 
 - Find method/line in `docs/action_inventory.csv` or `ActionKind::spec()`. With local reference files present, run `python3 scripts/check_action_inventory.py --source decompiled/uoc2/state/game/decompiled_game.py` to verify all inventory definition lines and signatures directly, and compare each decorated entry's phase family with its source decorator. `action_start_turn` and `action_debug_end_game` must remain undecorated; this check does not infer their phase policy. The reverse check flags unlisted or redefined `action_*` and `deployment_*` methods directly on `Game`, not methods on unrelated classes. This reads the reference as text, never imports it, and does not verify rule behavior.
 - Locate corresponding stub under `crates/simulation/src/action_rules/`.
-- Cross-check validation, action record and undo behavior in `decompiled/uoc2/state/game/actions/` and reference fixtures.
+- Specify validation, action record and undo behavior in project fixtures. For parity claims also cross-check `decompiled/uoc2/state/game/actions/` and reference fixtures.
 - Implement only the specific action. If it needs shared machinery, keep it inside Simulation and maintain `prepare` (pure) -> `commit` (atomic) separation.
 - Add accepted/rejected + Apply/Undo fixtures before marking implemented.
 - Run `python3 scripts/check_action_inventory.py`, `python3 scripts/check_architecture.py`, `cargo check --workspace`, `cargo test --workspace`.
@@ -168,7 +168,7 @@ Every unit attack spends full AP. HQ orders use the live branch, attachment,
 range and CP checks. The defender must be a visible enemy. Each active step
 contributes 6 plus experience grade and supply level. Each available specialist
 adds 3. Each cover and entrenchment level adds 10% to defense. Integer odds
-below 1/2, below 1, below 2 and at least 2 select the four rows in combat.rs.
+below 1/2, below 1, below 2 and at least 2 select the four rows in [combat resolution](../crates/simulation/src/action_rules/combat/resolution.rs).
 The top two bits select a column. Each commit advances SplitMix64 four times
 in fixed order for strike, counterfire, defender stragglers and attacker
 stragglers. Unused slots are discarded. Each ordinary killed step uses the
@@ -253,7 +253,10 @@ combination is UNVERIFIED against an installed scenario.
 
 Initial deployment and handoffs into deployment reset AP and MP to zero
 and hide defenses for living units of both factions, including suppressed
-units. The catalog movement allowance and ap_start_turn remain separate.
+units. Attaching initial supply conditions during deployment sets supply and
+experience but cannot restore AP or MP. For example, an oversupplied dump
+preserves (0, 0) in initial deployment and (3, 4) in a playing fixture with
+those points. The catalog movement allowance and ap_start_turn remain separate.
 Handoff changes belong to the boundary delta. See
 `state/game/actions/decompiled_deployment.py:9-21`,
 `state/game/decompiled_game.py:1402-1404,1543-1548` and
@@ -289,6 +292,33 @@ removing them. See `state/entities/decompiled_hq.py:210-221,234-263,307-341`,
 `state/game/actions/data_changes/decompiled_stragglers_changes.py:284-290`.
 Negative CP after suppression still fails explicitly. Straggler routing and full legacy parity remain UNVERIFIED. The standalone
 DeploymentStart command remains unavailable.
+
+### Deployment initialization and replay evidence
+
+The revision-zero record consumes ordinal zero. A later handoff clears
+history and increments the ordinal once. Reissuing DeploymentStart cannot
+repeat the bootstrap. The current seat receives the explicit unimplemented
+error during deployment. A foreign seat fails authorization first. See
+`state/game/decompiled_game.py:811–830` for the historical record sequence.
+
+The following references describe initialization work in
+`state/game/actions/decompiled_deployment.py:9–21`. Project fixtures pin the
+current behavior. Full historical equivalence is UNVERIFIED.
+
+| Effect | Project boundary | Reference |
+|---|---|---|
+| Weather | The host supplies battle weather. Handoff preserves it and consumes no weather draw. | `tools/map/processing/decompiled_weather_engine.py:22–50` generates weather from a hint. |
+| Ordinary HQ steps | If a first outage to zero needs distribution, reject before losing stock. The aggregate lacks per-row origin and nationality. Destination ordering remains UNVERIFIED. | `state/entities/decompiled_hq.py:307–335`, `state/game/actions/data_changes/decompiled_stragglers_changes.py:202–242,284–290` |
+| Fog | Battle documents fill missing initial masks from project sight. Deployment handoff preserves masks and clears incoming intel. | `state/gamelike/decompiled_ownership_methods.py:38–54,69–89` uses ownership and HQ control. |
+| Loss order | Preserve the explicit inactive queue and towing exclusions. Phase-specific active specialist casualty order remains UNVERIFIED. | `state/gamelike/decompiled_gamelike.py:261–263`, `state/entities/decompiled_unit.py:433–464` |
+| Control | Movement computes visible threats per request. No global ZOC cache is carried through handoff. | `state/game/decompiled_game.py:1069–1095` includes a failed visible-control method. |
+| Objectives | Battle documents seed control from initial ownership and goals as pending. Deployment handoff never pays a second reward. EndTurn settles eligible outgoing goals. | `state/entities/decompiled_objective.py:178–183` delegates to the objective model. |
+
+The control suite uses St. Vith terrain and supply data with a synthetic HQ
+and delayed step. It exercises both EndTurn and DeploymentEnd, with and without
+incoming sources. It checks counters, delays, hub status, intel, salt, RNG,
+undo and deterministic resubmission. Low capacity after a draw and unresolved
+ordinary-step distribution both leave the complete pre-command state intact.
 
 ### HQ branch recovery
 
@@ -383,15 +413,30 @@ UNVERIFIED against legacy behavior. The API shapes for Move and StartTurn
 come from the inventory at lines 890 and 861. The following choices apply
 to the opt-in battle model.
 
-- Move takes the origin followed by every destination. Deterministic Dijkstra
-  and command preparation use the same directed CSR arcs. A road costs one MP.
+- Move requires a placed active-faction unit with positive active strength,
+  positive MP and either 1 or 3 AP in the playing phase. The route includes
+  the origin followed by every destination. Search and submission use the
+  same directed CSR arcs. Dijkstra expands equal costs in ascending HexId
+  order and retains the first predecessor on a tie. Players may submit a
+  different legal route. Charge the submitted steps and record them in full.
+  A road costs one MP.
   Other land costs one plus cover. Occupied unit cells, enemy HQs, fog,
   impassable edges, unusable river crossings, repeated cells and overspending
   reject the whole route. Visible enemies project control across open edges.
-  Entering control ends movement. Direct travel between controlled cells is
-  forbidden. Moving leaves one AP, which permits a subsequent attack, and
-  removes entrenchment. Captures apply along the route. A single delta also
-  refreshes visibility and hub connections.
+  Entering control consumes all remaining MP. Direct travel between
+  controlled cells is forbidden. Moving leaves one AP, clears the start-turn
+  flag and removes entrenchment. A unit with MP left may move again using
+  the updated visibility mask. Captures apply along the route. A single
+  delta also refreshes visibility and hub connections.
+  The [headless movement tests](../crates/simulation/src/session/combat_tests/movement.rs)
+  check a four-cell diamond with alternative paths, directional control,
+  bridge damage, fog and consecutive moves. On equal costs, 1–2–4 wins
+  over 1–3–4. With cover 2 at cell 2 and no road into it, the first path
+  costs 4 MP and the second costs 2 MP. A missing ownership entry on an
+  otherwise traversable step returns MissingActionInputs. Rejection leaves
+  all prior cells untouched. Run `./scripts/dev python3 -u scripts/test_progress.py --mode simulation --heartbeat 5`.
+  Exact historical movement costs remain UNVERIFIED because
+  `state/game/decompiled_router_units.py:40–41` flags damaged control flow.
 - StartTurn accepts only the incoming faction in AwaitingTurnStart with
   complete=false. Construction finishes at the next phase boundary. Remove
   overrun stragglers before computing supply from the staged map. Routed
@@ -405,8 +450,29 @@ to the opt-in battle model.
 - The initial playing phase uses the imported starting counters. Later phases
   use StartTurn. Scenario variants, delayed reinforcements, save reconstruction
   and automatic weather changes remain outside this entry point. Timed goals
-  settle at phase end as described below. The two commands remain in the
-  inventory's partial category while legacy rule parity is unverified.
+  settle at phase end as described below. The inventory marks Move as
+  implemented for this model and StartTurn as partial.
+
+### Tactical candidates and submission
+
+The active seat receives a filtered observation for the current revision.
+For ordinary Combat, `TacticalOptions.attacks` pairs each placed friendly
+unit with positive active steps and 1 or 3 AP with contacts on visible
+adjacent cells across an open outgoing edge. Zero MP does not prevent an
+attack. The projection uses the contact ID and location only. It cannot
+certify defender eligibility or predict the result.
+
+A fully suppressed defender that remains visible and on the map is still
+a candidate. Removing that pair would reveal a private strength condition.
+On submission Simulation checks the current state, including positive active
+steps on the defender. A rejected request consumes no AP, RNG, revision or
+history. Discard old options after a commit and request a fresh observation.
+
+Movement options remain separate. They reflect the cost and visible control
+rules for one step. A visible unit's ability to project control can change
+movement options. The strength-independence guarantee above applies to the
+attack pairs. Hidden enemy origins supply neither contacts nor movement
+control in this projection.
 
 ## Timed objectives and local opposition
 
@@ -432,9 +498,10 @@ passes every local phase and lets the opponent act through final scoring.
   ./scripts/dev cargo run -p uoc-sim-cli --locked -- --vs-ai _packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith
 ```
 
-Some referenced unit types omit `max_spec`. For the original battle entry
-point, their placed roster determines the capacity, with no spare slots.
-The legacy default is UNVERIFIED. St. Vith's supply dump list also includes
+Static disassembly of lib/uoc2/state/entity_types/unit_types.pyc,
+_unit_type_schema offsets 186–360, confirms defaults of 7 for max_st
+and 3 for max_spec, with ranges 1–7 and 1–3 respectively.
+St. Vith's supply dump list also includes
 campaign units 74 and 75, which have no starting placement. The importer
 loads flags for placed units and validates unplaced IDs against the campaign
 roster.
@@ -530,7 +597,7 @@ Use `--campaign` for hot-seat play. The host checks each map before play and
 requires the campaign player to occupy the first seat. Select a numbered
 battle when a situation offers several. A single remaining battle starts
 automatically. Quit or EOF ends the in-memory route without recording a win.
-No progress is saved. Each battle uses its own placements and opposing roster.
+Without a database, progress is lost on exit. Each battle uses its own placements and opposing roster.
 
 Evidence comes from campaign main.yml (player_faction), segment data.yml
 (situations), decompiled_segments.py get_situation_scenarios and
@@ -551,19 +618,38 @@ for absent HQs. This mapping is UNVERIFIED. Additional situations in the
 same segment do not trigger recovery. HQ renames, XP, upgrades, force pools
 and campaign-specific exceptions are outside this subset.
 
-The local route carries surviving first-seat units across victories when the
-campaign ID and model agree with both placements. See campaign_agree_on_unit
-in decompiled_game_adjust_data.py and apply_recovery_steps / apply_recovery_specs
-in decompiled_unit.py. The incoming placement supplies the hex, HQ, movement
-and entrenchment. The returning unit supplies experience, recovered steps
-and reactivated specialists with capture flags. Supply resets to full.
-The caller of these recovery helpers has a decompilation failure. Exact
-sequencing is UNVERIFIED. The host reports fallback to the fresh placement
-for destroyed units, changed models, unknown step caps or excess capacity.
-No replacement costs are charged. A zero-step record supersedes older
-survivor data. Units absent from a map retain their last record. Route
-completion makes no claim about winning the full source campaign.
+The local route carries first-seat units across victories by campaign ID.
+See campaign_agree_on_unit in decompiled_game_adjust_data.py and
+apply_recovery_steps / apply_recovery_specs in decompiled_unit.py.
+The incoming placement supplies the model, hex, HQ, movement and entrenchment.
+Survivors retain experience, recovered steps and reactivated specialists
+with capture flags when capacity permits. Supply resets to full. Units absent
+from a map retain their last record.
 
+Static disassembly of the installed game_adjust_data.pyc confirms the
+ordinary placement loop in adjust_units_between_situations at offsets
+336–718. A zero-step entry takes the branch at 664. In _take_force_for_kia
+offsets 2–142 the returning unit receives three active steps, loses its
+specialists and keeps at most 100 XP. take_steps_for_recovery offsets
+134–694 use cumulative HQ stock first and grant the remainder without
+a prestige debit. Each step consumes one national infantry item and any
+required equipment quantity. Parent nationality stock can supply additional
+equipment. See decompiled_force_pool.py lines 303–319, 402–466 and 493–515.
+The terminal reports the two sources separately. Unspent rows retain
+their delay and enter the battle order inputs. The host uses incoming HQ
+stock. Persistent pool carryover, landing craft and card substitutions
+remain UNVERIFIED. Missing HQ or recovery metadata and incompatible
+capacities leave the incoming placement intact and increment the fallback
+count.
+
+Segment unit_types.yml may specify an ID or model override. Numeric ID
+keys take precedence. Integer-to-integer entries copy a same-nationality
+campaign record at segment entry, preserving its source. See
+decompiled_campaign_doc.py lines 382–402, decompiled_segments.py lines
+181–185, decompiled_campaign.py lines 1086–1112 and decompiled_unit.py
+lines 131–135. Applying this to manually selected segment transitions
+is a host convention. Historical date-based model fallback is UNVERIFIED.
+Route completion makes no claim about winning the full source campaign.
 
 ### Single-front conferences
 
@@ -587,6 +673,23 @@ ApprovePlan.do in decompiled_conference_actions.py, and installed objective
 and conference YAML. ApprovePlan.can_perform and end_conference have
 decompilation failures. Full parity is UNVERIFIED. The host uses base
 prestige plus won objective earnings less approved costs, including for a
-mid-campaign start. It assumes no earlier objective tokens. Reward-bearing
-eligible alternatives stop progression. Difficulty adjustments, automatic
-calendar selection, parallel fronts and variant substitution remain pending.
+mid-campaign start. It assumes no earlier objective tokens. A free alternative distinct from the default earns its base reward.
+The local campaign.pyc Campaign.end_conference offsets 304–586 confirm
+that the adjusted amount goes to both prestige and score. See also
+decompiled_conferences.py lines 150–156 and base/config/game.yml lines 2–4.
+Use `--difficulty unmodified|classic|hard` after the campaign directory
+for conference rewards at 100%, 140% or 180%, rounded to the nearest
+integer. This setting only affects conference rewards. Saved routes with
+conference tags require an explicit choice before play. Automatic calendar
+selection, parallel fronts and variant substitution remain pending.
+
+Use a dedicated local database for each route. For example,
+
+```sh
+./scripts/dev cargo run --locked -p uoc-sim-cli -- --campaign _packages/dlc10/data/campaigns/ardennes.usc --difficulty classic --new route.sqlite eur/s_03_eur eur/s_04_eur_B
+```
+
+Replace `--new` with `--resume` and repeat the original route arguments.
+The terminal restores completed battle settlements and recorded plans automatically, including
+those after the last battle. It rechecks eligibility and cost before applying
+each plan. See PERSISTENCE_ARCHITECTURE.md for replay limitations.

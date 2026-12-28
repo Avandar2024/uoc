@@ -1,10 +1,11 @@
 version: 4
-purpose: Small, evidence-backed vertical slices with typed boundaries; not a decompiled-code translation queue
+purpose: Small vertical slices with typed boundaries and project-defined gameplay
+# Legacy source paths are references. Require parity only where explicitly scoped.
 quality_gates:
 - capability boundaries and architecture checks
 - formatted, compiling Rust workspace
 - focused tests, then full tests at milestones
-- provenance and unresolved rules recorded where behavior is changed
+- document intended behavior and test edge cases, preserving relevant historical references
 milestones:
 - id: T0
   title: Enforce Rust capability types before gameplay
@@ -22,6 +23,77 @@ milestones:
   sources: [docs/action_inventory.csv, decompiled/uoc2/state/game/decompiled_game.py]
   deliver: [verify unported and privileged action rejection]
   accept: [unported actions fail explicitly without mutation, normal players cannot exercise privileged options]
+- id: R0
+  title: Define simulation rule design and legacy reference policy
+  deps: []
+  deliver: [docs/SIMULATION_RULES.md, align contributor and action contracts]
+  accept: [independent design allowed, compatibility obligations explicit]
+- id: R1
+  title: Extract truck rules without changing behavior
+  deps: [R0, A0, E0]
+  sources: [docs/SIMULATION_RULES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [pin existing fixtures, separate ordered checks and settlement from effects]
+  accept: [preserve rejection order and refund timing, atomic rejection, exact undo]
+- id: R2
+  title: Pilot supply values and unit and HQ predicates
+  deps: [R1, T0, E0]
+  sources: [docs/SIMULATION_RULES.md, docs/ACTION_CONTRACTS.md, docs/TYPE_BOUNDARIES.md]
+  deliver: [audit supply ranges and callers, extract local predicates and checked views]
+  accept: [fully suppressed and active units distinguished, unchanged rejection order and storage, exact undo]
+- id: R3
+  title: Prototype private transaction staging for truck hubs and queues
+  deps: [R2]
+  sources: [docs/SIMULATION_RULES.md, docs/TYPE_BOUNDARIES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [base and staged reads, deterministic iteration, ordered delta generation, benchmark against current path]
+  accept: [ID reuse and repeated writes reversible, failure discards all changes, identical events and RNG sequence]
+- id: R4
+  title: Pilot typed effects for HQ orders
+  deps: [R3]
+  sources: [docs/SIMULATION_RULES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [ordered HQ debit and unit effects, private translation to existing patches]
+  accept: [free orders preserve event semantics, late failure rolls back debit, exact apply and undo]
+- id: R5
+  title: Define faction-scoped spatial queries
+  deps: [R2, N0]
+  sources: [docs/SIMULATION_RULES.md, docs/NUMERICAL_ARCHITECTURE.md, docs/TYPE_BOUNDARIES.md]
+  deliver: [document query dependencies, pilot movement and control queries]
+  accept: [preview and submission agree, no hidden data exposure, staged changes and undo invalidate stale results]
+- id: R6
+  title: Pilot a validated route type
+  deps: [R5]
+  sources: [docs/SIMULATION_RULES.md, docs/TYPE_BOUNDARIES.md]
+  deliver: [restricted construction, unit and snapshot binding]
+  accept: [stale and wrong-unit use prevented, deterministic route and rejection behavior]
+- id: R7
+  title: Extract stable balance parameters for one domain
+  deps: [R4, R6]
+  sources: [docs/SIMULATION_RULES.md, docs/PERSISTENCE_ARCHITECTURE.md]
+  deliver: [document parameters and defaults, define effective ruleset identity]
+  accept: [default fixtures unchanged, replay and save compatibility reviewed before configurable use]
+- id: R8
+  title: Define visible attack candidates and authoritative submission checks
+  deps: [R2, R5]
+  sources: [docs/ACTION_CONTRACTS.md, docs/TYPE_BOUNDARIES.md]
+  deliver: [document tactical candidate semantics, paired visible defender fixtures]
+  accept: [candidate pairs independent of private defender strength, hidden contacts excluded, rejected attacks atomic]
+- id: R9
+  title: Resolve HQ unit orders before building transaction effects
+  deps: [R4]
+  sources: [docs/SIMULATION_RULES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [typed unit result and order update, shared debit and spending event construction]
+  accept: [unchanged refusal priority, free and paid event ordering, no debit on late failure, exact undo]
+- id: R10
+  title: Scope truck queue and HQ order patches to the edited entry
+  deps: [R3, R9]
+  sources: [docs/SIMULATION_RULES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [faction queue edits, unit order records, pending bridge repairs]
+  accept: [old values checked, failed apply and undo atomic, unrelated resources preserved]
+- id: R11
+  title: Bind combat and HQ unit orders to validated snapshots
+  deps: [R6, R8, R9, R10]
+  sources: [docs/SIMULATION_RULES.md, docs/TYPE_BOUNDARIES.md, docs/ACTION_CONTRACTS.md]
+  deliver: [private validated combat and authorized unit orders, consuming proposal methods]
+  accept: [no replacement snapshot or unit at proposal, preserve rejection order, late failures discard payment and RNG]
 - id: M0
   title: Compile the architecture scaffold and audit claims
   deps: [T0, E0]
@@ -52,7 +124,7 @@ milestones:
   deps: [M2]
   sources: [state/game/actions/move.py, state/game/router_units.py, state/game/route_positions.py]
   deliver: [verified route legality and MP/AP, occupancy/ZOC, headless fixture]
-  accept: [reference route fixtures, exact undo, no Bevy dependency]
+  accept: [project route fixtures, exact undo, no Bevy dependency]
 - id: M4
   title: Faction-safe observation and Bevy map preview
   deps: [M3]
@@ -64,7 +136,7 @@ milestones:
   deps: [M3]
   sources: [state/game/combat.py, state/game/actions/combat.py]
   deliver: [verified combat eligibility and odds, seeded result, reversible effects]
-  accept: [differential fixtures, failed decompilation individually verified, deterministic replay]
+  accept: [project combat fixtures with boundary cases, exact undo, deterministic replay]
 - id: M6
   title: Logistics, bridges, trucks, stragglers, and HQ support
   deps: [M3, M5]

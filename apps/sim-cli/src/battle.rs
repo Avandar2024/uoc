@@ -42,6 +42,7 @@ fn load(
     directory: &Path,
     id: ScenarioId,
     campaign: Option<&uoc_campaign::CampaignState>,
+    upgrades: &uoc_scenario::campaign_route::SegmentUnits,
 ) -> ResultBox<Battle> {
     let base = source.join("_packages/base");
     let factions = factions();
@@ -49,7 +50,7 @@ fn load(
     let [first, second] = layers.turn_sequence;
     let terrain = TerrainSupplyTable::load(&base.join("config/terrain"))?;
     let config = SupplyConfig::load(&base.join("config/game.yml"))?;
-    let mut doc = layers.load_battle(id, &terrain, &base.join("data/entity_types"))?;
+    let mut doc = layers.load_segment_battle(id, &terrain, &base.join("data/entity_types"), upgrades)?;
     let campaign_ids = doc
         .strengths
         .iter()
@@ -58,8 +59,8 @@ fn load(
     if let Some(state) = campaign {
         let report = state.prepare_roster(&mut doc);
         println!(
-            "Returning HQs {} | returning units {} | incompatible or destroyed units using scenario defaults {}",
-            report.returning_hqs, report.returning, report.scenario_defaults
+            "Returning HQs {} | returning units {} | rebuilt {} | steps from HQ {} | granted steps {} | scenario defaults {}",
+            report.returning_hqs, report.returning, report.rebuilt, report.pool_steps, report.granted_steps, report.scenario_defaults
         );
     }
     let weather = WeatherKind::from_local_hint(doc.scenario.balance.weather_hint.as_deref())?;
@@ -92,6 +93,7 @@ pub(super) fn run(directory: &str, vs_ai: bool) -> ResultBox<()> {
         Path::new(directory),
         ScenarioId(1),
         None,
+        &Default::default(),
     )?;
     play(battle, vs_ai, ScenarioId(1), false, None)?;
     Ok(())
@@ -143,31 +145,22 @@ fn play(
             if !vs_ai {
                 print_goals(&session, second)?;
             }
-            use uoc_simulation::BattleOutcome::*;
-            let winner = match session.battle_result() {
-                Some((Victory, None)) => Some(first),
-                Some((Defeat, None)) => Some(second),
-                Some((Surrender, Some(side))) if side == first => Some(second),
-                Some((Surrender, Some(side))) if side == second => Some(first),
-                None => None,
-                _ => return Err("inconsistent battle outcome".into()),
-            };
-            let mut roster = uoc_scenario::campaign_route::ReturningForces::default();
-            if campaign && winner == Some(first) {
-                roster = session.campaign_forces(first)?;
-                roster.units.retain(|id, _| campaign_ids.contains(id));
+            if !campaign {
+                return Ok(None);
+            }
+            let exit = session.campaign_exit(&campaign_ids)?;
+            if let Some(log) = journal.as_ref() {
+                log.save_campaign_exit(&exit)?;
             }
             return Ok(Some((
                 uoc_campaign::BattleOutcome {
                     scenario,
                     player: first,
                     opponent: second,
-                    winner,
-                    objective_prestige: session
-                        .objective_prestige(first)
-                        .ok_or("missing final prestige")?,
+                    winner: Some(exit.winner()),
+                    objective_prestige: exit.prestige(),
                 },
-                roster,
+                exit.into_forces(),
             )));
         }
         if vs_ai && side == second {

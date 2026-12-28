@@ -26,7 +26,7 @@ fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
     Ok(h.finalize())
 }
 
-fn tree(h: &mut blake3::Hasher, base: &Path, relative: &Path) -> ResultBox<()> {
+pub(super) fn tree(h: &mut blake3::Hasher, base: &Path, relative: &Path) -> ResultBox<()> {
     let path = base.join(relative);
     let meta = fs::symlink_metadata(&path)?;
     if meta.is_dir() {
@@ -46,7 +46,16 @@ fn tree(h: &mut blake3::Hasher, base: &Path, relative: &Path) -> ResultBox<()> {
     Ok(())
 }
 
-fn identity(
+fn rules_digest(vs_ai: bool, executable: blake3::Hash, balance: [u8; 6]) -> Digest {
+    let mut rules = blake3::Hasher::new();
+    rules.update(b"uoc-local-rules-v2");
+    rules.update(&[u8::from(vs_ai)]);
+    rules.update(executable.as_bytes());
+    rules.update(&balance);
+    Digest(*rules.finalize().as_bytes())
+}
+
+pub(super) fn identity(
     source: &Path,
     parquet: &Path,
     dir: &Path,
@@ -76,14 +85,14 @@ fn identity(
     h.update(b"parquet");
     tree(&mut h, parquet, dir)?;
     tree(&mut h, parquet, &map_path.join("game_data"))?;
-    let mut rules = blake3::Hasher::new();
-    rules.update(b"uoc-local-rules-v1");
-    rules.update(&[u8::from(vs_ai)]);
-    rules.update(hash_file(&std::env::current_exe()?)?.as_bytes());
     Ok(ReplayIdentity {
         scenario: ScenarioId(1),
         assets: Digest(*h.finalize().as_bytes()),
-        rules: Digest(*rules.finalize().as_bytes()),
+        rules: rules_digest(
+            vs_ai,
+            hash_file(&std::env::current_exe()?)?,
+            uoc_simulation::balance_identity(),
+        ),
     })
 }
 
@@ -99,7 +108,14 @@ pub(crate) fn saved(
     let dir = Path::new(directory);
     let path = Path::new(database);
     let id = SaveId::parse(slot)?;
-    let mut battle = load(&source, &parquet, dir, ScenarioId(1), None)?;
+    let mut battle = load(
+        &source,
+        &parquet,
+        dir,
+        ScenarioId(1),
+        None,
+        &Default::default(),
+    )?;
     let identity = identity(&source, &parquet, dir, &battle.map_name, vs_ai)?;
     if operation == "--verify" {
         let db = path.to_owned();
@@ -169,4 +185,56 @@ pub(super) fn record(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_rules_bind_mode_executable_and_effective_balance() {
+        let exe = blake3::hash(b"build");
+        let balance = uoc_simulation::balance_identity();
+        let rules = rules_digest(false, exe, balance);
+        assert_ne!(rules, rules_digest(true, exe, balance));
+        assert_ne!(rules, rules_digest(false, blake3::hash(b"other"), balance));
+        for index in 0..balance.len() {
+            let mut changed = balance;
+            changed[index] ^= 1;
+            assert_ne!(rules, rules_digest(false, exe, changed));
+        }
+    }
+
+    #[test]
+    fn v1_slot_is_rejected_before_replay() -> ResultBox<()> {
+        use uoc_persistence::PersistenceError;
+        use uoc_simulation::SimulationSession;
+
+        let scenario = uoc_scenario::fixtures::synthetic_duel();
+        let session = SimulationSession::from_scenario(&scenario)?;
+        let exe = blake3::hash(b"build");
+        let mut old = blake3::Hasher::new();
+        old.update(b"uoc-local-rules-v1");
+        old.update(&[0]);
+        old.update(exe.as_bytes());
+        let previous = ReplayIdentity {
+            scenario: scenario.id,
+            assets: Digest::ZERO,
+            rules: Digest(*old.finalize().as_bytes()),
+        };
+        let id = SaveId::parse("old-slot")?;
+        let mut db = SqliteSaveRepository::open(Path::new(":memory:"))?;
+        let (manifest, checkpoint) = previous.create(id.clone(), &session)?;
+        db.create_slot(&manifest, &checkpoint)?;
+        let saved = db.load_untrusted(&id)?;
+        let current = ReplayIdentity {
+            rules: rules_digest(false, exe, uoc_simulation::balance_identity()),
+            ..previous
+        };
+        assert!(matches!(
+            current.restore(&id, session, &saved),
+            Err(PersistenceError::IncompatibleRuleset)
+        ));
+        Ok(())
+    }
 }

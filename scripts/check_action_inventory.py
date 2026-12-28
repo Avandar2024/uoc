@@ -180,7 +180,7 @@ if seen != expected.keys():
 # Keep this list in sync with docs/ACTION_CONTRACTS.md and the changelog.
 implemented = {
     # Opt-in original rules, not claims of legacy equivalence.
-    "action_combat", "action_assault_crossing", "action_pindown", "action_set_piece_attack",
+    "action_move", "action_combat", "action_assault_crossing", "action_pindown", "action_set_piece_attack",
     "action_suppressive_fire", "action_naval_assault", "action_air_attack",
     "action_saturation_strike", "action_flying_artillery", "action_naval_bombardment",
     'action_motor_pool',
@@ -204,7 +204,7 @@ implemented = {
 # Battle-local implementations awaiting accepted/rejected and rollback fixtures.
 partial = {
     # Opt-in original implementation awaiting the headless fixture gate.
-    "action_move", "action_start_turn",
+    "action_start_turn",
     'action_end_game', 'action_surrender_game', 'action_hq_move', 'action_hq_reorg',
     'action_enroute_hq', 'action_bridge_destroy', 'action_card_sabotage',
     'action_precision_bombing', 'action_deploy', 'action_reorg',

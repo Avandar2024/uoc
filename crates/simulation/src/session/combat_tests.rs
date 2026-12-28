@@ -1,3 +1,4 @@
+mod movement;
 use crate::*;
 use uoc_domain::*;
 const F: FactionId = FactionId(1);
@@ -222,6 +223,54 @@ fn ten_actions_reject_hidden_targets_preview_commit_and_undo() {
     }
 }
 
+#[test]
+fn late_combat_failure_discards_staged_draws_and_payment() {
+    for action in [
+        GameAction::SetPieceAttack {
+            hq_id: H,
+            att_id: A,
+            dfe_id: D,
+        },
+        GameAction::AirAttack { dfe_id: D },
+    ] {
+        let mut s = battle(action.kind());
+        // The queue exists at targeting time, but fails consistency checks on hit.
+        s.state
+            .units
+            .get_mut(&D)
+            .unwrap()
+            .recovery_queue
+            .as_mut()
+            .unwrap()
+            .inactive
+            .push(RecoveryLoss::Step);
+        let before = s.state.clone();
+        assert_eq!(
+            s.player_seat(F).submit(ActionIntent::new(0, action)),
+            Err(SimulationError::InvalidPatch("invalid combat queue"))
+        );
+        assert_eq!(s.state, before);
+    }
+}
+
+#[test]
+fn wrong_hq_attachment_precedes_combat_debit() {
+    let mut s = battle(ActionKind::SetPieceAttack);
+    s.state.units.get_mut(&A).unwrap().hq = None;
+    s.state.hqs.get_mut(&H).unwrap().command_points = 0;
+    let before = s.state.clone();
+    let action = GameAction::SetPieceAttack {
+        hq_id: H,
+        att_id: A,
+        dfe_id: D,
+    };
+    assert_eq!(
+        s.player_seat(F).submit(ActionIntent::new(0, action)),
+        Err(RuleRejection::UnitIneligible.into())
+    );
+    assert_eq!(s.state, before);
+}
+
 fn attack(s: &mut SimulationSession) -> SimulationResult<Transition> {
     s.player_seat(F).submit(ActionIntent::new(
         0,
@@ -375,6 +424,73 @@ fn marching_session() -> SimulationSession {
 }
 
 #[test]
+fn multi_step_capture_ends_in_enemy_control_and_undo_restores_both_hexes() {
+    let mut s = marching_session();
+    s.state
+        .visibility
+        .hidden_hexes
+        .get_mut(&F)
+        .unwrap()
+        .remove(&BACK);
+    let before = s.state.clone();
+    let route = s.movement_route(F, A, BACK).unwrap().unwrap();
+    assert_eq!(route, [FROM, HexId(2), BACK]);
+    let action = GameAction::Move { unit_id: A, route };
+    let transition = s
+        .player_seat(F)
+        .submit(ActionIntent::new(0, action))
+        .unwrap();
+    assert_eq!(s.state.units[&A].move_points, 0);
+    for hex in [HexId(2), BACK] {
+        assert_eq!(s.state.ownership.hex_owner[&hex], Some(F));
+    }
+    crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+    assert_eq!(s.state, before);
+}
+
+#[test]
+fn road_and_cover_costs_agree_across_options_search_and_submission() {
+    let goal = HexId(2);
+    for (road, budget, expected_remaining) in
+        [(false, 3, None), (false, 4, Some(0)), (true, 3, Some(2))]
+    {
+        let mut s = marching_session();
+        s.state.units.get_mut(&A).unwrap().move_points = budget;
+        let orders = s.state.battle_resources.orders.inputs.as_mut().unwrap();
+        let map = std::sync::Arc::make_mut(orders).combat.as_mut().unwrap();
+        map.cover.insert(goal, 3);
+        if road {
+            map.roads.insert(HexEdge::new(FROM, goal).unwrap());
+        }
+        let before = s.state.clone();
+        let view = s.tactical_observation(F).unwrap();
+        let route = vec![FROM, goal];
+        assert_eq!(
+            view.tactics().unwrap().moves.contains(&(A, goal)),
+            expected_remaining.is_some()
+        );
+        assert_eq!(
+            s.movement_route(F, A, goal).unwrap(),
+            expected_remaining.map(|_| route.clone())
+        );
+        assert_eq!(s.state, before);
+        let action = GameAction::Move { unit_id: A, route };
+        let result = s.player_seat(F).submit(ActionIntent::new(0, action));
+        if let Some(remaining) = expected_remaining {
+            let transition = result.unwrap();
+            assert_eq!(s.state.units[&A].move_points, remaining);
+            crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+        } else {
+            assert!(matches!(
+                result,
+                Err(SimulationError::Rejected(RuleRejection::IllegalRoute))
+            ));
+        }
+        assert_eq!(s.state, before);
+    }
+}
+
+#[test]
 fn route_and_commit_share_costs_and_undo_preserves_the_snapshot() {
     let mut s = marching_session();
     let goal = HexId(2);
@@ -383,7 +499,10 @@ fn route_and_commit_share_costs_and_undo_preserves_the_snapshot() {
     assert_eq!(route, [FROM, goal]);
     assert_eq!(s.state, before);
     for invalid in [vec![goal], vec![FROM, TARGET], vec![FROM, goal, FROM]] {
-        let action = GameAction::Move { unit_id: A, route: invalid };
+        let action = GameAction::Move {
+            unit_id: A,
+            route: invalid,
+        };
         assert!(matches!(
             s.player_seat(F).submit(ActionIntent::new(0, action)),
             Err(SimulationError::Rejected(RuleRejection::IllegalRoute))
@@ -391,12 +510,66 @@ fn route_and_commit_share_costs_and_undo_preserves_the_snapshot() {
         assert_eq!(s.state, before);
     }
     let action = GameAction::Move { unit_id: A, route };
-    let t = s.player_seat(F).submit(ActionIntent::new(0, action)).unwrap();
+    let t = s
+        .player_seat(F)
+        .submit(ActionIntent::new(0, action))
+        .unwrap();
     assert_eq!(s.state.units[&A].at, Some(goal));
     assert_eq!(s.state.units[&A].move_points, 3);
     assert_eq!(s.state.units[&A].action_points, 1);
     assert_eq!(s.state.ownership.hex_owner[&goal], Some(F));
     assert_eq!(s.state.rng, before.rng);
+    crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
+    assert_eq!(s.state, before);
+}
+
+#[test]
+fn late_start_turn_failure_preserves_construction_units_and_phase() {
+    use uoc_logistics::trucks::TruckQueue;
+    let mut s = marching_session();
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    s.player_seat(F).submit(end).unwrap();
+    let edge = HexEdge::new(FROM, TARGET).unwrap();
+    s.state.infrastructure.pontoon_bridges.insert(edge, true);
+    s.state.units.get_mut(&D).unwrap().move_points = 0;
+    s.state
+        .battle_resources
+        .truck_queues
+        .insert(E, TruckQueue::from_slots(vec![u32::MAX, 1]));
+    let before = s.state.clone();
+    let start = ActionIntent::new(s.revision(), GameAction::StartTurn { complete: false });
+    assert_eq!(
+        s.player_seat(E).submit(start),
+        Err(SimulationError::Logistics(
+            uoc_logistics::LogisticsError::TruckQueueOverflow
+        ))
+    );
+    assert_eq!(s.state, before);
+}
+
+#[test]
+fn start_turn_finishes_bridges_and_advances_only_incoming_trucks() {
+    use uoc_logistics::trucks::TruckQueue;
+    let mut s = marching_session();
+    let end = ActionIntent::new(s.revision(), GameAction::EndTurn);
+    s.player_seat(F).submit(end).unwrap();
+    let edge = HexEdge::new(FROM, TARGET).unwrap();
+    s.state.infrastructure.pontoon_bridges.insert(edge, true);
+    for side in [F, E] {
+        s.state
+            .battle_resources
+            .truck_queues
+            .insert(side, TruckQueue::from_slots(vec![2, 1, 4]));
+    }
+    let before = s.state.clone();
+    let start = ActionIntent::new(s.revision(), GameAction::StartTurn { complete: false });
+    let t = s.player_seat(E).submit(start).unwrap();
+    assert!(!s.state.infrastructure.pontoon_bridges[&edge]);
+    assert_eq!(s.state.battle_resources.truck_queues[&E].slots(), &[3, 4]);
+    assert_eq!(
+        s.state.battle_resources.truck_queues[&F].slots(),
+        &[2, 1, 4]
+    );
     crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
     assert_eq!(s.state, before);
 }
@@ -408,7 +581,11 @@ fn turn_start_requires_incoming_seat_and_round_trips_both_sides() {
     u.action_points = 0;
     u.move_points = 0;
     u.suppressed_steps = 1;
-    u.recovery_queue.as_mut().unwrap().inactive.push(RecoveryLoss::Step);
+    u.recovery_queue
+        .as_mut()
+        .unwrap()
+        .inactive
+        .push(RecoveryLoss::Step);
     let initial = s.state.clone();
     let mut log = Vec::new();
     for (outgoing, incoming) in [(F, E), (E, F)] {
@@ -419,7 +596,8 @@ fn turn_start_requires_incoming_seat_and_round_trips_both_sides() {
         let start = GameAction::StartTurn { complete: false };
         let revision = s.revision();
         assert_eq!(
-            s.player_seat(outgoing).submit(ActionIntent::new(revision, start.clone())),
+            s.player_seat(outgoing)
+                .submit(ActionIntent::new(revision, start.clone())),
             Err(SimulationError::PermissionDenied)
         );
         assert_eq!(s.state, pending);
@@ -505,6 +683,47 @@ fn final_phase_settles_goal_and_reward_in_one_reversible_transition() {
     crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
     assert_eq!(s.state, before_settlement);
     assert_eq!(s.player_seat(E).submit(end).unwrap(), transition);
+}
+
+#[test]
+fn visible_attack_candidates_do_not_disclose_defender_suppression() {
+    let mut s = marching_session();
+    let active_view = s.tactical_observation(F).unwrap();
+    let candidates = &active_view.tactics().unwrap().attacks;
+    assert!(candidates.contains(&(A, D)));
+    let before = s.state.clone();
+    let transition = attack(&mut s).unwrap();
+    crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+    assert_eq!(s.state, before);
+
+    let defender = s.state.units.get_mut(&D).unwrap();
+    defender.suppressed_steps = defender.active_steps;
+    defender.active_steps = 0;
+    defender.action_points = 0;
+    defender.move_points = 0;
+    defender.recovery_queue.as_mut().unwrap().inactive =
+        vec![RecoveryLoss::Step; defender.suppressed_steps as usize];
+
+    let before = s.state.clone();
+    let suppressed_view = s.tactical_observation(F).unwrap();
+    assert_eq!(suppressed_view.enemy_contacts(), active_view.enemy_contacts());
+    assert_eq!(&suppressed_view.tactics().unwrap().attacks, candidates);
+    assert_eq!(attack(&mut s), Err(RuleRejection::UnitIneligible.into()));
+    assert_eq!(s.state, before);
+}
+
+#[test]
+fn zero_movement_points_still_allow_an_adjacent_attack() {
+    let mut s = marching_session();
+    s.state.units.get_mut(&A).unwrap().move_points = 0;
+    let before = s.state.clone();
+    let view = s.tactical_observation(F).unwrap();
+    let options = view.tactics().unwrap();
+    assert!(options.moves.iter().all(|(unit, _)| *unit != A));
+    assert!(options.attacks.contains(&(A, D)));
+    let transition = attack(&mut s).unwrap();
+    crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
+    assert_eq!(s.state, before);
 }
 
 #[test]
@@ -648,4 +867,62 @@ fn objective_rewards_are_atomic_reversible_and_paid_once() {
         crate::transition::undo_delta(&mut s.state, transition.delta()).unwrap();
     }
     assert_eq!(s.state, initial);
+}
+
+#[test]
+fn a_preview_cannot_authorize_another_unit_or_an_equal_revision_snapshot() {
+    let mut s = marching_session();
+    let goal = HexId(2);
+    let route = s.movement_route(F, A, goal).unwrap().unwrap();
+    let action = |unit_id| {
+        ActionIntent::new(
+            0,
+            GameAction::Move {
+                unit_id,
+                route: route.clone(),
+            },
+        )
+    };
+    let before = s.state.clone();
+    assert_eq!(
+        s.player_seat(F).submit(action(D)),
+        Err(RuleRejection::UnitIneligible.into())
+    );
+    assert_eq!(s.state, before);
+
+    s.state
+        .visibility
+        .hidden_hexes
+        .get_mut(&F)
+        .unwrap()
+        .insert(goal);
+    let hidden = s.state.clone();
+    assert_eq!(s.movement_route(F, A, goal).unwrap(), None);
+    assert_eq!(
+        s.player_seat(F).submit(action(A)),
+        Err(RuleRejection::IllegalRoute.into())
+    );
+    assert_eq!(s.state, hidden);
+    s.state = before;
+    let t = s.player_seat(F).submit(action(A)).unwrap();
+    crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
+    assert_eq!(s.movement_route(F, A, goal).unwrap(), Some(route));
+}
+
+#[test]
+fn suppressed_steps_survive_but_do_not_authorize_movement() {
+    let mut s = marching_session();
+    let u = s.state.units.get_mut(&A).unwrap();
+    u.suppressed_steps = u.active_steps;
+    u.active_steps = 0;
+    let before = s.state.clone();
+    let action = GameAction::Move {
+        unit_id: A,
+        route: vec![FROM, HexId(2)],
+    };
+    assert_eq!(
+        s.player_seat(F).submit(ActionIntent::new(0, action)),
+        Err(RuleRejection::UnitIneligible.into())
+    );
+    assert_eq!(s.state, before);
 }

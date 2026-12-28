@@ -113,11 +113,14 @@ impl PlayerObservation {
 /// ```
 pub fn observation_api_boundary(_view: &PlayerObservation) {}
 
-/// Optional single-step choices available to the active side. No predicted
-/// outcomes, enemy strength, hidden positions or arbitrary route queries.
+/// Tactical candidates for the active seat at this observation's revision.
+/// Simulation checks the submitted action against the current battle state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TacticalOptions {
+    /// Attacker and visible contact pairs. A contact can be fully suppressed
+    /// and therefore ineligible when Simulation checks the attack.
     pub attacks: BTreeSet<(UnitId, UnitId)>,
+    /// One-step destinations under the current movement and control rules.
     pub moves: BTreeSet<(UnitId, HexId)>,
     pub coordinates: std::collections::BTreeMap<HexId, (i32, i32)>,
 }

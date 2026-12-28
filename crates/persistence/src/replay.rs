@@ -6,6 +6,8 @@ use crate::{
     SnapshotMeta, hash_bytes,
 };
 use serde::Serialize;
+mod campaign;
+pub use campaign::CampaignSettlement;
 use uoc_domain::{PhaseKind, ScenarioId};
 use uoc_simulation::{ReplayOrigin, SimulationSession};
 
@@ -112,6 +114,23 @@ impl ReplayIdentity {
         fresh: SimulationSession,
         save: &LoadedSave,
     ) -> PersistenceResult<SimulationSession> {
+        self.verify_origin(id, &fresh, save)?;
+        let m = &save.manifest;
+        CborActionCodec.replay_tail(
+            fresh,
+            Digest::ZERO,
+            &save.trailing_records,
+            m.head_revision,
+            Digest(m.head_digest),
+        )
+    }
+
+    fn verify_origin(
+        &self,
+        id: &SaveId,
+        fresh: &SimulationSession,
+        save: &LoadedSave,
+    ) -> PersistenceResult<()> {
         let m = &save.manifest;
         if &m.save_id != id
             || m.scenario_id != self.scenario.0
@@ -136,13 +155,7 @@ impl ReplayIdentity {
         if image.bytes() != self.bytes(id, fresh.replay_origin()?)?.as_slice() {
             return Err(PersistenceError::IntegrityMismatch);
         }
-        CborActionCodec.replay_tail(
-            fresh,
-            Digest::ZERO,
-            &save.trailing_records,
-            m.head_revision,
-            Digest(m.head_digest),
-        )
+        Ok(())
     }
 }
 
@@ -156,6 +169,9 @@ use uoc_simulation::Transition;
 /// Synchronous terminal adapter. The SQLite connection stays on the worker.
 /// A failed write leaves the durable cursor unchanged and must stop play.
 pub struct BattleJournal {
+    source: uoc_simulation::CampaignSource,
+    path: std::path::PathBuf,
+    identity: ReplayIdentity,
     worker: SaveWorkerHandle,
     slot: SaveId,
     head: Digest,
@@ -194,6 +210,9 @@ impl BattleJournal {
             return Err(PersistenceError::WorkerStopped);
         }
         Ok(Self {
+            source: session.campaign_source(),
+            path: path.to_owned(),
+            identity,
             worker,
             slot,
             head: Digest::ZERO,
@@ -227,12 +246,19 @@ impl BattleJournal {
         };
         let session = identity.restore(&slot, fresh, &save)?;
         let journal = Self {
+            source: session.campaign_source(),
+            path: path.to_owned(),
+            identity,
             worker,
             slot,
             head: Digest(save.manifest.head_digest),
             revision: session.revision(),
         };
         Ok((journal, session))
+    }
+
+    pub fn head_digest(&self) -> Digest {
+        self.head
     }
 
     pub fn revision(&self) -> u64 {

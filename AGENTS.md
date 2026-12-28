@@ -7,7 +7,8 @@ This file is the authoritative instruction set. [`docs/README.md`](docs/README.m
 - Follow the applicable milestone in `agent/tasks.yaml`; do not implement unrelated gameplay. Check the working diff before potentially overlapping work.
 - Read the contract documents relevant to files being changed, rather than pre-reading unrelated areas. The type, action, error, ECS, rendering, persistence, numerical, and AI gates below name those documents.
 - Before implementing any command, read `docs/ACTION_CONTRACTS.md`; preserve every entry in `docs/action_inventory.csv` and run `python3 scripts/check_action_inventory.py`.
-- Decompiled files are evidence, not guaranteed-correct source. Ninety of 272 `uoc2` Python files have failure markers. Never execute extracted Python. Do not invent game rules, save schemas, or asset rights; mark uncertainty `UNVERIFIED` and cite evidence.
+- For gameplay work read [Simulation rules](docs/SIMULATION_RULES.md). Project design governs gameplay. Document intentional changes and cover them with project fixtures. Preserve behavior during refactors.
+- Use decompiled material as historical reference. Retain useful citations and label uncertain legacy claims `UNVERIFIED`. Require reference comparisons only for explicit parity claims or compatibility tasks. Ninety of 272 `uoc2` Python files have failure markers. Never execute extracted Python. Never guess imported formats, save schemas or asset rights.
 
 ## Invariants
 
@@ -24,7 +25,7 @@ This file is the authoritative instruction set. [`docs/README.md`](docs/README.m
 
 ### Numerical, graph, and raster work
 
-Read `docs/NUMERICAL_ARCHITECTURE.md` before implementing mathematical, graph, or raster code. Never introduce `petgraph`; use the project-owned typed CSR topology. The selected backend is `uoc-numerics` (`ndarray`, `nalgebra`, optional `faer`). No unverified gameplay formulas.
+Read `docs/NUMERICAL_ARCHITECTURE.md` before implementing mathematical, graph, or raster code. Never introduce `petgraph`; use the project-owned typed CSR topology. The selected backend is `uoc-numerics` (`ndarray`, `nalgebra`, optional `faer`). Document project formulas and test their bounds and rounding. Identify any claims of legacy equivalence separately.
 
 ### Errors
 
@@ -44,7 +45,7 @@ Before save/replay changes, read `docs/PERSISTENCE_ARCHITECTURE.md` and `agent/P
 
 ### AI
 
-Before AI changes, read `docs/AI_BEHAVIOR_SOURCE_MAP.md` and `agent/AI_BEHAVIOR_TASK.md`. Preserve `AI.tick`: ordered configured Missions, active future action sequence, real post-action feedback, conservative cache invalidation, and AI-owned reversible hypotheses (not authority). Exactly 23 registered legacy mission config keys are mapped; do not silently register absent classes or infer rules from decompiler failures. `uoc-planning` may depend only on observation and pure type/numerics dependencies, never simulation. Runtime `ai-support` is a typed protocol adapter, not a finished AI player. Run `./scripts/dev python3 -u scripts/test_progress.py --mode ai --heartbeat 5` and cite source evidence.
+Before AI changes, read `docs/AI_BEHAVIOR_SOURCE_MAP.md` and `agent/AI_BEHAVIOR_TASK.md`. Preserve `AI.tick`: ordered configured Missions, active future action sequence, real post-action feedback, conservative cache invalidation, and AI-owned reversible hypotheses (not authority). Exactly 23 registered legacy mission config keys are mapped; do not silently register absent classes or infer rules from decompiler failures. `uoc-planning` may depend only on observation and pure type/numerics dependencies, never simulation. Runtime `ai-support` is a typed protocol adapter, not a finished AI player. Run `./scripts/dev python3 -u scripts/test_progress.py --mode ai --heartbeat 5` and cite relevant project contracts or legacy evidence for compatibility claims.
 
 Before strategy changes also read `docs/AI_STRATEGY_ARCHITECTURE.md` and `agent/AI_STRATEGY_TASK.md`. Preserve `LegacyFirstFit` and `CompetitiveDecision` behind `DecisionPolicy`. `MissingClaimResolver`, `MissingPlanEvaluator`, `MissingForwardModel`, and `MissingBeliefSampler` remain mandatory fail-closed placeholders, not production algorithms. Keep `--mode strategy` fast and observable; report Cargo status explicitly.
 
@@ -64,4 +65,4 @@ Prefer focused tests locally and full tests at milestones. A cold Bevy compile c
 
 Before implementing Verus work, read `docs/KERNEL_SCOPE.md`, `docs/VERUS.md`, and the relevant task. Keep explicit Cranelift and Verus shells for their workflows. If Nix cache/daemon access is denied, initialize with `./scripts/dev cargo --version` in a normal host terminal once, then resume through the wrapper. Never scan `/nix/store` for tools, hand-write pkg-config files, or pin absolute store paths.
 
-Every completion report must state modified files, confirmed source evidence, inferred versus verified behavior, checks actually run, open risks, and the next milestone. If toolchain access is unavailable, say so; never imply Python static checks prove Rust compilation.
+Every completion report must state modified files, design basis, verified behavior versus assumptions, relevant evidence for any legacy claims, checks actually run, open risks, and the next milestone. If toolchain access is unavailable, say so; never imply Python static checks prove Rust compilation.

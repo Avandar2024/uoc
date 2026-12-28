@@ -37,7 +37,14 @@ impl CommittedCheckpoint {
 pub struct ReplayOrigin<'a>(&'a crate::GameState);
 impl<'a> ReplayOrigin<'a> {
     pub(crate) fn new(state: &'a crate::GameState) -> Result<Self, crate::SimulationError> {
-        if state.revision() != 0 || !state.action_history().is_empty() {
+        use uoc_domain::{ActionActor, GameAction, PhaseKind};
+        // bootstrap.rs consumes ordinal zero before any player commit.
+        let initial = matches!(state.action_history(), [record]
+            if record.ordinal() == 0 && record.actor() == &ActionActor::System
+            && matches!((state.turn().phase_kind, record.action()),
+                (PhaseKind::Deployment, GameAction::DeploymentStart)
+                | (PhaseKind::Playing, GameAction::StartTurn { complete: false })));
+        if state.revision() != 0 || state.turn().action_ordinal != 1 || !initial {
             return Err(crate::SimulationError::InvalidPhase);
         }
         Ok(Self(state))

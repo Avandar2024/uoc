@@ -119,6 +119,26 @@ pub(crate) enum StatePatch {
         id: UnitId,
         value: Change<bool>,
     },
+    TruckQueue {
+        faction: FactionId,
+        value: Change<uoc_logistics::trucks::TruckQueue>,
+    },
+    SupplyDump {
+        id: UnitId,
+        value: Change<bool>,
+    },
+    Entrenched {
+        id: UnitId,
+        value: Change<bool>,
+    },
+    DefenseOrder {
+        id: UnitId,
+        value: Change<Option<uoc_domain::ActionKind>>,
+    },
+    PendingRepair {
+        edge: HexEdge,
+        value: Change<bool>,
+    },
     BattleResources(Change<BattleResources>),
     Turn(Change<TurnState>),
     Rng(Change<DeterministicRandomState>),
@@ -152,7 +172,9 @@ pub struct Transition {
 }
 impl Transition {
     /// Ordered stream changes for trusted journal verification only.
-    pub fn rng_changes(&self) -> impl Iterator<Item = (&DeterministicRandomState, &DeterministicRandomState)> {
+    pub fn rng_changes(
+        &self,
+    ) -> impl Iterator<Item = (&DeterministicRandomState, &DeterministicRandomState)> {
         self.delta.patches.iter().filter_map(|patch| match patch {
             StatePatch::Rng(change) => Some((&change.before, &change.after)),
             _ => None,
@@ -350,6 +372,27 @@ fn change_one(
             forward,
             "hidden defense mismatch",
         ),
+        StatePatch::TruckQueue { faction, value } => value.replace(
+            state
+                .battle_resources
+                .truck_queues
+                .get_mut(faction)
+                .ok_or(SimulationError::InvalidPatch("missing truck queue"))?,
+            forward,
+            "truck queue mismatch",
+        ),
+        StatePatch::SupplyDump { id, value } => {
+            value.membership(&mut state.battle_resources.orders.dumps, *id, forward)
+        }
+        StatePatch::Entrenched { id, value } => {
+            value.membership(&mut state.battle_resources.orders.entrenched, *id, forward)
+        }
+        StatePatch::DefenseOrder { id, value } => {
+            value.entry(&mut state.battle_resources.orders.defenses, *id, forward)
+        }
+        StatePatch::PendingRepair { edge, value } => {
+            value.membership(&mut state.battle_resources.orders.repairing, *edge, forward)
+        }
         StatePatch::BattleResources(value) => {
             value.replace(&mut state.battle_resources, forward, "resources mismatch")
         }
@@ -424,6 +467,111 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn queue_mismatch_rolls_back_prior_order_edits_even_when_queue_is_absent() {
+        use uoc_logistics::trucks::TruckQueue;
+        let faction = FactionId(1);
+        let id = UnitId(3);
+        let delta = StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                StatePatch::SupplyDump {
+                    id,
+                    value: Change {
+                        before: false,
+                        after: true,
+                    },
+                },
+                StatePatch::TruckQueue {
+                    faction,
+                    value: Change {
+                        before: TruckQueue::from_slots(vec![2]),
+                        after: TruckQueue::from_slots(vec![1]),
+                    },
+                },
+            ],
+        };
+        for slots in [None, Some(vec![3])] {
+            let mut state = sample();
+            state.battle_resources.truck_queues.clear();
+            if let Some(slots) = slots {
+                state
+                    .battle_resources
+                    .truck_queues
+                    .insert(faction, TruckQueue::from_slots(slots));
+            }
+            let before = state.clone();
+            assert!(matches!(
+                apply_delta(&mut state, &delta),
+                Err(SimulationError::InvalidPatch(_))
+            ));
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn failed_undo_replays_queue_and_order_changes_in_forward_order() {
+        use uoc_domain::ActionKind::{NoRetreat, Rearguard};
+        use uoc_logistics::trucks::TruckQueue;
+        let mut state = sample();
+        let faction = FactionId(1);
+        let id = UnitId(3);
+        let edge = HexEdge::new(HexId(1), HexId(2)).unwrap();
+        let queue = TruckQueue::from_slots(vec![2]);
+        state
+            .battle_resources
+            .truck_queues
+            .insert(faction, queue.clone());
+        state.battle_resources.orders.defenses.insert(id, NoRetreat);
+        let before = state.clone();
+        let delta = StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                StatePatch::DefenseOrder {
+                    id,
+                    value: Change {
+                        before: Some(NoRetreat),
+                        after: Some(Rearguard),
+                    },
+                },
+                StatePatch::PendingRepair {
+                    edge,
+                    value: Change {
+                        before: false,
+                        after: true,
+                    },
+                },
+                StatePatch::Entrenched {
+                    id,
+                    value: Change {
+                        before: false,
+                        after: true,
+                    },
+                },
+                StatePatch::TruckQueue {
+                    faction,
+                    value: Change {
+                        before: queue,
+                        after: TruckQueue::from_slots(vec![1]),
+                    },
+                },
+            ],
+        };
+        apply_delta(&mut state, &delta).unwrap();
+        state.battle_resources.orders.defenses.remove(&id);
+        let inconsistent = state.clone();
+        assert!(matches!(
+            undo_delta(&mut state, &delta),
+            Err(SimulationError::InvalidPatch(_))
+        ));
+        assert_eq!(state, inconsistent);
+        state.battle_resources.orders.defenses.insert(id, Rearguard);
+        undo_delta(&mut state, &delta).unwrap();
+        assert_eq!(state, before);
+    }
+
     #[test]
     fn bridge_and_city_patches_round_trip_with_revision() {
         let mut state = sample();

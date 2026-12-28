@@ -1,4 +1,10 @@
-# Unresolved rule questions (must be answered by evidence, not guesses)
+# Open rule questions and legacy research
+
+This table records gaps in our understanding of the reference game. For
+[project gameplay](SIMULATION_RULES.md), document the chosen behavior in the
+domain contract and use the fixture scenarios below with project expectations.
+Keep unresolved legacy claims visible. Compatibility work still needs evidence
+for the specific mapping or behavior it promises.
 
 | Item | Relevant decompiled source | Why unresolved | Required fixture |
 |---|---|---|---|
@@ -21,17 +27,21 @@
 | Item | Source | Verified finding |
 |---|---|---|
 | `fow` array polarity | `state/proxy/decompiled_visibility.py:20-40`, `state/gamelike/decompiled_ownership_methods.py:44-52` | `true` = hidden. `is_uv_visible(uv) = not fow(viewer)(uv)`; own faction entities are always visible; enemy entities only on non-fogged cells. |
-| Initial fog data | `state/gamelike/decompiled_gamelike.py:80` | `fow.npz` is loaded per phase; the mask is explicit scenario data, not a derived rule. Raw fog propagation on movement/start turn is still unported. |
+| Initial fog data | `state/gamelike/decompiled_gamelike.py:80` | `fow.npz` is loaded per phase; the mask is explicit scenario data, not a derived rule. Legacy propagation remains UNVERIFIED. |
 | Faction count | `state/gamelike/decompiled_gamelike.py:217-219`, `state/game/decompiled_game.py:793` | The game is strictly two-phase: `phasing_faction = turn_seq[phase]`, `nonphasing_faction = turn_seq[1-phase]`. |
 | Initial scheduler state | `state/game/decompiled_game.py:124-135`, `:253-256`, `:861-881` | `turn=1`, `phase=0`; both `deployment_start` and `start_turn` go through `apply_action_record`, so the first record consumes ordinal 0 and `ar_ord` becomes 1. |
 | Unit field defaults | `state/entities/decompiled_unit.py:52-69`, `state/decompiled_constants.py:16-17,26` | `act_st=1`, `sup_st=0`, `xp=0`, `entr=0`, `supply=3`, `ap=ap_full=3`, `losses=0`, `ap_start_turn=True`, `retreated=0`, `supplied_by=0`, `hidden_defense=True`; `mp` comes from the unit-type catalog. |
-| End-turn / deployment-end transitions | `state/game/actions/decompiled_turn.py`, `actions/decompiled_deployment.py` | `EndTurn` advances/wraps the phase and clears `ar_list`; `EndDeployment` marks the phasing faction deployed, clears `ar_list`, then advances to the next deployment phase or phase 0. Both are ported; `StartTurn`/`StartDeployment` side effects and end-game scoring remain unported. |
+| End-turn / deployment-end transitions | `state/game/actions/decompiled_turn.py`, `actions/decompiled_deployment.py` | `EndTurn` advances/wraps the phase and clears `ar_list`; `EndDeployment` marks the phasing faction deployed, clears `ar_list`, then advances to the next deployment phase or phase 0. The project also implements selected start-turn effects and scoring. Their legacy equivalence remains UNVERIFIED. |
 
 ## Still unresolved
 
-- Fog *propagation* (start turn, movement, combat, intel markers, air/naval) and `own` boundary recomputation are unported; only the explicit initial mask is modelled.
+- The project updates masks on movement, combat and turn start. Exact legacy
+  sight, intel, air/naval effects and ownership boundaries remain UNVERIFIED.
 - `own.npz` uses `255` for neutral. Our `initial_ownership` map stores only explicit entries; an absent hex is "unknown", not "neutral".
-- Unit-type movement (`mp`), `StartTurn`/`StartDeployment` recomputation, pending-HQ-upgrade gating, end-game outcome scoring and all combat/supply formulas remain unavailable.
+- The project uses explicit movement inputs, an opt-in combat model, live
+  supply queries and objective settlement. Legacy costs, odds, HQ upgrade
+  gating and scoring remain UNVERIFIED. The standalone deployment-start
+  handler is still unavailable. See the [handler list](LEGACY_FEATURE_MATRIX.md#current-implementation-status).
 - Only `base_num_turns` is modelled; the source also has `turn_len`, one-more-turn economics and campaign/variant overrides that are not represented yet.
 - Public action undo is not exposed: source `undo_possible` is false for `EndTurn`/`EndDeployment`, so only the internal delta round trip is guaranteed and tested.
 
@@ -78,7 +88,22 @@
 - Verify each `@action`, `@deployment_phase`, and `@action_and_deployment` decorator's *full* authorization conditions.
 # Legacy hexside boundary handling
 
-UNVERIFIED: whether negative `(u,v,t)` values produced by
-`decompiled/tools/map/decompiled_hexmap.py:108-123` for adjacent cells at the
-left map boundary intentionally use NumPy negative indexing, are unreachable
-in playable maps, or require another guard. The adapter rejects these indices.
+Resolved for static vector sampling. The installed Python 3.11 bytecode
+matches the local copies of tools/map/hexmap.pyc, tools/map/vector_map_base.pyc
+and uoc2/state/gamelike/gamelike.pyc. Static inspection confirms that
+HexMap.neighbours_to_uvt uses the side offsets directly and river, road and
+rail lookups call NumPy item. See decompiled_hexmap.py lines 58–62 and
+108–123, decompiled_vector_map_base.py lines 459–460 and 497–502, and
+decompiled_gamelike.py lines 692–696 and 898–917 for beach and mask lookups.
+
+For adjacent in-grid cells the only negative key is (-1, v, 0) for the
+vertical edge from (0, v) to (0, v+1). Read the last column of the vector
+array at (width-1, v, 0). This slot cannot represent an in-bounds pair
+under the ordinary inverse because its two endpoints would lie at u=width.
+Keep both real endpoints at u=0 and preserve all grid edges. Never use the
+normalized sample address as an action coordinate or bridge override.
+
+All 292 installed scenario playable.npz masks examined had zero playable
+cells at u=0. This observation does not constrain imported maps. Gameplay
+on a custom playable left column remains UNVERIFIED. The adapter retains
+the scenario mask and rejects out-of-grid neighbors and nonadjacent pairs.

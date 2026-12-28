@@ -57,7 +57,12 @@ impl CborZstdSnapshotCodec {
         }
         Ok(frame)
     }
-    fn decompress(&self, frame: &[u8], len: u64, digest: Digest) -> PersistenceResult<Vec<u8>> {
+    pub(crate) fn decompress(
+        &self,
+        frame: &[u8],
+        len: u64,
+        digest: Digest,
+    ) -> PersistenceResult<Vec<u8>> {
         let size = self.limit(len)?;
         if frame.len() as u64 > CAP {
             return Err(PersistenceError::SizeLimit { limit_bytes: CAP });

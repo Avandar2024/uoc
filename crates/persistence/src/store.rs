@@ -3,6 +3,8 @@
 use crate::model::{DB_SCHEMA_VERSION, EncodedJournalEntry, EncodedSnapshot, SaveId, SaveManifest};
 use crate::{PersistenceError, PersistenceResult};
 use rusqlite::Connection;
+mod conference;
+mod settlement;
 mod sql;
 use std::path::Path;
 use std::time::Duration;
@@ -162,15 +164,26 @@ fn check_entry(
     }
     Ok(())
 }
+// SQLite INTEGER is signed. Never wrap an oversized revision or negative length.
+fn sql_integer(value: u64) -> PersistenceResult<i64> {
+    i64::try_from(value).map_err(|_| PersistenceError::InvalidFormat)
+}
+
+fn unsigned(value: i64) -> rusqlite::Result<u64> {
+    u64::try_from(value).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Integer, Box::new(e))
+    })
+}
+
 fn insert_snapshot(conn: &Connection, id: &SaveId, s: &EncodedSnapshot) -> PersistenceResult<()> {
     let m = s.metadata();
     conn.execute(
         sql::INSERT_CHECKPOINT,
         rusqlite::params![
             id.as_str(),
-            m.revision,
+            sql_integer(m.revision)?,
             m.format_version,
-            m.uncompressed_len,
+            sql_integer(m.uncompressed_len)?,
             &m.payload_digest[..],
             &m.journal_head_digest[..],
             &s.compressed_bytes
@@ -194,9 +207,12 @@ fn manifest(
                 snapshot: row.get("snapshot_format")?,
                 journal: row.get("journal_format")?,
             },
-            head_revision: row.get("head_revision")?,
+            head_revision: unsigned(row.get("head_revision")?)?,
             head_digest: row.get("head_digest")?,
-            latest_checkpoint_revision: row.get("latest_checkpoint_revision")?,
+            latest_checkpoint_revision: row
+                .get::<_, Option<i64>>("latest_checkpoint_revision")?
+                .map(unsigned)
+                .transpose()?,
         })
     })?;
     check_format(m.format, supported)?;
@@ -264,8 +280,8 @@ impl SaveRepository for SqliteSaveRepository {
             sql::INSERT_ACTION,
             rusqlite::params![
                 id.as_str(),
-                m.committed_revision,
-                expected,
+                sql_integer(m.committed_revision)?,
+                sql_integer(expected)?,
                 m.format_version,
                 &entry.encoded_action,
                 &m.previous_digest[..],
@@ -284,19 +300,26 @@ impl SaveRepository for SqliteSaveRepository {
         if checkpoint.is_none() {
             let size: u64 = tx.query_row(
                 sql::TAIL_BYTES,
-                rusqlite::params![id.as_str(), slot.latest_checkpoint_revision],
-                |row| row.get(0),
+                rusqlite::params![
+                    id.as_str(),
+                    slot.latest_checkpoint_revision
+                        .map(sql_integer)
+                        .transpose()?
+                ],
+                |row| unsigned(row.get(0)?),
             )?;
             bounded(size, MAX_TAIL)?;
         }
         if tx.execute(
             sql::ADVANCE,
             rusqlite::params![
-                m.committed_revision,
+                sql_integer(m.committed_revision)?,
                 &m.record_digest[..],
-                checkpoint.map(|_| m.committed_revision),
+                checkpoint
+                    .map(|_| sql_integer(m.committed_revision))
+                    .transpose()?,
                 id.as_str(),
-                expected
+                sql_integer(expected)?
             ],
         )? != 1
         {
@@ -323,11 +346,11 @@ impl SaveRepository for SqliteSaveRepository {
             let mut stmt = tx.prepare(sql::JOURNAL)?;
             let mut rows = stmt.query([id.as_str()])?;
             while let Some(r) = rows.next()? {
-                bounded(r.get("payload_len")?, MAX_ENTRY)?;
+                bounded(unsigned(r.get("payload_len")?)?, MAX_ENTRY)?;
                 let entry = EncodedJournalEntry {
                     meta: crate::JournalMeta {
-                        committed_revision: r.get("revision")?,
-                        expected_revision: r.get("expected_revision")?,
+                        committed_revision: unsigned(r.get("revision")?)?,
+                        expected_revision: unsigned(r.get("expected_revision")?)?,
                         format_version: r.get("format_version")?,
                         previous_digest: r.get("previous_digest")?,
                         record_digest: r.get("record_digest")?,
@@ -352,13 +375,17 @@ impl SaveRepository for SqliteSaveRepository {
         }
         let snapshot = tx.query_row(
             sql::CHECKPOINT,
-            rusqlite::params![id.as_str(), anchor, MAX_SNAPSHOT],
+            rusqlite::params![
+                id.as_str(),
+                sql_integer(anchor)?,
+                sql_integer(MAX_SNAPSHOT)?
+            ],
             |r| {
                 Ok(EncodedSnapshot {
                     meta: crate::SnapshotMeta {
                         revision: anchor,
                         format_version: r.get("format_version")?,
-                        uncompressed_len: r.get("uncompressed_len")?,
+                        uncompressed_len: unsigned(r.get("uncompressed_len")?)?,
                         payload_digest: r.get("payload_digest")?,
                         journal_head_digest: r.get("journal_head_digest")?,
                     },
@@ -392,6 +419,14 @@ impl SaveRepository for SqliteSaveRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sqlite_integer_bounds_are_checked() {
+        assert_eq!(sql_integer(i64::MAX as u64).unwrap(), i64::MAX);
+        assert!(sql_integer(i64::MAX as u64 + 1).is_err());
+        assert!(unsigned(-1).is_err());
+        assert_eq!(unsigned(0).unwrap(), 0);
+    }
+
     #[test]
     fn creates_schema_without_save_data() {
         let mut conn = Connection::open_in_memory().unwrap();

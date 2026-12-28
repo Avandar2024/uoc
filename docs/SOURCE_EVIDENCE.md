@@ -165,8 +165,8 @@ StartTurn supply preparation computes the traffic network and field from a
 single battle snapshot and derives reversible patches for the active faction's
 stored hub status. This matches the membership query in
 `decompiled_gamelike.py:978–981` used by
-`decompiled_game.py:1567–1571`. The public StartTurn command remains
-unimplemented while the other mandatory effects cannot be prepared.
+`decompiled_game.py:1567–1571`. The project [turn-start handler](../crates/simulation/src/action_rules/lifecycle.rs)
+now stages these effects when configured. Exact legacy sequencing remains UNVERIFIED.
 The per-phase truck queue operations are readable in
 `decompiled/uoc2/state/gamelike/decompiled_gamelike.py:588-605,612-633`:
 out-of-range reads are zero, writes extend with zeroes, removal is capped, and
@@ -241,8 +241,9 @@ its behavior differs from literal Python iteration when adjacent entries would
 be skipped. This engineering choice and equal-label tie behavior are not claims
 of equivalence to the original executable. `uoc-logistics::supply_search` now
 uses this frontier over typed CSR topology with caller-provided sources, budgets
-and edge costs. It is a bounded generic search, not the authoritative game supply
-router: game-specific policy, data and connected-hub semantics remain unported.
+and edge costs. The generic search is separate from the
+[simulation supply queries](../crates/simulation/src/supply_search.rs), which
+use scenario and battle inputs for hub connectivity and supply fields.
 `uoc-logistics::supply_cost` now implements the individually readable edge-cost
 branches in `decompiled_router_supply.py:43-94`, driven by explicit terrain,
 weather, straggler, barrier, bridge and traffic facts plus supplied config values.
@@ -293,6 +294,23 @@ The line numbers below refer to `.py` files INSIDE the archive. Do not silently 
 | WorldView uses view tiles, heightmaps, streamed visible tiles, animations | `common/decompiled_world_view.py:61-275`, `:758-781` | Visual map tile streaming + Bevy render plugin, independent of hex logic | MEDIUM: failure markers |
 | GameChanges projects changed units/HQs/stragglers/supply/bridges | `state/game/actions/decompiled_game_changes.py:94-160` | Separate domain deltas from viewer-visible changes | MEDIUM |
 
+## Reproducing the source audit
+
+Static checks validate the [manifest](source_audit.csv) without requiring
+the archive. To verify an extracted copy, run both commands from the repository
+root. They read files as data and never import the extracted modules.
+
+```sh
+./scripts/dev python3 scripts/check_source_audit.py --source decompiled/uoc2
+./scripts/dev python3 scripts/check_action_inventory.py --source decompiled/uoc2/state/game/decompiled_game.py
+```
+
+The first compares the Python file set, raw SHA-256, byte-split line count and
+literal `Failure:` count per file. The second checks action definitions,
+parameter order and decorators against the inventory. A matching hash
+establishes which bytes were inspected. A zero marker count gives no
+guarantee of correct control flow.
+
 ## Critical source hazards
 
 - `state/game/decompiled_game.py` has **13** failure markers including `Game.new`, indicating that constructor/control flow cannot be accepted as exact.
@@ -303,7 +321,9 @@ The line numbers below refer to `.py` files INSIDE the archive. Do not silently 
 - `state/ai/decompiled_future_state_entities.py` contains apparent inconsistencies (`entitymap` stores different value shapes); preserve conceptual idea, not implementation verbatim.
 - Decompiled timestamps differ across files (some 2023, some 2025), so avoid assuming a single source revision for every module.
 
-## Validation process
+## Validation process for legacy parity claims
+
+Use this process when claiming equivalent behavior. Independent [project rules](SIMULATION_RULES.md) use project fixtures and can ship while historical questions remain open.
 
 1. Record claim and source path/line in `docs/LEGACY_FEATURE_MATRIX.md`.
 2. Mark each item `CONFIRMED_API`, `INFERRED`, `UNVERIFIED_RULE`, or `BROKEN_DECOMPILATION`.

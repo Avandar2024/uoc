@@ -86,10 +86,7 @@ pub(crate) fn action_hq_move(
     hq_id: &HqId,
     uv: &HexId,
 ) -> Result<ProposedAction, SimulationError> {
-    let hq = state.hqs.get(hq_id).ok_or(Reject::UnknownHq)?;
-    if hq.faction != state.turn().active_faction {
-        return Err(Reject::ForeignHq.into());
-    }
+    let hq = super::orders::phasing(state, *hq_id)?;
     let input = super::orders::inputs(state, command)?;
     let mobility = input
         .mobility
@@ -110,16 +107,55 @@ pub(crate) fn action_hq_move(
             command.action().kind(),
         ));
     }
+    let (after, resources) = resolve_move(
+        hq,
+        *uv,
+        state.turn().phase_kind,
+        mobility,
+        state.battle_resources(),
+    )?;
+    let patches = vec![
+        Patch::Hq {
+            id: *hq_id,
+            value: Change {
+                before: Some(hq.clone()),
+                after: Some(after),
+            },
+        },
+        Patch::BattleResources(Change {
+            before: state.battle_resources().clone(),
+            after: resources,
+        }),
+    ];
+    super::propose_patches(state, patches, vec![DomainEvent::HqChanged { hq: *hq_id }])
+}
+
+/// Suppression and its recovery target belong to the same staged move.
+fn resolve_move(
+    hq: &crate::HqState,
+    destination: HexId,
+    phase: PhaseKind,
+    mobility: &crate::HqMobility,
+    before: &crate::BattleResources,
+) -> Result<(crate::HqState, crate::BattleResources), SimulationError> {
     let mut after = hq.clone();
-    after.at = Some(*uv);
+    after.at = Some(destination);
     after.command_points = 0;
-    let mut resources = state.battle_resources().clone();
-    let mut order_inputs = input.clone();
-    if state.turn().phase_kind != PhaseKind::Deployment {
+    let mut resources = before.clone();
+    let hq_id = &hq.id;
+    let order_inputs = std::sync::Arc::make_mut(
+        resources
+            .orders
+            .inputs
+            .as_mut()
+            .ok_or(SimulationError::MissingActionInputs(ActionKind::HqMove))?,
+    );
+    if phase != PhaseKind::Deployment {
         for (&kind, &level) in &mobility.suppressed_levels {
-            let term = order_inputs.terms.get_mut(&(*hq_id, kind)).ok_or(
-                SimulationError::MissingActionInputs(command.action().kind()),
-            )?;
+            let term = order_inputs
+                .terms
+                .get_mut(&(*hq_id, kind))
+                .ok_or(SimulationError::MissingActionInputs(ActionKind::HqMove))?;
             if level > term.level {
                 return Err(SimulationError::InvalidPatch(
                     "suppression increased HQ level",
@@ -145,21 +181,7 @@ pub(crate) fn action_hq_move(
     if let Some(m) = order_inputs.mobility.get_mut(hq_id) {
         m.moved = true;
     }
-    resources.orders.inputs = Some(std::sync::Arc::new(order_inputs));
-    let patches = vec![
-        Patch::Hq {
-            id: *hq_id,
-            value: Change {
-                before: Some(hq.clone()),
-                after: Some(after),
-            },
-        },
-        Patch::BattleResources(Change {
-            before: state.battle_resources().clone(),
-            after: resources,
-        }),
-    ];
-    super::propose_patches(state, patches, vec![DomainEvent::HqChanged { hq: *hq_id }])
+    Ok((after, resources))
 }
 
 // HQ._reorg (entities/hq.py:210-221) and Game.disband_hq (game.py:1174-1177).
@@ -253,10 +275,7 @@ pub(crate) fn action_hq_reorg(
     command: &IssuedCommand,
     hq_id: &HqId,
 ) -> Result<ProposedAction, SimulationError> {
-    let hq = state.hqs.get(hq_id).ok_or(Reject::UnknownHq)?;
-    if hq.faction != state.turn().active_faction {
-        return Err(Reject::ForeignHq.into());
-    }
+    let hq = super::orders::phasing(state, *hq_id)?;
     super::orders::inputs(state, command)?;
     if hq.at.is_none() || state.battle_resources.orders.disbanded.contains_key(hq_id) {
         return Err(Reject::HqActionUnavailable.into());

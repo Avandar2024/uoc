@@ -1225,6 +1225,16 @@ mod action_tests {
                 );
                 if direct {
                     let transition = result.unwrap();
+                    assert!(transition.delta().patches.iter().any(|p| matches!(
+                        p, StatePatch::TruckQueue { faction, .. } if *faction == actor
+                    )));
+                    assert!(
+                        !transition
+                            .delta()
+                            .patches
+                            .iter()
+                            .any(|p| matches!(p, StatePatch::BattleResources(_)))
+                    );
                     assert_eq!(state.supply_hubs[&id].trucks, 5);
                     assert_eq!(state.battle_resources.truck_queues[&actor].slots(), &[0, 3]);
                     assert_eq!(

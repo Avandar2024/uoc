@@ -3,6 +3,9 @@ mod battle;
 use uoc_scenario::fixtures;
 use uoc_simulation::SimulationSession;
 
+#[global_allocator]
+static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, database] = args.as_slice()
@@ -52,7 +55,7 @@ fn main() {
         );
         eprintln!("       uoc-sim-cli --saves <database>");
         eprintln!(
-            "       uoc-sim-cli --campaign|--campaign-vs-ai <relative .usc directory> <front/segment> ... [@conference ...]"
+            "       uoc-sim-cli --campaign|--campaign-vs-ai <relative .usc directory> [--difficulty unmodified|classic|hard] [--new|--resume DATABASE] <front/segment> ... [@conference ...]"
         );
         std::process::exit(2);
     }

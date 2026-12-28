@@ -6,12 +6,12 @@ pub(crate) mod combat;
 pub(crate) mod deployment;
 pub(crate) mod force_pool;
 pub(crate) mod headquarters;
+mod hq_recovery;
 pub(crate) mod infrastructure;
 pub(crate) mod lifecycle;
-mod hq_recovery;
-mod objectives;
 pub(crate) mod logistics;
 pub(crate) mod movement;
+mod objectives;
 mod recovery;
 pub(crate) mod reinforcements;
 mod theater_asset;
@@ -44,7 +44,7 @@ fn living_unit(
     state
         .units()
         .get(&id)
-        .filter(|u| i64::from(u.active_steps) + i64::from(u.suppressed_steps) != 0)
+        .filter(|u| u.has_surviving_steps())
         .ok_or(crate::RuleRejection::UnknownUnit(id))
 }
 mod orders;

@@ -93,3 +93,79 @@ The storage restore entry point checks local fingerprints before decoding.
 Sealed authority export/import, state digest verification, migrations and
 runtime save coordination remain pending. Successful SQL reads produce
 untrusted data only.
+
+## Local rules digest
+
+Single battles and campaign slots share the terminal's BLAKE3 rules digest.
+Hash the ASCII domain tag `uoc-local-rules-v2`, one mode byte (0 for local
+human play, 1 for versus AI), the 32-byte executable digest and the six bytes
+from Simulation's `balance_identity()`, in that order. Balance layout 1
+contains the layout byte, truck capacity (u8), initial hub value (little-endian
+u16), supplied delay (u8) and isolated delay (u8). Defaults encode as
+`01 05 64 00 01 02`. Scenario and asset identity remain separate.
+
+This changes the rules fingerprint only. The database, journal, origin and
+settlement encodings keep their existing versions. V1 fingerprints lack the
+balance input. Opening such a slot under v2 returns `IncompatibleRuleset`
+before replay or settlement reuse. Use the original executable and assets
+for old saves. No migration or fallback is provided. Any future per-session
+configuration must bind the actual session's effective parameters at both
+creation and restore, including the settlement path.
+
+## Local campaign replay
+
+The terminal uses one database per route and one existing v1 replay slot
+per battle in play order. The revision-zero origin includes the bootstrap
+system action at ordinal zero, with the next ordinal set to one. SQLite
+integers must be nonnegative and fit in signed 64 bits.
+
+The host binds the selected route, difficulty, front data, scenario IDs,
+assets, earlier journal heads and chosen segments into each new battle
+fingerprint. Resume rebuilds the roster and ledger from completed battle
+settlements and conference decisions before replaying the active battle. A missing intermediate slot,
+unfinished predecessor or mismatched fingerprint stops recovery.
+
+The local terminal stores approved plans in an optional conference_choices
+table created in the first approval transaction. This extension leaves
+the v1 battle schema and replay format unchanged. Each row references the
+preceding battle slot. Its v1 CBOR payload holds the ordinal, route prefix
+digest, conference tag and selected segment. Both raw and zstd sizes are
+limited to 64 KiB. BLAKE3 covers the compressed frame. The transaction
+checks the latest slot, journal head and next ordinal before insertion.
+Only a committed insert is reported as a new approval.
+
+Resume recomputes the route prefix including previous journal heads and
+selections, validates the stored plan against unlocked and affordable plans,
+and applies the approval once to the rebuilt campaign. This also works for
+consecutive conferences after the final battle. A gap before a later choice
+or battle stops recovery. A missing final row with no successor cannot be
+distinguished from an approval that never happened. Deletion of the last
+battle slot may also go undetected. Use the same executable and assets. Run the installed-data
+test with `./scripts/dev python3 -u scripts/test_progress.py --mode campaign-replay --heartbeat 5`.
+
+### Completed battle settlements
+
+The terminal stores an incremental strategic snapshot per completed battle
+in the optional campaign_settlements table. This is a project format.
+SimulationSession exports a sealed CampaignExit only after a scored
+two-seat battle completes. The process-local source identity must match the
+journal opened for that session. The insert checks the durable revision
+and head digest in an immediate transaction. An existing row cannot be
+overwritten. The battle journal commits first, so interruption before the
+settlement insert leaves an ordinary replayable battle.
+
+The version 1 CBOR record binds the slot, scenario and asset fingerprints,
+rules, seats, revision and journal head to the winner, objective prestige,
+earned tokens, campaign units, specialists and HQ branch levels. Both the
+raw record and compressed zstd frame are limited to 8 MiB. BLAKE3 covers
+the frame. These checks detect accidental corruption and do not authenticate
+the producer.
+
+Resume verifies the journal chain and recomputes the revision-zero origin
+including RNG and fog. It checks the settlement against that slot, filters
+unit identity against the new document and runs normal campaign progression
+and roster validation. A malformed settlement stops recovery. Only absence
+allows replay. Completed actions are not executed again on a cache hit,
+so this path does not independently verify each rule result. The live battle
+continues to use full replay. There is no single standalone route file.
+All earlier journals, route arguments and local assets are still required.

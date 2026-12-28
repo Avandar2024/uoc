@@ -277,14 +277,23 @@ pub(crate) fn action_card_truck(
     let cards = prepare_meta_card(state, position, "truck")?;
     let faction = state.turn().active_faction;
     if hq_id.0 == 0 {
-        let mut after = state.battle_resources().clone();
-        after
+        let before = state
+            .battle_resources()
             .truck_queues
-            .get_mut(&faction)
-            .ok_or_else(|| SimulationError::UnsupportedAction("missing truck queue".into()))?
-            .add(0, 1)?;
-        after.cards = Some(cards);
-        return propose_resources(state, after, vec![DomainEvent::TrucksChanged { faction }]);
+            .get(&faction)
+            .ok_or_else(|| SimulationError::UnsupportedAction("missing truck queue".into()))?;
+        let mut after = before.clone();
+        after.add(0, 1)?;
+        let mut proposal =
+            propose_cards(state, cards, vec![DomainEvent::TrucksChanged { faction }])?;
+        proposal.delta.patches.push(StatePatch::TruckQueue {
+            faction,
+            value: Change {
+                before: before.clone(),
+                after,
+            },
+        });
+        return Ok(proposal);
     }
     let hq = state.hqs.get(hq_id).ok_or(RuleRejection::UnknownHq)?;
     if hq.faction != faction {

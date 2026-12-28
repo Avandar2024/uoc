@@ -3,10 +3,13 @@ use crate::{
     GameState, HqState, OrderInputs, RuleRejection as Reject, SimulationError as Error,
     rules::ProposedAction,
     session::IssuedCommand,
-    state::{MotorPoolState, Orders},
+    state::MotorPoolState,
     transition::{Change, StatePatch as Patch},
 };
 use uoc_domain::*;
+
+mod authorized;
+mod unit;
 
 fn missing(cmd: &IssuedCommand) -> Error {
     Error::MissingActionInputs(cmd.action().kind())
@@ -18,7 +21,7 @@ pub(super) fn inputs<'a>(s: &'a GameState, c: &IssuedCommand) -> Result<&'a Orde
         .as_deref()
         .ok_or_else(|| missing(c))
 }
-fn phasing(s: &GameState, id: HqId) -> Result<&HqState, Error> {
+pub(super) fn phasing(s: &GameState, id: HqId) -> Result<&HqState, Error> {
     let h = s.hqs.get(&id).ok_or(Reject::UnknownHq)?;
     if h.faction != s.turn().active_faction {
         return Err(Reject::ForeignHq.into());
@@ -51,60 +54,85 @@ pub(super) fn in_area(
     )
 }
 
-/// HQAction checks branch and CP before target eligibility. No state changes
-/// until the caller has also validated the target and all resulting effects.
+impl crate::state::HqActionTerms {
+    pub(super) fn branch_available(&self) -> bool {
+        self.level >= self.required_level
+    }
+}
+
+impl HqState {
+    pub(super) fn placed(&self) -> bool {
+        self.at.is_some()
+    }
+}
+
+struct Debit {
+    hq: HqId,
+    before: i32,
+    cost: std::num::NonZeroU16,
+}
+
+impl Debit {
+    fn patch(self) -> Patch {
+        Patch::HqCommandPoints {
+            id: self.hq,
+            value: Change {
+                before: self.before,
+                after: self.before - i32::from(self.cost.get()),
+            },
+        }
+    }
+}
+
 pub(super) fn authorize(
     s: &GameState,
     c: &IssuedCommand,
     id: HqId,
     targets: &[HexId],
-) -> Result<Vec<Patch>, Error> {
+) -> Result<Option<Patch>, Error> {
+    Ok(authorized_debit(s, c, id, targets)?.map(Debit::patch))
+}
+
+/// HQAction checks branch and CP before target eligibility. No state changes
+/// until the caller has also validated the target and all resulting effects.
+fn authorized_debit(
+    s: &GameState,
+    c: &IssuedCommand,
+    id: HqId,
+    targets: &[HexId],
+) -> Result<Option<Debit>, Error> {
     let h = phasing(s, id)?;
     let term = inputs(s, c)?
         .terms
         .get(&(id, c.action().kind()))
-        .filter(|t| t.level >= t.required_level)
+        .filter(|t| t.branch_available())
         .ok_or(Reject::HqActionUnavailable)?;
     let cost = i32::from(term.cost);
     if h.command_points < cost {
         return Err(Reject::InsufficientResources.into());
     }
-    if h.at.is_none() {
+    if !h.placed() {
         return Err(Reject::HqActionUnavailable.into());
     }
     let inside = in_area(s, h, targets, || missing(c))?;
     if !inside {
         return Err(Reject::HqActionUnavailable.into());
     }
-    Ok(if cost == 0 {
-        vec![]
-    } else {
-        vec![Patch::HqCommandPoints {
-            id,
-            value: Change {
-                before: h.command_points,
-                after: h.command_points - cost,
-            },
-        }]
-    })
+    Ok(std::num::NonZeroU16::new(term.cost).map(|cost| Debit {
+        hq: id,
+        before: h.command_points,
+        cost,
+    }))
 }
 
-fn spending_events(patches: &[Patch], hq: HqId) -> Vec<DomainEvent> {
-    if patches
-        .iter()
-        .any(|p| matches!(p, Patch::HqCommandPoints { .. }))
-    {
-        vec![DomainEvent::HqChanged { hq }]
-    } else {
-        vec![]
+fn spending_effects(debit: Option<Debit>) -> (Vec<Patch>, Vec<DomainEvent>) {
+    match debit {
+        Some(debit) => {
+            let hq = debit.hq;
+            (vec![debit.patch()], vec![DomainEvent::HqChanged { hq }])
+        }
+        None => (vec![], vec![]),
     }
-}
-
-fn order_patch(s: &GameState, orders: Orders) -> Patch {
-    let before = s.battle_resources.clone();
-    let mut after = before.clone();
-    after.orders = orders;
-    Patch::BattleResources(Change { before, after })
 }
 
 pub(super) fn unit_order(
@@ -113,88 +141,7 @@ pub(super) fn unit_order(
     h: HqId,
     id: UnitId,
 ) -> Result<ProposedAction, Error> {
-    use ActionKind::*;
-    let u = super::living_unit(s, id)?;
-    let at = u.at.ok_or(Reject::UnitIneligible)?;
-    let mut patches = authorize(s, c, h, &[at])?;
-    if u.hq != Some(h) {
-        return Err(Reject::UnitIneligible.into());
-    }
-    let data = inputs(s, c)?;
-    let mut next = u.clone();
-    let mut orders = s.battle_resources.orders.clone();
-    let kind = c.action().kind();
-    let supplied = u.supply_level == 3;
-    let exhaust = match kind {
-        MotorPool
-            if !u.has_equipment && u.motor_pool.is_none() && !matches!(u.action_points, 0 | 2) =>
-        {
-            next.motor_pool = Some(if u.action_points == 1 {
-                let bonus = data.motor_pool_mp.ok_or_else(|| missing(c))?;
-                next.move_points = u
-                    .move_points
-                    .checked_add(i32::from(bonus))
-                    .ok_or(Error::InvalidPatch("motor pool MP overflow"))?;
-                MotorPoolState::Used
-            } else {
-                MotorPoolState::Available
-            });
-            false
-        }
-        SupplyDump if supplied && orders.dumps.insert(id) => !data.oversupply.contains(&h),
-        Entrench
-            if supplied
-                && u.active_steps > 0
-                && u.entrenchment < 2
-                && orders.entrenched.insert(id) =>
-        {
-            if s.turn().phase_kind != PhaseKind::Deployment
-                && (u.action_points != 3
-                    || u.move_points
-                        < i32::from(*data.movement.get(&id).ok_or_else(|| missing(c))?))
-            {
-                return Err(Reject::UnitIneligible.into());
-            }
-            next.entrenchment += 1;
-            false
-        }
-        NoRetreat | Rearguard | ElasticDefense
-            if supplied
-                && u.experience >= 100
-                && u.active_steps > 2
-                && u.retreated == 0
-                && !u.has_defense_flag =>
-        {
-            if kind == ElasticDefense
-                && !(data.mobile_armor.contains(&id) && data.elastic_terrain.contains(&at))
-            {
-                return Err(Reject::UnitIneligible.into());
-            }
-            next.has_defense_flag = true;
-            orders.defenses.insert(id, kind);
-            true
-        }
-        _ => return Err(Reject::UnitIneligible.into()),
-    };
-    if exhaust {
-        next.action_points = 0;
-        next.move_points = 0;
-    }
-    patches.push(Patch::Unit {
-        id,
-        value: Change {
-            before: Some(u.clone()),
-            after: Some(next),
-        },
-    });
-    if kind != MotorPool {
-        patches.push(order_patch(s, orders));
-    }
-    let mut events = spending_events(&patches, h);
-    if kind == MotorPool {
-        events.push(DomainEvent::UnitMotorPoolChanged { unit: id });
-    }
-    super::propose_patches(s, patches, events)
+    authorized::AuthorizedUnitOrder::check(s, c, h, id)?.propose()
 }
 
 pub(super) fn positionable(s: &GameState, c: &IssuedCommand, at: HexId) -> Result<bool, Error> {
@@ -271,7 +218,8 @@ fn bridge_order(
 ) -> Result<ProposedAction, Error> {
     let kind = c.action().kind();
     let ends = [edge.low, edge.high];
-    let mut patches = authorize(s, c, h, &ends)?;
+    let debit = authorized_debit(s, c, h, &ends)?;
+    let (mut patches, mut events) = spending_effects(debit);
     let data = inputs(s, c)?;
     let actor = s.turn().active_faction;
     if super::combat::both_banks_threatened(s, data, kind, ends)? {
@@ -291,14 +239,19 @@ fn bridge_order(
         .ok_or_else(|| missing(c))?
         .permanent_bridges
         .contains(&edge);
-    let mut orders = s.battle_resources.orders.clone();
     match kind {
         ActionKind::BridgeRepair
             if permanent
                 && s.infrastructure.destroyed_bridges.contains(&edge)
-                && orders.repairing.insert(edge) =>
+                && !s.battle_resources.orders.repairing.contains(&edge) =>
         {
-            patches.push(order_patch(s, orders))
+            patches.push(Patch::PendingRepair {
+                edge,
+                value: Change {
+                    before: false,
+                    after: true,
+                },
+            })
         }
         ActionKind::BridgeCreate
             if !permanent
@@ -316,7 +269,6 @@ fn bridge_order(
         ActionKind::BridgeDestroy => patches.push(demolish(s, c, edge)?),
         _ => return Err(Reject::InvalidBridge.into()),
     }
-    let mut events = spending_events(&patches, h);
     if kind == ActionKind::BridgeDestroy {
         events.push(DomainEvent::SupplyInvalidated);
     }

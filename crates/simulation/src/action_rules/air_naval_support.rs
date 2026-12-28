@@ -9,7 +9,7 @@ pub(crate) fn action_air_attack(
     c: &IssuedCommand,
     dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    super::combat::resolve(s, c, None, None, *dfe_id)
+    super::combat::support(s, c, *dfe_id)
 }
 
 pub(crate) fn action_saturation_strike(
@@ -17,7 +17,7 @@ pub(crate) fn action_saturation_strike(
     c: &IssuedCommand,
     dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    super::combat::resolve(s, c, None, None, *dfe_id)
+    super::combat::support(s, c, *dfe_id)
 }
 
 pub(crate) fn action_flying_artillery(
@@ -25,7 +25,7 @@ pub(crate) fn action_flying_artillery(
     c: &IssuedCommand,
     dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    super::combat::resolve(s, c, None, None, *dfe_id)
+    super::combat::support(s, c, *dfe_id)
 }
 
 pub(crate) fn action_naval_bombardment(
@@ -33,7 +33,7 @@ pub(crate) fn action_naval_bombardment(
     c: &IssuedCommand,
     dfe_id: &UnitId,
 ) -> Result<ProposedAction, SimulationError> {
-    super::combat::resolve(s, c, None, None, *dfe_id)
+    super::combat::support(s, c, *dfe_id)
 }
 
 pub(crate) fn action_precision_bombing(

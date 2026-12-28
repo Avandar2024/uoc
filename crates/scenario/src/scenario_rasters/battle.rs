@@ -48,13 +48,26 @@ struct Identity {
 
 #[derive(Deserialize)]
 struct UnitType {
+    nationality: String,
+    equipment_q: u8,
     faction: String,
     movement: String,
     #[serde(rename = "move")]
     allowance: u16,
     equipment: Option<String>,
-    max_spec: Option<u16>,
-    max_st: Option<u16>,
+    #[serde(default = "default_max_spec")]
+    max_spec: u16,
+    #[serde(default = "default_max_st")]
+    max_st: u16,
+}
+
+// Installed unit_types.pyc _unit_type_schema, offsets 186–360.
+fn default_max_st() -> u16 {
+    7
+}
+
+fn default_max_spec() -> u16 {
+    3
 }
 
 #[derive(Deserialize)]
@@ -87,7 +100,29 @@ struct HqType {
 }
 
 #[derive(Deserialize)]
+struct Nationality {
+    parent_nationality: Option<String>,
+}
+
+pub struct RecoveryTerms {
+    pub nationality: String,
+    pub parent: Option<String>,
+    pub equipment: Option<(String, std::num::NonZeroU8)>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PoolStock {
+    pub delay: u8,
+    pub nationality: String,
+    pub quantity: std::num::NonZeroU32,
+    pub equipment: Option<String>,
+    pub spec: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Headquarters {
+    #[serde(default)]
+    force_pool: Vec<PoolStock>,
     id: u32,
     uv: Option<[usize; 2]>,
     template: String,
@@ -184,6 +219,8 @@ pub enum ObjectiveTarget {
 }
 
 pub struct BattleDocument {
+    pub recovery_terms: BTreeMap<UnitId, RecoveryTerms>,
+    pub pools: BTreeMap<HqId, Vec<PoolStock>>,
     pub scenario: ScenarioDefinition,
     pub strengths: BTreeMap<UnitId, Strength>,
     pub ranges: BTreeMap<HqId, Option<u32>>,
@@ -222,6 +259,16 @@ impl ScenarioRasters {
         table: &TerrainSupplyTable,
         entity_types: &Path,
     ) -> ScenarioResult<BattleDocument> {
+        self.load_segment_battle(id, table, entity_types, &Default::default())
+    }
+
+    pub fn load_segment_battle(
+        &self,
+        id: ScenarioId,
+        table: &TerrainSupplyTable,
+        entity_types: &Path,
+        upgrades: &crate::campaign_route::SegmentUnits,
+    ) -> ScenarioResult<BattleDocument> {
         use uoc_domain::ActionKind::{ElasticDefense, NoRetreat, Rearguard};
         let root = &self.scenario_root;
         let campaign = root.parent().filter(|p| p.ends_with("scenarios"))
@@ -239,6 +286,9 @@ impl ScenarioRasters {
             .ok_or_else(|| invalid("unknown roster faction"));
         let objects = self.load_initial_objects(table)?;
         let map = self.battle_map(table, &objects)?;
+        let nationalities: BTreeMap<String, Nationality> = read(entity_types.join("nationalities.yml"))?;
+        let mut recovery_terms = BTreeMap::new();
+        let mut pools = BTreeMap::new();
         let mut hqs = Vec::new();
         let mut ranges = BTreeMap::new();
         let mut terms = Vec::new();
@@ -246,6 +296,13 @@ impl ScenarioRasters {
         for h in read::<Vec<Headquarters>>(root.join("hqs.yml"))? {
             let ty: HqType = catalog(entity_types, "hq_types", &h.template)?;
             let hq = HqId(h.id);
+            if h.force_pool.iter().any(|row| {
+                row.nationality.is_empty() || row.equipment.is_some() == row.spec.is_some()
+                    || row.equipment.as_ref().or(row.spec.as_ref()).is_some_and(String::is_empty)
+            }) {
+                return Err(invalid("invalid HQ force pool row"));
+            }
+            pools.insert(hq, h.force_pool);
             ranges.insert(hq, h.fixed_range);
             branch_levels.insert(hq, branches::roster(&h.branch_levels)?);
             terms.extend(branches::command_terms(hq, h.branch_levels, h.branches)?);
@@ -257,7 +314,8 @@ impl ScenarioRasters {
         }
         let mut identities = BTreeMap::new();
         for identity in read::<Vec<Identity>>(campaign.join("units.yml"))? {
-            if identities.insert(identity.id, identity.tag).is_some() {
+            let model = upgrades.model(UnitId(identity.id)).map(str::to_owned).unwrap_or(identity.tag);
+            if identities.insert(identity.id, model).is_some() {
                 return Err(invalid("duplicate campaign unit identity"));
             }
         }
@@ -282,12 +340,26 @@ impl ScenarioRasters {
                 types.insert(tag.clone(), catalog(entity_types, "unit_types", &tag)?);
             }
             let ty = types.get(&tag).ok_or_else(|| invalid("missing unit type"))?;
+            let equipment = match (&ty.equipment, ty.equipment_q) {
+                (None, 0) => None,
+                (Some(tag), q @ (1 | 2)) if !tag.is_empty() && tag != "infantry" => {
+                    Some((tag.clone(), std::num::NonZeroU8::new(q).ok_or_else(|| invalid("zero equipment count"))?))
+                }
+                _ => return Err(invalid("invalid unit recovery equipment")),
+            };
+            if let Some(nat) = nationalities.get(&ty.nationality) {
+                recovery_terms.insert(unit, RecoveryTerms {
+                    nationality: ty.nationality.clone(),
+                    parent: nat.parent_nationality.clone(),
+                    equipment,
+                });
+            }
             let at = cell(row.uv)?;
             let side = faction(&ty.faction)?;
-            // Omitted capacity certifies no spare slots for the original model.
-            let max_specialists = ty.max_spec.unwrap_or(
-                u16::try_from(row.specs.len()).map_err(|_| invalid("specialist roster overflow"))?,
-            );
+            if !(1..=7).contains(&ty.max_st) || !(1..=3).contains(&ty.max_spec) {
+                return Err(invalid("unit capacity outside catalog range"));
+            }
+            let max_specialists = ty.max_spec;
             let hq = row.hq_id.filter(|id| *id != 0).map(HqId);
             if row.id == 0 || row.supply > 3 || row.xp > 399 || row.entr > 2
                 || (row.act_st == 0 && row.sup_st == 0)
@@ -324,7 +396,7 @@ impl ScenarioRasters {
                 has_defense_flag: defenses.contains_key(&unit),
             });
             strengths.insert(unit, Strength {
-                campaign_identity, max_steps: ty.max_st,
+                campaign_identity, max_steps: Some(ty.max_st),
                 active: row.act_st, suppressed: row.sup_st, supply: row.supply,
                 experience: row.xp, entrenchment: row.entr, movement: ty.allowance, max_specialists,
                 specialists: row.specs,
@@ -419,6 +491,7 @@ impl ScenarioRasters {
         scenario.validate()?;
         Ok(BattleDocument {
             scenario, strengths, ranges, terms, branch_levels, defenses, objectives, objective_rules,
+            pools, recovery_terms,
             assets: self.turn_sequence.into_iter().zip(main.theater_assets).collect(),
             dumps,
         })

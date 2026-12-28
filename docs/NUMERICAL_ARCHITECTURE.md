@@ -2,7 +2,7 @@
 
 ## Non-negotiable constraints
 
-- **No `petgraph`.** No direct graph crate. `spatial::topology::CsrTopology` provides sorted typed HexId nodes, sorted unique per-row destinations, and immutable Arc-backed CSR adjacency. Only its structural validation and neighbor iteration exist. The actual topology importer and shortest-path algorithms are TODO.
+- **No `petgraph`.** No direct graph crate. `spatial::topology::CsrTopology` provides sorted typed HexId nodes, sorted unique per-row destinations, and immutable Arc-backed CSR adjacency. The constructor validates row offsets, target indices and edge endpoints. `HexMap::to_topology` expands only declared edges in both directions. `LegacyGrid::topology` derives adjacency from validated dimensions. Movement and supply searches consume these interfaces.
 - Domain/simulation decisions use **integer** (quantized) costs and scores, never implicit floating-point tolerance or `NaN` sentinels. No implicit ordering of multiple criteria until the reference behavior is tested.
 - `uoc-numerics` is the only crate that may depend directly on `ndarray`, `nalgebra`, or optional `faer`. Bevy rendering continues to use Bevy/glam types on frame-hot paths.
 - The numerical layer has NO access to `GameState`, faction-privileged data, scenario commands, or Bevy World. `rendering::terrain` is a thin view-side adapter and must not compute rules. AI numeric evaluation accepts only `PlayerObservation`.
@@ -58,3 +58,27 @@ The simulation must NOT call any `ndarray` or `nalgebra` path directly. Only ver
 - Dynamic cost and visibility data cannot be baked into static topology. Avoid cloning entire maps in AI search.
 - Cost equality and tie breaking must be explicitly tested; numerical library choice does not establish equivalence.
 - Profiling before optimizing; no claimed speedups without paired benchmarks.
+
+
+## Topology and import regression fixtures
+
+The spatial unit tests cover directed rows with sparse IDs, isolated nodes,
+empty graphs, invalid offsets, out-of-range targets and noncanonical adjacency.
+An empty row belongs to a known node. An absent node returns `None`.
+
+With installed assets and converted Parquet data, run these from the project root.
+
+```sh
+./scripts/dev bash -c 'export UOC_VECTOR_DIR="$UOC_SOURCE_ROOT/_packages/base/data/maps/europe_10/game_data"; python3 -u scripts/test_progress.py --mode vector --heartbeat 5'
+./scripts/dev python3 -u scripts/test_progress.py --mode control --heartbeat 5
+```
+
+The control suite imports `tutorial_93` twice. It compares the Louisiana
+map and initial objects across imports and checks the map CSR against the
+grid CSR. Every cell round-trips through the map and grid coordinate lookups.
+Terrain tags use the original NPZ code and land/sea classification comes from
+the installed terrain table. The test compares river, road and rail samples
+against the original archives. It checks permanent bridge membership and the
+single damaged side `[54, 47, 0]` from the scenario's `bridges.yml`.
+These checks cover the installed fixture and project ID mapping. Historical
+persistent IDs and world-space projection remain UNVERIFIED.

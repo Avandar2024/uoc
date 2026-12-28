@@ -145,7 +145,25 @@ fn submit(s: &mut SimulationSession, a: GameAction) -> SimulationResult<Transiti
 }
 fn success(mut s: SimulationSession, a: GameAction, check: impl FnOnce(&GameState)) {
     let before = s.state_for_tests().clone();
+    let kind = a.kind();
     let t = submit(&mut s, a).unwrap();
+    if matches!(
+        kind,
+        ActionKind::SupplyDump
+            | ActionKind::Entrench
+            | ActionKind::NoRetreat
+            | ActionKind::Rearguard
+            | ActionKind::ElasticDefense
+            | ActionKind::BridgeRepair
+            | ActionKind::MotorPool
+    ) {
+        assert!(
+            !t.delta()
+                .patches
+                .iter()
+                .any(|p| matches!(p, crate::transition::StatePatch::BattleResources(_)))
+        );
+    }
     let mut after = s.state_for_tests().clone();
     check(&after);
     crate::transition::undo_delta(&mut after, t.delta()).unwrap();
@@ -224,13 +242,19 @@ fn exceptional_unit_conditions() {
         assert_eq!(s.units[&U].entrenchment, 1)
     });
     let a = GameAction::SupplyDump { hq_id, unit_id };
-    success(
-        battle(&a, true, 3, |d| {
-            d.oversupply.insert(H);
-        }),
-        a,
-        |s| assert_eq!(s.units[&U].move_points, 4),
-    );
+    for (deploying, expected) in [(false, (3, 4)), (true, (0, 0))] {
+        success(
+            battle(&a, deploying, 3, |d| {
+                d.oversupply.insert(H);
+            }),
+            a.clone(),
+            |s| {
+                let unit = &s.units[&U];
+                assert_eq!((unit.action_points, unit.move_points), expected);
+                assert!(s.battle_resources.orders.dumps.contains(&U));
+            },
+        );
+    }
     let a = GameAction::ElasticDefense { hq_id, unit_id };
     reject(battle(&a, false, 3, |d| d.elastic_terrain.clear()), a);
 }
@@ -388,5 +412,123 @@ fn hq_move_keeps_pre_suppression_level_for_recovery_and_undo() {
         assert_eq!(inputs.terms[&(H, ActionKind::MotorPool)].level, 0);
         assert_eq!(orders.recovery_levels[&H][&ActionKind::MotorPool], 1);
         assert!(inputs.mobility[&H].moved);
+    });
+}
+
+#[test]
+fn paid_motor_pool_reports_spending_before_unit_change() {
+    let action = GameAction::MotorPool {
+        hq_id: H,
+        unit_id: U,
+    };
+    let mut session = battle(&action, false, 1, |_| {});
+    let before = session.state_for_tests().clone();
+    let t = submit(&mut session, action).unwrap();
+    assert_eq!(
+        t.events(),
+        &[
+            DomainEvent::HqChanged { hq: H },
+            DomainEvent::UnitMotorPoolChanged { unit: U },
+        ]
+    );
+    let mut after = session.state_for_tests().clone();
+    assert_eq!(after.hqs[&H].command_points, 1);
+    assert_eq!(after.battle_resources, before.battle_resources);
+    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn free_supply_dump_records_the_order_without_a_spending_event() {
+    let action = GameAction::SupplyDump {
+        hq_id: H,
+        unit_id: U,
+    };
+    let mut session = battle(&action, false, 3, |data| {
+        data.terms
+            .get_mut(&(H, ActionKind::SupplyDump))
+            .unwrap()
+            .cost = 0;
+    });
+    let before = session.state_for_tests().clone();
+    let t = submit(&mut session, action).unwrap();
+    assert!(t.events().is_empty());
+    let mut after = session.state_for_tests().clone();
+    assert_eq!(after.hqs[&H], before.hqs[&H]);
+    assert!(after.battle_resources.orders.dumps.contains(&U));
+    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn free_motor_pool_emits_only_the_unit_event_and_undoes() {
+    let action = GameAction::MotorPool {
+        hq_id: H,
+        unit_id: U,
+    };
+    let mut session = battle(&action, false, 3, |data| {
+        data.terms
+            .get_mut(&(H, ActionKind::MotorPool))
+            .unwrap()
+            .cost = 0;
+    });
+    let before = session.state_for_tests().clone();
+    let t = submit(&mut session, action).unwrap();
+    assert_eq!(t.events(), &[DomainEvent::UnitMotorPoolChanged { unit: U }]);
+    let mut after = session.state_for_tests().clone();
+    assert_eq!(after.hqs[&H].command_points, 3);
+    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn branch_and_command_points_precede_defense_terrain_checks() {
+    let action = GameAction::ElasticDefense {
+        hq_id: H,
+        unit_id: U,
+    };
+    for (level, cost, rejection) in [
+        (0, 4, RuleRejection::HqActionUnavailable),
+        (1, 4, RuleRejection::InsufficientResources),
+        (1, 2, RuleRejection::UnitIneligible),
+    ] {
+        let mut session = battle(&action, false, 3, |data| {
+            let terms = data
+                .terms
+                .get_mut(&(H, ActionKind::ElasticDefense))
+                .unwrap();
+            terms.level = level;
+            terms.cost = cost;
+            data.elastic_terrain.clear();
+        });
+        let before = session.state_for_tests().clone();
+        assert_eq!(submit(&mut session, action.clone()), Err(rejection.into()));
+        assert_eq!(session.state_for_tests(), &before);
+    }
+}
+
+#[test]
+fn deployment_hq_move_preserves_branch_levels() {
+    let action = GameAction::HqMove { hq_id: H, uv: B };
+    let session = battle(&action, true, 3, |input| {
+        input.mobility.insert(
+            H,
+            HqMobility {
+                destinations: [B].into(),
+                suppressed_levels: [(ActionKind::MotorPool, 0)].into(),
+                ..Default::default()
+            },
+        );
+    })
+    .with_initial_stragglers([])
+    .unwrap();
+    success(session, action, |state| {
+        let orders = &state.battle_resources.orders;
+        let inputs = orders.inputs.as_ref().unwrap();
+        assert_eq!(inputs.terms[&(H, ActionKind::MotorPool)].level, 1);
+        assert!(!orders.recovery_levels.contains_key(&H));
+        assert!(inputs.mobility[&H].moved);
+        assert_eq!(state.hqs[&H].at, Some(B));
+        assert_eq!(state.hqs[&H].command_points, 0);
     });
 }

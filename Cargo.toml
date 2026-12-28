@@ -13,6 +13,7 @@ version = "0.2.0"
 license = "MIT OR Apache-2.0"  # Scaffold's own code only; verify original game/assets separately
 
 [workspace.dependencies]
+mimalloc = "=0.1.48"
 thiserror = "2"
 rayon = "1.12"
 # Persistence is an embedded, single-machine backend: no ORM or runtime reflection.

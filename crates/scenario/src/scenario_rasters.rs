@@ -410,20 +410,70 @@ impl ScenarioRasters {
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "requires converted tutorial_93 Parquet assets"]
+    #[ignore = "requires installed Ardennes campaign and converted Parquet maps"]
+    fn installed_ardennes_preserves_boundary_edges() {
+        use uoc_spatial::legacy_grid::LegacyUv;
+        let source = PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").unwrap());
+        let parquet = PathBuf::from(std::env::var_os("UOC_PARQUET_ROOT").unwrap());
+        let table = crate::terrain_supply::TerrainSupplyTable::load(
+            &source.join("_packages/base/config/terrain"),
+        )
+        .unwrap();
+        for name in ["unternnordwind", "losheim_gap", "bastogne"] {
+            let path =
+                Path::new("_packages/dlc10/data/campaigns/ardennes.usc/scenarios").join(name);
+            let layers = ScenarioRasters::load(
+                &source,
+                &parquet,
+                &path,
+                &BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]),
+                1_000_000,
+            )
+            .unwrap();
+            let objects = layers.load_initial_objects(&table).unwrap();
+            let map = layers.battle_map(&table, &objects).unwrap();
+            let grid = layers.terrain.grid();
+            let (width, height) = grid.shape();
+            assert_eq!(
+                map.edges().len(),
+                width * (height - 1) + (width - 1) * (2 * height - 1)
+            );
+            for v in 1..height {
+                let a = grid.id(LegacyUv { u: 0, v: v - 1 }).unwrap();
+                let b = grid.id(LegacyUv { u: 0, v }).unwrap();
+                assert!(!layers.control.playable_hexes.contains(&a));
+                assert!(!layers.control.playable_hexes.contains(&b));
+                let edge = uoc_domain::HexEdge::new(a, b).unwrap();
+                assert_eq!(
+                    map.edges()[&edge].vectors,
+                    Some(layers.vectors.edge(b, a).unwrap())
+                );
+                assert_eq!(
+                    map.edges()[&edge].beach,
+                    layers.vectors.beach_between(b, a).unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires tutorial_93, Louisiana NPZ archives and converted Parquet assets"]
     fn installed_bridge_override_marks_matching_map_bridge_destroyed() {
         let source =
             PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").expect("set UOC_SOURCE_ROOT"));
         let parquet =
             PathBuf::from(std::env::var_os("UOC_PARQUET_ROOT").expect("set UOC_PARQUET_ROOT"));
-        let layers = ScenarioRasters::load(
-            &source,
-            &parquet,
-            Path::new("_packages/base/data/campaigns/tutorial.usc/scenarios/tutorial_93"),
-            &BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]),
-            1_000_000,
-        )
-        .unwrap();
+        let load = || {
+            ScenarioRasters::load(
+                &source,
+                &parquet,
+                Path::new("_packages/base/data/campaigns/tutorial.usc/scenarios/tutorial_93"),
+                &BTreeMap::from([("allies", FactionId(1)), ("axis", FactionId(2))]),
+                1_000_000,
+            )
+            .unwrap()
+        };
+        let layers = load();
         let table = crate::terrain_supply::TerrainSupplyTable::load(
             &source.join("_packages/base/config/terrain"),
         )
@@ -432,10 +482,51 @@ mod tests {
         assert!(!objects.permanent_bridges.is_empty());
         assert_eq!(objects.destroyed_bridges.len(), 1);
         let map = layers.battle_map(&table, &objects).unwrap();
-        for edge in &objects.destroyed_bridges {
+        let repeated = load();
+        let repeated_objects = repeated.load_initial_objects(&table).unwrap();
+        assert_eq!(objects, repeated_objects);
+        assert_eq!(map, repeated.battle_map(&table, &repeated_objects).unwrap());
+
+        // Compare the imported Parquet layers with the original map archives.
+        let open =
+            |name: &str| std::fs::File::open(layers.map_root.join("game_data").join(name)).unwrap();
+        let terrain = LegacyTerrainGrid::read_npz(open("terrain.npz"), 1_000_000).unwrap();
+        let grid = terrain.grid();
+        // tutorial_93/bridges.yml declares this one damaged permanent side.
+        let side = uoc_spatial::legacy_grid::LegacyUvt { u: 54, v: 47, t: 0 };
+        let damaged = grid.edge_from_uvt(side).unwrap();
+        assert_eq!(grid.edge_uvt(damaged.low, damaged.high).unwrap(), side);
+        assert!(objects.destroyed_bridges.contains(&damaged));
+        assert_eq!(grid, layers.terrain.grid());
+        let vectors = LegacyVectorGrid::read_npz(
+            grid,
+            open("rivers.npz"),
+            open("roads.npz"),
+            open("rail.npz"),
+        )
+        .unwrap();
+        let topology = map.to_topology().unwrap();
+        assert_eq!(topology, grid.topology().unwrap());
+        assert_eq!(topology.arc_count(), 2 * map.edges().len());
+        for (&id, cell) in map.cells() {
+            let uv = grid.uv(id).unwrap();
+            assert_eq!(grid.id(uv).unwrap(), id);
+            assert_eq!(map.id_at(cell.coord), Some(id));
+            assert_eq!(map.coord_of(id), Some(cell.coord));
+            assert_eq!(usize::try_from(cell.coord.u).unwrap(), uv.u);
+            assert_eq!(usize::try_from(cell.coord.v).unwrap(), uv.v);
+            let code = terrain.resolved_code_at(id).unwrap();
+            assert_eq!(cell.terrain_tag, format!("legacy:{code}"));
+            assert_eq!(cell.land_sea, table.land_sea(code));
+        }
+        for edge in &objects.permanent_bridges {
             assert_eq!(map.edges()[edge].bridge_kind.as_deref(), Some("permanent"));
         }
         for (edge, features) in map.edges() {
+            assert_eq!(
+                features.vectors,
+                Some(vectors.edge(edge.low, edge.high).unwrap())
+            );
             assert_eq!(
                 features.vectors,
                 Some(layers.vectors.edge(edge.high, edge.low).unwrap())

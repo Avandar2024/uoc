@@ -44,11 +44,22 @@ flowchart TB
 - `uoc-planning`: uses sanitized observations and pure domain/numerical types; cannot import simulation.
 - `uoc-presentation`: depends only on `domain`, `observation`, Bevy; no simulation Resource.
 - `uoc-runtime`: joins trusted simulation with untrusted input and filtered output; keeps `Authority` private.
-- `uoc-persistence`: trusted privileged snapshot layer, explicitly allowed to depend on simulation; codec still TODO.
+- `uoc-persistence` handles trusted journals and local replay. General sealed checkpoint export and restore remain unavailable.
 
 ### Current deliberate limitations
 
-`SimulationSession::from_scenario` now validates a `ScenarioDefinition` and builds the scheduler state (`turn=1`, `phase=0`, ordinal 1 after the initial `start_turn`/`deployment_start` record) plus units, ownership and the explicit fog mask. It does **not** run the side effects of `StartTurn`/`StartDeployment` (weather, supply, HQ, objectives, fog refresh), because those subsystems are unported. `EndTurn` and `DeploymentEnd` are ported as source-faithful scheduler transitions; `StartTurn` remains blocked on those side effects. `observe` projects the current mask using the source `VisibilityFaction` rules and fails closed (no hexes) when a faction has no explicit mask; fog *propagation* is still unimplemented. Input commands for unported actions fail. The Bevy app is a graphical shell, not yet a playable game.
+`SimulationSession::from_scenario` validates the definition and builds the
+initial scheduler, units, ownership and explicit fog. Its bootstrap record
+consumes ordinal zero. Executing a later `StartTurn` requires the opt-in battle
+model and its map and order inputs. The incoming seat can request the ordinary
+turn start. The privileged complete option is denied. The separate
+`deployment_start` handler remains a stub.
+
+Movement, combat and turn processing can update visibility. Observation reads
+the current faction mask and fails closed if it is missing. See the
+[action status](LEGACY_FEATURE_MATRIX.md#current-implementation-status) for
+remaining gaps and the [simulation rules](SIMULATION_RULES.md) for the
+implemented truck overlay and HQ effects inside preparation.
 
 Source grounding remains in `SOURCE_EVIDENCE.md`, `LEGACY_FEATURE_MATRIX.md` and `RULE_QUESTIONS.md`. Data fields and action names are provisional when the decompilation had failure markers.
 

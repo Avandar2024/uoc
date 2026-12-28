@@ -1,9 +1,11 @@
 //! Session owns the sole authoritative state. No `read(&GameState)` public escape hatch.
-mod legacy_losses;
 mod battle;
+mod campaign_exit;
+mod legacy_losses;
 use crate::observation::observe;
 use crate::rules::{LegacyRulesUnderReconstruction, execute_with};
 use crate::{GameState, ObservationError, SimulationError, Transition};
+pub use campaign_exit::{CampaignExit, CampaignSource};
 pub use legacy_losses::SpecialistIndex;
 use uoc_domain::{ActionActor, ActionIntent, FactionId, GameAction};
 use uoc_observation::PlayerObservation;
@@ -48,6 +50,7 @@ impl IssuedCommand {
 
 pub struct SimulationSession {
     state: GameState,
+    source: CampaignSource,
 }
 
 /// A borrowed, scoped authority capability. It cannot outlive the mutable session loan.
@@ -84,9 +87,16 @@ impl SimulationSession {
     pub fn from_scenario(
         scenario: &uoc_scenario::ScenarioDefinition,
     ) -> Result<Self, SimulationError> {
-        Ok(Self {
-            state: crate::bootstrap::state_from_scenario(scenario)?,
-        })
+        Ok(Self::from_state(crate::bootstrap::state_from_scenario(
+            scenario,
+        )?))
+    }
+
+    fn from_state(state: GameState) -> Self {
+        Self {
+            state,
+            source: CampaignSource::new(),
+        }
     }
     /// Initialize a fresh battle with a caller-resolved campaign deck and prestige.
     /// No mutable handle to that deck is retained outside the session.
@@ -226,6 +236,7 @@ impl SimulationSession {
 
     /// Install decoded battle-start weather and unit supply counters. Omitted
     /// weather stays unknown; omitted units retain their scenario defaults.
+    /// Initial deployment keeps AP and MP at zero for both factions.
     pub fn with_supply_conditions(
         mut self,
         weather: crate::WeatherState,
@@ -241,6 +252,7 @@ impl SimulationSession {
                 "invalid initial weather".into(),
             ));
         }
+        let deploying = self.state.turn().phase_kind == uoc_domain::PhaseKind::Deployment;
         for (id, row) in units {
             let u = self
                 .state
@@ -253,8 +265,13 @@ impl SimulationSession {
                 ));
             }
             u.supply_level = i32::from(row.level);
-            u.action_points = row.ap;
-            u.move_points = row.mp;
+            // A late supply attachment must respect the initial deployment reset.
+            if deploying {
+                u.enter_deployment();
+            } else {
+                u.action_points = row.ap;
+                u.move_points = row.mp;
+            }
             u.experience = i32::from(row.xp);
         }
         self.state.weather = weather;
@@ -363,7 +380,7 @@ impl SimulationSession {
         }
         let mut state = crate::bootstrap::state_from_scenario(scenario)?;
         crate::bootstrap::initialize_hub_network(&mut state, layers, table, config, hqs)?;
-        Ok(Self { state })
+        Ok(Self::from_state(state))
     }
     #[cfg(test)]
     pub(crate) fn state_for_tests(&self) -> &GameState {
@@ -410,6 +427,44 @@ mod tests {
     use std::sync::Arc;
     use uoc_domain::{HexId, PhaseKind};
     use uoc_spatial::HexMap;
+    #[test]
+    fn deployment_bootstrap_cannot_be_reissued_or_taken_over() {
+        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+        let first = scenario.turn_sequence[0];
+        let second = scenario.turn_sequence[1];
+        scenario.deployment_enabled.insert(first, true);
+        scenario.deployment_enabled.insert(second, true);
+        let mut session = SimulationSession::from_scenario(&scenario).unwrap();
+        let initial = session.state.clone();
+        let start = ActionIntent::new(0, GameAction::DeploymentStart);
+        assert_eq!(
+            session.player_seat(second).submit(start.clone()),
+            Err(SimulationError::PermissionDenied)
+        );
+        assert_eq!(
+            session.player_seat(first).submit(start),
+            Err(SimulationError::NotImplemented("deployment_start"))
+        );
+        assert_eq!(session.state, initial);
+        let end = |revision| ActionIntent::new(revision, GameAction::DeploymentEnd);
+        let t = session.player_seat(first).submit(end(0)).unwrap();
+        let incoming = session.state.clone();
+        assert_eq!(
+            session.player_seat(first).submit(end(1)),
+            Err(SimulationError::PermissionDenied)
+        );
+        assert_eq!(
+            session.player_seat(second).submit(end(0)),
+            Err(SimulationError::StaleCommand {
+                expected: 0,
+                actual: 1
+            })
+        );
+        assert_eq!(session.state, incoming);
+        crate::transition::undo_delta(&mut session.state, t.delta()).unwrap();
+        assert_eq!(session.state, initial);
+    }
+
     #[test]
     fn initial_stragglers_require_one_valid_aggregate_per_hex() {
         let fresh =
@@ -465,7 +520,7 @@ mod tests {
                 action_ordinal: 0,
             },
         );
-        let mut session = SimulationSession { state };
+        let mut session = SimulationSession::from_state(state);
         let result = session.player_seat(FactionId(2)).submit(ActionIntent::new(
             0,
             GameAction::Move {
@@ -488,7 +543,7 @@ mod tests {
                 action_ordinal: 0,
             },
         );
-        let session = SimulationSession { state };
+        let session = SimulationSession::from_state(state);
         let view = session.observe(FactionId(1)).expect("own faction is known");
         assert!(view.visible_hexes().is_empty());
         assert!(view.own_units().is_empty());
@@ -635,10 +690,14 @@ impl SimulationSession {
         }
         for obj in objectives {
             let valid_target = match obj.at {
-                Some(h) => s.playable_hexes.contains(&h)
-                    && !s.battle_resources.kill_targets.contains_key(&obj.id),
-                None => s.battle_resources.kill_targets.contains_key(&obj.id)
-                    && obj.controlling_faction.is_none(),
+                Some(h) => {
+                    s.playable_hexes.contains(&h)
+                        && !s.battle_resources.kill_targets.contains_key(&obj.id)
+                }
+                None => {
+                    s.battle_resources.kill_targets.contains_key(&obj.id)
+                        && obj.controlling_faction.is_none()
+                }
             };
             if !valid_target
                 || [obj.controlling_faction, obj.player_faction]
@@ -680,9 +739,7 @@ impl SimulationSession {
             return Err(crate::RuleRejection::UnitIneligible.into());
         }
         let actor = self.state.turn().active_faction;
-        let mut copy = Self {
-            state: self.state.clone(),
-        };
+        let mut copy = Self::from_state(self.state.clone());
         copy.player_seat(actor).submit(intent)?;
         copy.observe(actor)
             .map_err(|_| SimulationError::InvalidPatch("combat projection failed"))

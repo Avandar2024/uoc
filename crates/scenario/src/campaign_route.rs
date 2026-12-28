@@ -1,10 +1,12 @@
 //! Input only. A local host explicitly selects segments in play order.
+mod upgrades;
 use crate::{ScenarioImportError as Error, ScenarioResult};
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     path::{Component, Path},
 };
+pub use upgrades::SegmentUnits;
 
 #[derive(Deserialize)]
 struct Main {
@@ -19,6 +21,7 @@ struct Segment {
 }
 
 pub struct CampaignRoute {
+    pub segment_units: std::collections::BTreeMap<usize, SegmentUnits>,
     pub starting_prestige: Option<u32>,
     pub persistent_hqs: BTreeSet<uoc_domain::HqId>,
     /// Zero-based situation indices starting a subsequent selected segment.
@@ -69,6 +72,7 @@ impl CampaignRoute {
                 return Err(invalid());
             }
         }
+        let mut segment_units = std::collections::BTreeMap::new();
         let mut segment_starts = BTreeSet::new();
         let mut situations = Vec::new();
         let mut seen = BTreeSet::new();
@@ -90,6 +94,10 @@ impl CampaignRoute {
             if !situations.is_empty() {
                 segment_starts.insert(situations.len());
             }
+            segment_units.insert(
+                situations.len(),
+                SegmentUnits::load(&source, directory, front, segment)?,
+            );
             for group in data.situations {
                 if group.is_empty()
                     || group
@@ -105,6 +113,7 @@ impl CampaignRoute {
             return Err(invalid());
         }
         Ok(Self {
+            segment_units,
             starting_prestige: main.prestige,
             persistent_hqs,
             segment_starts,

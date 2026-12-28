@@ -1,93 +1,83 @@
 //! Unit effects only: neither targeting nor paying for delivery belongs here.
+pub(super) use super::recovery::EffectError;
+use super::recovery::emergency_plan;
 use crate::state::UnitState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SupplyLevel {
+    Empty,
+    Low,
+    Partial,
+    Full,
+}
+
+impl SupplyLevel {
+    fn checked(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Empty),
+            1 => Some(Self::Low),
+            2 => Some(Self::Partial),
+            3 => Some(Self::Full),
+            _ => None,
+        }
+    }
+}
+
+impl UnitState {
+    pub(super) fn fully_supplied(&self) -> bool {
+        SupplyLevel::checked(self.supply_level) == Some(SupplyLevel::Full)
+    }
+
+    pub(super) fn has_surviving_steps(&self) -> bool {
+        i64::from(self.active_steps) + i64::from(self.suppressed_steps) != 0
+    }
+
+    pub(super) fn has_active_steps(&self) -> bool {
+        self.active_steps > 0
+    }
+}
 
 pub(super) enum SupplySource {
     Hq,
     Air,
 }
-pub(super) enum EffectError {
-    MissingInputs,
-    Invariant(&'static str),
-}
-
-/// Resolve recovery only when every possible terrain penalty gives the same result.
-/// Ordered losses and tow eligibility are still needed for inactive specialists.
-fn recovery_count(
-    unit: &UnitState,
-    eligible: usize,
-    relief: Option<uoc_scenario::terrain_supply::TerrainRelief>,
-) -> Result<usize, EffectError> {
-    use uoc_scenario::{RecoveryMovement, terrain_supply::TerrainRelief};
-    if eligible == 0 {
-        return Ok(0);
-    }
-    let base = match unit.experience {
-        0..=99 => 1,
-        100..=199 => 2,
-        200..=399 => 3,
-        _ => return Err(EffectError::MissingInputs),
-    };
-    let penalty = match (relief, unit.recovery_movement.as_ref()) {
-        (Some(TerrainRelief::Other | TerrainRelief::Alpine), _)
-        | (_, Some(RecoveryMovement::Mountain)) => Some(0),
-        (Some(TerrainRelief::Mountain), Some(RecoveryMovement::Other)) => Some(1),
-        _ => None,
-    };
-    // unit.pyc::_fully_supply_unit, offsets 610–636: stop on equality
-    // *after* decrement. Starting at zero therefore exhausts the queue.
-    let recover = |budget| super::recovery::count(budget, eligible);
-    match penalty {
-        Some(p) => Ok(recover(base - p)),
-        None if recover(base) == recover(base - 1) => Ok(recover(base)),
-        None => Err(EffectError::MissingInputs),
-    }
-}
-
 pub(super) fn emergency_resupply(
     unit: &UnitState,
     source: SupplySource,
     relief: Option<uoc_scenario::terrain_supply::TerrainRelief>,
 ) -> Result<UnitState, EffectError> {
-    if unit.at.is_none() || !(0..=2).contains(&unit.supply_level) {
+    let level = SupplyLevel::checked(unit.supply_level).ok_or(EffectError::MissingInputs)?;
+    if unit.at.is_none() || level == SupplyLevel::Full {
         return Err(EffectError::MissingInputs);
     }
-    use crate::state::RecoveryLoss;
-    let steps = usize::try_from(unit.suppressed_steps)
-        .map_err(|_| EffectError::Invariant("negative suppressed steps"))?;
+    let plan = emergency_plan(
+        unit.suppressed_steps,
+        &unit.specialists,
+        unit.recovery_queue.as_ref(),
+        unit.experience,
+        unit.recovery_movement.as_ref(),
+        relief,
+    )?;
     let mut next = unit.clone();
-    let recovered = if let Some(queue) = &unit.recovery_queue {
-        if !queue.matches(steps, &unit.specialists) {
-            return Err(EffectError::Invariant("invalid recovery queue"));
-        }
-        let eligible = super::recovery::eligible(&queue.inactive, &queue.tow_blocked);
-        let n = recovery_count(unit, eligible.clone().count(), relief)?;
-        let mut ordinary = 0;
-        for loss in eligible.take(n) {
-            match loss {
-                RecoveryLoss::Step => ordinary += 1,
-                RecoveryLoss::Specialist(i) => next.specialists[i].active = true,
-            }
-        }
-        rebuild_losses(&mut next, steps - ordinary, queue.tow_blocked.clone());
-        ordinary
-    } else {
-        if unit.specialists.iter().any(|s| !s.active) {
-            return Err(EffectError::MissingInputs);
-        }
-        recovery_count(unit, steps, relief)?
-    } as i32;
+    for slot in plan.specialists {
+        next.specialists[slot].active = true;
+    }
     next.active_steps = unit
         .active_steps
-        .checked_add(recovered)
+        .checked_add(plan.steps)
         .ok_or(EffectError::Invariant("emergency recovery overflow"))?;
-    next.suppressed_steps -= recovered;
-    if unit.supply_level == 0 {
+    next.suppressed_steps -= plan.steps;
+    if let Some(queue) = &unit.recovery_queue {
+        let remaining = next.suppressed_steps as usize;
+        rebuild_losses(&mut next, remaining, queue.tow_blocked.clone());
+    }
+    if level == SupplyLevel::Empty {
         next.move_points = unit
             .move_points
             .checked_add(1)
             .ok_or(EffectError::Invariant("emergency movement overflow"))?;
     }
-    if unit.supply_level <= 1 {
+    if matches!(level, SupplyLevel::Empty | SupplyLevel::Low) {
         next.action_points = 3;
     }
     next.supply_level = 3;
@@ -118,4 +108,45 @@ pub(super) fn rebuild_losses(
             .collect(),
         tow_blocked,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supply_and_step_boundaries_do_not_clamp_or_overflow() {
+        let session =
+            crate::SimulationSession::from_scenario(&uoc_scenario::fixtures::synthetic_duel())
+                .unwrap();
+        let mut u = session
+            .state_for_tests()
+            .units()
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        for raw in [i32::MIN, -1, 0, 1, 2, 3, 4, i32::MAX] {
+            u.supply_level = raw;
+            assert_eq!(u.fully_supplied(), raw == 3);
+            assert_eq!(SupplyLevel::checked(raw).is_some(), (0..=3).contains(&raw));
+            if !(0..=2).contains(&raw) {
+                assert!(matches!(
+                    emergency_resupply(&u, SupplySource::Air, None),
+                    Err(EffectError::MissingInputs)
+                ));
+            }
+        }
+        for (active, suppressed, living, ready) in [
+            (0, 0, false, false),
+            (0, 2, true, false),
+            (1, 0, true, true),
+            (i32::MAX, i32::MAX, true, true),
+        ] {
+            u.active_steps = active;
+            u.suppressed_steps = suppressed;
+            assert_eq!(u.has_surviving_steps(), living);
+            assert_eq!(u.has_active_steps(), ready);
+        }
+    }
 }

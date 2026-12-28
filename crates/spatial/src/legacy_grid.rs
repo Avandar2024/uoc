@@ -64,8 +64,7 @@ impl LegacyMapGeometry {
         let (u, v, side) = self.geometry.cell_and_side(point)?;
         let from = self.grid.id(LegacyUv { u, v })?;
         let to = self.grid.neighbors(from)?[side].ok_or(LegacyGridError::EdgeOutsideRaster)?;
-        // Reject boundary aliases rather than silently wrapping negative UVT indices.
-        self.grid.edge_uvt(from, to)?;
+        // Both endpoints are legal. Raster storage is resolved separately.
         HexEdge::new(from, to).ok_or(LegacyGridError::NonAdjacent)
     }
 }
@@ -202,7 +201,7 @@ impl LegacyVectorGrid {
 
     /// None means a beach layer was not provided.
     pub fn beach_between(&self, from: HexId, to: HexId) -> Result<Option<bool>, LegacyGridError> {
-        self.beach_at(self.grid.edge_uvt(from, to)?)
+        self.beach_at(self.grid.sample_uvt(from, to)?)
     }
 
     fn beach_at(&self, LegacyUvt { u, v, t }: LegacyUvt) -> Result<Option<bool>, LegacyGridError> {
@@ -213,13 +212,13 @@ impl LegacyVectorGrid {
     }
 
     pub fn edge(&self, from: HexId, to: HexId) -> Result<LegacyEdgeSamples, LegacyGridError> {
-        self.samples_at(self.grid.edge_uvt(from, to)?)
+        self.samples_at(self.grid.sample_uvt(from, to)?)
     }
 
     /// Resolve the stored side once for all static raster layers. Bridge
     /// declarations come from the scenario's map objects, not these rasters.
     pub fn edge_features(&self, edge: HexEdge) -> Result<crate::EdgeFeatures, LegacyGridError> {
-        let side = self.grid.edge_uvt(edge.low, edge.high)?;
+        let side = self.grid.sample_uvt(edge.low, edge.high)?;
         Ok(crate::EdgeFeatures {
             vectors: Some(self.samples_at(side)?),
             beach: self.beach_at(side)?,
@@ -314,6 +313,28 @@ impl LegacyGrid {
     pub fn neighbors(self, id: HexId) -> Result<[Option<HexId>; 6], LegacyGridError> {
         let uv = self.uv(id)?;
         Ok(neighbor::all_ids(uv.u, uv.v, self.width, self.height).map(|id| id.map(HexId)))
+    }
+
+    /// Only vector array reads use NumPy indexing. The first column's vertical
+    /// edges have source key (-1, min_v, 0), so item() reads the last column.
+    /// This storage address is never an endpoint or a bridge/action UVT.
+    /// See hexmap.py:108-123 and vector_map_base.py:459-460,497-502.
+    fn sample_uvt(self, from: HexId, to: HexId) -> Result<LegacyUvt, LegacyGridError> {
+        match self.edge_uvt(from, to) {
+            Err(LegacyGridError::EdgeOutsideRaster) => {
+                let a = self.uv(from)?;
+                let b = self.uv(to)?;
+                if a.u != 0 || b.u != 0 || a.v.abs_diff(b.v) != 1 {
+                    return Err(LegacyGridError::EdgeOutsideRaster);
+                }
+                Ok(LegacyUvt {
+                    u: self.width - 1,
+                    v: a.v.min(b.v),
+                    t: 0,
+                })
+            }
+            other => other,
+        }
     }
 
     /// Map adjacent cells to the shared hexside index. Source jump tables:
@@ -460,6 +481,26 @@ mod tests {
         let rails = std::fs::File::open(dir.join("rail.npz")).unwrap();
         let grid = LegacyGrid::new(508, 373, 1_000_000).unwrap();
         let vectors = LegacyVectorGrid::read_npz(grid, rivers, roads, rails).unwrap();
+        for v in 0..grid.height - 1 {
+            let a = grid.id(LegacyUv { u: 0, v }).unwrap();
+            let b = grid.id(LegacyUv { u: 0, v: v + 1 }).unwrap();
+            let expected = vectors
+                .samples_at(LegacyUvt {
+                    u: grid.width - 1,
+                    v,
+                    t: 0,
+                })
+                .unwrap();
+            assert_eq!(vectors.edge(a, b).unwrap(), expected);
+            assert_eq!(vectors.edge(b, a).unwrap(), expected);
+            assert_eq!(
+                vectors
+                    .edge_features(HexEdge::new(a, b).unwrap())
+                    .unwrap()
+                    .vectors,
+                Some(expected)
+            );
+        }
         let a = grid.id(LegacyUv { u: 100, v: 100 }).unwrap();
         for b in grid.neighbors(a).unwrap().into_iter().flatten() {
             assert_eq!(vectors.edge(a, b).unwrap(), vectors.edge(b, a).unwrap());
@@ -477,6 +518,67 @@ mod tests {
             ),
             Err(LegacyGridError::RasterShapeMismatch)
         ));
+    }
+
+    #[test]
+    fn boundary_geometry_keeps_real_endpoints_and_rejects_off_map_sides() {
+        let grid = LegacyGrid::new(4, 4, 16).unwrap();
+        let geometry = LegacyMapGeometry::new(grid, 1.0).unwrap();
+        let top = grid.id(LegacyUv { u: 0, v: 0 }).unwrap();
+        let below = grid.id(LegacyUv { u: 0, v: 1 }).unwrap();
+        let edge = HexEdge::new(top, below).unwrap();
+        assert_eq!(geometry.edge([0.5, 0.4]).unwrap(), edge);
+        assert_eq!(geometry.edge([0.5, 3f64.sqrt() - 0.4]).unwrap(), edge);
+        assert!(matches!(
+            geometry.edge([0.1, 0.2]),
+            Err(LegacyGridError::EdgeOutsideRaster)
+        ));
+    }
+
+    #[test]
+    fn raster_addresses_cover_all_and_only_adjacent_pairs_without_aliasing() {
+        for width in 1..=6 {
+            for height in 1..=6 {
+                let grid = LegacyGrid::new(width, height, 36).unwrap();
+                let mut seen = std::collections::BTreeSet::new();
+                for i in 0..width * height {
+                    let from = HexId(i as u32);
+                    let neighbors = grid.neighbors(from).unwrap();
+                    for j in i..width * height {
+                        let to = HexId(j as u32);
+                        let sample = grid.sample_uvt(from, to);
+                        if !neighbors.contains(&Some(to)) {
+                            assert!(sample.is_err());
+                            continue;
+                        }
+                        let side = sample.unwrap();
+                        assert_eq!(grid.sample_uvt(to, from).unwrap(), side);
+                        assert!(seen.insert((side.u, side.v, side.t)));
+                        if grid.uv(to).unwrap().u == 0 {
+                            assert_eq!(
+                                side,
+                                LegacyUvt {
+                                    u: width - 1,
+                                    v: i,
+                                    t: 0
+                                }
+                            );
+                            assert!(grid.edge_from_uvt(side).is_err());
+                        } else {
+                            assert_eq!(grid.edge_uvt(from, to).unwrap(), side);
+                            assert_eq!(
+                                grid.edge_from_uvt(side).unwrap(),
+                                HexEdge::new(from, to).unwrap()
+                            );
+                        }
+                    }
+                }
+                assert!(
+                    grid.sample_uvt(HexId(0), HexId((width * height) as u32))
+                        .is_err()
+                );
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,9 @@ fn usage() {
              --profiles prints compile-time AI compute ceilings, NOT measured difficulty"
     );
 }
+#[global_allocator]
+static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let first = args.next();

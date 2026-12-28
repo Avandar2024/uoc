@@ -117,6 +117,23 @@ fn hq_emergency_spends_cp_only_after_resolving_target_and_undoes_both() {
         Err(RuleRejection::UnitIneligible.into())
     );
     s.units.get_mut(&id).unwrap().hq = Some(h);
+    for (level, expected) in [
+        (
+            -1,
+            SimulationError::NotImplemented("action_supply_emergency"),
+        ),
+        (3, RuleRejection::UnitIneligible.into()),
+        (
+            4,
+            SimulationError::NotImplemented("action_supply_emergency"),
+        ),
+    ] {
+        let mut invalid = s.clone();
+        invalid.units.get_mut(&id).unwrap().supply_level = level;
+        let before = invalid.clone();
+        assert_eq!(submit(&mut invalid, action.clone()), Err(expected));
+        assert_eq!(invalid, before);
+    }
     let before = s.clone();
     let t = submit(&mut s, action.clone()).unwrap();
     assert_eq!(s.hqs[&h].command_points, 1);

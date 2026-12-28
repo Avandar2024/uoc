@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! The ONLY authoritative mutable state crate. There is no public state-mutation API.
+mod balance;
 mod bootstrap;
 mod checkpoint;
 mod local_battle;
@@ -13,20 +14,22 @@ mod supply_search;
 mod transition;
 pub use error::{ObservationError, RuleRejection, SimulationError, SimulationResult, ViewResult};
 pub use state::{
-    Arrival, AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard,
-    BattleGoal, GoalStatus, BattleOutcome, BattleResources, CardUnitRecord, CombatMap, ConferenceInventory,
-    DeterministicRandomState, EmergencyHqInputs, FactionState, GameState, HqActionTerms,
-    HqMobility, HqState, ObjectiveState, OrderInputs, PendingCardBudget, PendingCardInput,
-    PrepositionedAssetState, RecoveryLoss, RecoveryQueue, SabotageTargets, SpecialistState,
-    StoreCatalog, StoreItem, StoreOffer, StoreUnitTerms, StragglersState, SupplyHubState,
-    SupplySourceState, TheaterAssetState, TurnState, UnitState, UpgradeOffer, WeatherKind,
-    WeatherState,
+    Arrival, AssetCardReward, BattleCardBudget, BattleConferenceStores, BattleDeckCard, BattleGoal,
+    BattleOutcome, BattleResources, CardUnitRecord, CombatMap, ConferenceInventory,
+    DeterministicRandomState, EmergencyHqInputs, FactionState, GameState, GoalStatus,
+    HqActionTerms, HqMobility, HqState, ObjectiveState, OrderInputs, PendingCardBudget,
+    PendingCardInput, PrepositionedAssetState, RecoveryLoss, RecoveryQueue, SabotageTargets,
+    SpecialistState, StoreCatalog, StoreItem, StoreOffer, StoreUnitTerms, StragglersState,
+    SupplyHubState, SupplySourceState, TheaterAssetState, TurnState, UnitState, UpgradeOffer,
+    WeatherKind, WeatherState,
 };
 pub use transition::{StateDelta, Transition};
 
+pub use balance::balance_identity;
 pub use checkpoint::{CommittedCheckpoint, ReplayOrigin};
 pub use session::{
-    InitialSupplyCondition, IssuedCommand, PlayerSeat, SimulationSession, SpecialistIndex,
+    CampaignExit, CampaignSource, InitialSupplyCondition, IssuedCommand, PlayerSeat,
+    SimulationSession, SpecialistIndex,
 };
 
 #[cfg(test)]

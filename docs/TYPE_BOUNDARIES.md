@@ -18,7 +18,9 @@ flowchart LR
     P -.-> H
 ```
 
-Dotted planner→runtime is an intended *integration contract*, not a crate dependency: its `Plan` consists of untrusted `GameAction`s. AI should run behind a runtime-owned adapter, which will bind identity and commit requests one by one. The AI-to-runtime adapter is TODO; do not inject an AI Resource with access to GameState.
+The dotted planner → runtime edge describes the opt-in `ai-support` protocol
+adapter. It accepts untrusted actions. Runtime binds identity and retains
+authority. Planning has no dependency on Simulation.
 
 ## Five authority levels (not interchangeable)
 
@@ -65,13 +67,15 @@ The only executable chain is:
 
 `ActionIntent → [PlayerSeat] → IssuedCommand → [authorize] → Validated → [prepare] → Prepared → [commit] → Transition`
 
-`Validated` and `Prepared` have private fields and are in a private `rules` module. Only `commit` can call `apply_delta` and materialize a committed `Transition`. The module and `apply_delta` are private to the simulation crate. Gameplay eligibility and fog rules remain unimplemented, so the current implementation fails closed with `NotImplemented` instead of inventing behavior.
+`Validated` and `Prepared` have private fields and are in a private `rules` module. Only `commit` can call `apply_delta` and materialize a committed `Transition`. The module and `apply_delta` are private to the simulation crate. Handlers check eligibility and prepare effects. Unported handlers return
+their named `NotImplemented` error. Missing inputs and rule rejections remain
+distinct.
 
 ## Bevy systems
 
 - **Untrusted producers:** UI/AI submit `ActionRequest` messages with `ActionIntent`.
 - **Trusted consumer:** `uoc_runtime::commit_intents` calls `SimulationSession::player_seat(local_faction).submit(intent)`.
-- **Filtered projection:** `uoc_runtime::publish_view` calls `session.observe(viewer)`, which projects the current authoritative fog mask using the verified `VisibilityFaction` rules and fails closed when the mask is absent. Fog propagation is not yet implemented.
+- **Filtered projection:** `uoc_runtime::publish_view` calls `session.observe(viewer)`, which projects the current authoritative fog mask using the verified `VisibilityFaction` rules and fails closed when the mask is absent. The opt-in battle model updates masks during movement, combat and turn start.
 - **View:** `uoc_presentation::VisibleFrame` is an owned sanitized snapshot; rendering queries it, never simulation.
 - **Feedback:** `ActionOutcome` exposes only stable rejection codes. It does not expose privileged internal errors or transitions.
 

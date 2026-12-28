@@ -3,7 +3,7 @@
 mod conference;
 pub mod error;
 mod roster;
-pub use conference::{ConferenceInput, Plan};
+pub use conference::{ConferenceDifficulty, ConferenceInput, Plan};
 pub use error::*;
 pub use roster::RosterReport;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,7 +113,7 @@ impl CampaignState {
 }
 
 /// Only the trusted host supplies results from completed battles. The prestige
-/// ledger counts earned objectives, separate from any conference spending.
+/// ledger counts objectives and conference rewards, separate from any conference spending.
 pub fn commit_battle_outcome(
     campaign: &mut CampaignState,
     outcome: &BattleOutcome,

@@ -1004,12 +1004,12 @@ impl BattleEdgePolicy<'_> {
                 reason: "supply edge does not match endpoints",
             });
         }
-        let code = self
-            .terrain
-            .resolved_code_at(to)
-            .map_err(|_| LogisticsError::InvalidNetwork {
-                reason: "terrain coordinate is invalid",
-            })?;
+        let code =
+            self.terrain
+                .resolved_code_at(to)
+                .map_err(|_| LogisticsError::InvalidNetwork {
+                    reason: "terrain coordinate is invalid",
+                })?;
         let properties = self
             .table
             .properties(code)
@@ -1160,12 +1160,12 @@ impl SupplyStepPolicy for TerrainPositionPolicy<'_> {
         to: HexId,
         edge: HexEdge,
     ) -> Result<Option<SupplyStep>, LogisticsError> {
-        let code = self
-            .terrain
-            .resolved_code_at(to)
-            .map_err(|_| LogisticsError::InvalidNetwork {
-                reason: "terrain coordinate is invalid",
-            })?;
+        let code =
+            self.terrain
+                .resolved_code_at(to)
+                .map_err(|_| LogisticsError::InvalidNetwork {
+                    reason: "terrain coordinate is invalid",
+                })?;
         let properties = self
             .table
             .properties(code)
@@ -2060,6 +2060,167 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed St. Vith supply and control layers"]
+    fn installed_st_vith_deployment_handoff_round_trip() {
+        use crate::rules::{LegacyRulesUnderReconstruction, execute_with};
+        use crate::session::IssuedCommand;
+        use crate::state::HqBranchState;
+        use uoc_domain::{ActionActor, GameAction, HqId, NationalityCode, PhaseKind};
+        use uoc_scenario::scenario_rasters::battle::HqBranch::Operations;
+
+        installed_fixture_with(
+            "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
+            true,
+            |scenario, layers, table, config| {
+                let [outgoing, incoming] = layers.turn_sequence;
+                let mut sc = scenario.clone();
+                sc.deployment_enabled.insert(incoming, true);
+                let hub = sc
+                    .initial_supply_hubs
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|h| h.faction == incoming)
+                    .unwrap()
+                    .clone();
+                let id = HqId(77);
+                sc.initial_hqs.push(uoc_scenario::InitialHq {
+                    id,
+                    faction: incoming,
+                    at: Some(hub.at),
+                    supply: 3,
+                    max_cp: 4,
+                    cp: 0,
+                    motor_pool_branch: None,
+                    motor_pool_flag: false,
+                });
+                let mut orders = crate::OrderInputs::default();
+                orders.pools.insert(
+                    id,
+                    [(
+                        1,
+                        vec![crate::StoreOffer {
+                            item: crate::StoreItem::Step,
+                            nationality: NationalityCode("fixture".into()),
+                            quantity: std::num::NonZeroU32::MIN,
+                            price: 0,
+                        }],
+                    )]
+                    .into(),
+                );
+                let weather = crate::WeatherState {
+                    per_hex: sc
+                        .playable_hexes
+                        .iter()
+                        .map(|&at| (at, crate::WeatherKind::Dry))
+                        .collect(),
+                };
+                for deploying in [false, true] {
+                    sc.deployment_enabled.insert(outgoing, deploying);
+                    let session = crate::SimulationSession::from_scenario_with_supply_network(
+                        &sc, layers, table, config,
+                    )
+                    .unwrap()
+                    .with_initial_stragglers([])
+                    .unwrap()
+                    .with_supply_conditions(weather.clone(), Default::default())
+                    .unwrap()
+                    .with_routed_combat(orders.clone(), 42, [])
+                    .unwrap();
+                    let action = if deploying {
+                        GameAction::DeploymentEnd
+                    } else {
+                        GameAction::EndTurn
+                    };
+                    let submit = |state: &mut GameState| {
+                        let cmd = IssuedCommand::for_tests(
+                            0,
+                            ActionActor::Human(outgoing),
+                            action.clone(),
+                        );
+                        execute_with(state, cmd, &LegacyRulesUnderReconstruction)
+                    };
+                    for connected in [true, false] {
+                        let mut state = session.state_for_tests().clone();
+                        if !connected {
+                            state
+                                .supply_sources
+                                .retain(|_, src| src.faction != incoming);
+                        }
+                        state.supply_hubs.get_mut(&hub.id).unwrap().in_supply = Some(!connected);
+                        state
+                            .visibility
+                            .intel_markers
+                            .insert(incoming, [hub.at].into());
+                        state.battle_resources.orders.branches.insert(
+                            id,
+                            [(
+                                Operations,
+                                HqBranchState {
+                                    level: 1,
+                                    full: 1,
+                                    actions: Default::default(),
+                                },
+                            )]
+                            .into(),
+                        );
+                        let before = state.clone();
+                        let transition = submit(&mut state).unwrap();
+                        assert_eq!(state.turn.phase_kind, PhaseKind::Deployment);
+                        assert_eq!(state.turn.active_faction, incoming);
+                        assert_eq!(state.turn.action_ordinal, before.turn.action_ordinal + 1);
+                        assert!(state.action_history().is_empty());
+                        assert_eq!(state.supply_hubs[&hub.id].in_supply, Some(connected));
+                        assert!(state.visibility.intel_markers[&incoming].is_empty());
+                        assert_eq!(
+                            state.visibility.hidden_hexes,
+                            before.visibility.hidden_hexes
+                        );
+                        assert_eq!(state.weather, before.weather);
+                        let h = &state.hqs[&id];
+                        assert_eq!(
+                            (h.supply, h.command_points),
+                            if connected { (3, 4) } else { (2, 2) }
+                        );
+                        let after = &state.battle_resources.orders;
+                        assert_eq!(after.hq_salt.is_some(), !connected);
+                        assert_eq!(transition.rng_changes().count(), usize::from(!connected));
+                        assert_eq!(after.branches[&id][&Operations].level, u8::from(connected));
+                        let pool = &after.inputs.as_ref().unwrap().pools[&id];
+                        assert_eq!(pool[&u8::from(!connected)].len(), 1);
+                        crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
+                        assert_eq!(state, before);
+                        assert_eq!(submit(&mut state).unwrap(), transition);
+                        if !connected {
+                            // Capacity fails after the weighted branch draw. Neither the
+                            // staged RNG nor the new salt may escape the rejected command.
+                            let mut failed = before.clone();
+                            failed.hqs.get_mut(&id).unwrap().max_cp = 1;
+                            let original = failed.clone();
+                            assert_eq!(
+                                submit(&mut failed),
+                                Err(SimulationError::NotImplemented(
+                                    "deployment HQ capacity below suppression"
+                                ))
+                            );
+                            assert_eq!(failed, original);
+
+                            let mut failed = before;
+                            failed.hqs.get_mut(&id).unwrap().supply = 1;
+                            let original = failed.clone();
+                            assert_eq!(
+                                submit(&mut failed),
+                                Err(SimulationError::NotImplemented("HQ straggler distribution"))
+                            );
+                            assert_eq!(failed, original);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
     #[ignore = "requires installed Ardennes scenario and matching rasters"]
     fn installed_st_vith_combat_refreshes_both_networks() {
         use uoc_domain::{ActionIntent, GameAction, UnitId};
@@ -2492,11 +2653,25 @@ mod tests {
                 "city status at {id:?}"
             );
         }
-        // Verify bootstrap preserves real classified and undefined cells.
+        // is_uv_sea reads the resolved raster even at masked cells
+        // (decompiled_vector_map_base.py:358-359). Check the mask separately.
+        assert!(
+            state
+                .map()
+                .cells()
+                .values()
+                .any(|c| c.terrain_tag == "undefined")
+        );
+        for &id in state.map().cells().keys() {
+            assert_eq!(
+                state.map().land_sea(id),
+                table.land_sea(terrain.resolved_code_at(id).unwrap()),
+                "land/sea classification at {id:?}"
+            );
+        }
         for expected in [
             Some(uoc_spatial::LandSea::Land),
             Some(uoc_spatial::LandSea::Sea),
-            None,
         ] {
             assert!(
                 state

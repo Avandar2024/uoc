@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mimalloc.workspace = true
 bevy = { workspace = true }
 uoc-rendering = { workspace = true }
 uoc-interface = { workspace = true }

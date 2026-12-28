@@ -2,6 +2,8 @@
 
 This directory contains project documentation for both readers and contributors. The documents remain at their existing paths so links from code, issues, and task contracts stay stable.
 
+For gameplay changes, start with [Simulation rules](SIMULATION_RULES.md) for design decisions, command execution and testing. The [domain model and migration plan](SIMULATION_RULES.md#domain-model-and-migration-plan) covers milestones R2 through R7.
+
 ## For people exploring the project
 
 Start with the short orientation documents, then use the detailed contracts as needed:

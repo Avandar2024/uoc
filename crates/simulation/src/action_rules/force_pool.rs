@@ -45,8 +45,8 @@ pub(super) fn exchange(
     let missing = || Error::MissingActionInputs(c.action().kind());
     let request = decode(fp).ok_or(Reject::InvalidForcePoolIdentifier)?;
     let u = super::living_unit(s, id)?;
-    let mut patches = super::orders::authorize(s, c, h, &[u.at.ok_or(Reject::UnitIneligible)?])?;
-    if u.hq != Some(h) || u.faction != s.turn().active_faction || u.supply_level != 3 {
+    let debit = super::orders::authorize(s, c, h, &[u.at.ok_or(Reject::UnitIneligible)?])?;
+    if u.hq != Some(h) || u.faction != s.turn().active_faction || !u.fully_supplied() {
         return Err(Reject::UnitIneligible.into());
     }
     let catalog = s.store_catalog.as_ref().ok_or_else(missing)?;
@@ -204,6 +204,7 @@ pub(super) fn exchange(
         resources.orders.entrenched.remove(&id);
         resources.orders.dumps.remove(&id);
     }
+    let mut patches: Vec<_> = debit.into_iter().collect();
     patches.push(Patch::Unit {
         id,
         value: Change {

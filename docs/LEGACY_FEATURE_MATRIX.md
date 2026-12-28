@@ -37,16 +37,33 @@ Status legend: `API` = source shows interface/data; `VERIFY` = rules/formulas no
 - AI: mission ordering, overlapping reservations, conditional actions, partial failure recovery.
 - Campaign: saved persistent forces, scenario transitions and conference decisions.
 
-All expected values require reference fixtures and must not be guessed from decompiled methods marked Failure.
+Use project fixtures for project rules. Legacy equivalence requires independent
+reference evidence, especially where decompilation failed.
 
 ## Current implementation status
 
-- P0 scenario/spatial: validated structural map construction, reversible coordinate lookup,
-  declared-edge CSR, scenario validation and bootstrap are implemented. Legacy asset file
-  import and start-of-game side effects remain TODO.
-- P1 visibility: faction projection is implemented against the explicit fog mask using
-  `VisibilityFaction`; fog propagation and `own` boundary recomputation remain TODO.
-- Action APIs are all represented, but most gameplay handlers are still stubs. `EndTurn` and
-  `DeploymentEnd` implement verified scheduler transitions. `StartTurn`/`StartDeployment`
-  remain blocked on unported weather/supply/HQ/objective/fog recomputation.
-- Movement, combat, and complete supply behavior remain unimplemented.
+The [inventory checker](../scripts/check_action_inventory.py) classifies the
+63 [action methods](action_inventory.csv) by handler status. This measures
+dispatch coverage. It cannot establish gameplay parity.
+
+| Status | Count | Scope |
+|---|---:|---|
+| Implemented | 40 | Includes opt-in full-route movement and combat, selected HQ orders, truck allocation and phase transitions. Required scenario inputs still apply. |
+| Partial | 11 | Start turn, end game, surrender, HQ move and reorganization, enroute HQ, bridge destruction, sabotage, precision bombing, deployment and reorganization. |
+| Unconditional stub | 12 | Listed below. Each handler returns its own named `SimulationError::NotImplemented`. Actor or phase checks may reject earlier. |
+
+| Handler module | Unconditional stubs |
+|---|---|
+| deployment, lifecycle | `deployment_start`, `action_debug_end_game` |
+| headquarters, infrastructure | `action_recon_in_force`, `action_river_crossing` |
+| reinforcements | `action_transfer`, `action_security_unit` |
+| movement | `action_naval_landing`, `action_para_drop` |
+| cards | `action_tactical_naval_landing`, `action_tactical_naval_assault`, `action_tactical_naval_in_fow`, `action_tactical_para_drop` |
+
+Selected scenario rasters, map objects and ownership can be imported. The
+[simulation rules](SIMULATION_RULES.md) describe request-local movement and
+control queries. The opt-in battle model refreshes sight, advances turns and
+settles objectives. A revision-zero bootstrap record alone does not establish
+that a full start-turn command ran. See [open questions](RULE_QUESTIONS.md)
+for the unresolved reference behavior and [persistence](PERSISTENCE_ARCHITECTURE.md)
+for replay and checkpoint limits.

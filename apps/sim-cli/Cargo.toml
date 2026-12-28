@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mimalloc.workspace = true
 blake3.workspace = true
 uoc-persistence.workspace = true
 uoc-campaign.workspace = true

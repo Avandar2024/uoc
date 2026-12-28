@@ -6,12 +6,26 @@ use uoc_scenario::{
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct RosterReport {
+    pub rebuilt: usize,
+    pub pool_steps: u64,
+    pub granted_steps: u64,
     pub returning: usize,
     pub returning_hqs: usize,
     pub scenario_defaults: usize,
 }
 
 impl CampaignState {
+    /// Apply once when entering a segment. Preserve the original unit as in
+    /// Campaign._upgrade_units_for_segment and UnitState.copy_entity.
+    pub fn upgrade_segment_units(&mut self, changes: &uoc_scenario::campaign_route::SegmentUnits) {
+        for (from, to, model) in changes.transfers() {
+            if let Some(mut unit) = self.persistent_units.get(&from).cloned() {
+                unit.model = model.to_owned();
+                self.persistent_units.insert(to, unit);
+            }
+        }
+    }
+
     pub fn with_route_hqs(
         mut self,
         ids: std::collections::BTreeSet<uoc_domain::HqId>,
@@ -101,7 +115,18 @@ impl CampaignState {
             let Some(row) = doc.strengths.get_mut(&unit.legacy_id) else {
                 continue;
             };
-            if row.campaign_identity && old.model == unit.type_name && restore(row, old) {
+            if row.campaign_identity && old.steps == 0 {
+                if let Some(stock) = unit.hq.and_then(|hq| doc.pools.get_mut(&hq))
+                    && let Some(terms) = doc.recovery_terms.get(&unit.legacy_id)
+                    && let Some(taken) = rebuild(row, old, terms, stock)
+                {
+                    report.rebuilt += 1;
+                    report.pool_steps += u64::from(taken);
+                    report.granted_steps += u64::from(3 - taken);
+                } else {
+                    report.scenario_defaults += 1;
+                }
+            } else if row.campaign_identity && restore(row, old) {
                 report.returning += 1;
             } else {
                 report.scenario_defaults += 1;
@@ -111,7 +136,62 @@ impl CampaignState {
     }
 }
 
-// UNVERIFIED for replacements, KIA recovery and model changes. Leave the
+// game_adjust_data.pyc _take_force_for_kia and take_steps_for_recovery.
+// Cumulative deployment uses every delay. Infantry is national, additional
+// equipment can also come from the parent (decompiled_force_pool.py:303-319,402-466).
+fn rebuild(
+    row: &mut Strength,
+    old: &uoc_scenario::campaign_route::ReturningUnit,
+    terms: &uoc_scenario::scenario_rasters::battle::RecoveryTerms,
+    stock: &mut Vec<uoc_scenario::scenario_rasters::battle::PoolStock>,
+) -> Option<u32> {
+    if old.steps != 0 || row.max_steps? < 3 {
+        return None;
+    }
+    let matches = |item: &uoc_scenario::scenario_rasters::battle::PoolStock, tag: &str| {
+        item.equipment.as_deref() == Some(tag)
+            && (item.nationality == terms.nationality
+                || (tag != "infantry" && terms.parent.as_ref() == Some(&item.nationality)))
+    };
+    let count = |tag: &str| {
+        stock
+            .iter()
+            .filter(|item| matches(item, tag))
+            .fold(0u32, |n, item| n.saturating_add(item.quantity.get()))
+    };
+    let mut taken = count("infantry").min(3);
+    if let Some((tag, q)) = &terms.equipment {
+        taken = taken.min(count(tag) / u32::from(q.get()));
+    }
+    let mut remove = |tag: &str, mut needed: u32| {
+        stock.retain_mut(|item| {
+            if needed == 0 || !matches(item, tag) {
+                return true;
+            }
+            let n = item.quantity.get();
+            if let Some(left) = n.checked_sub(needed).and_then(std::num::NonZeroU32::new) {
+                item.quantity = left;
+                needed = 0;
+                true
+            } else {
+                needed -= n;
+                false
+            }
+        });
+    };
+    remove("infantry", taken);
+    if let Some((tag, q)) = &terms.equipment {
+        remove(tag, taken * u32::from(q.get()));
+    }
+    row.active = 3;
+    row.suppressed = 0;
+    row.supply = 3;
+    row.specialists.clear();
+    row.experience = old.experience.min(100);
+    Some(taken)
+}
+
+// UNVERIFIED for card replacements and over-capacity conversions. Leave the
 // entire new placement intact when a compatible survivor cannot be established.
 fn restore(row: &mut Strength, old: &uoc_scenario::campaign_route::ReturningUnit) -> bool {
     if old.steps == 0
@@ -150,6 +230,210 @@ mod tests {
             specialists: vec![("engineer".into(), true)],
         }
     }
+    #[test]
+    fn rebuilding_spends_complete_steps_in_order_and_caps_experience() {
+        use uoc_scenario::scenario_rasters::battle::{PoolStock, RecoveryTerms};
+        let mut row = Strength {
+            campaign_identity: true,
+            max_steps: Some(7),
+            active: 6,
+            suppressed: 1,
+            supply: 0,
+            experience: 250,
+            entrenchment: 2,
+            movement: 5,
+            max_specialists: 1,
+            specialists: vec![Specialist {
+                idx: None,
+                tag: "gun".into(),
+                active: true,
+                captured: false,
+            }],
+        };
+        let terms = RecoveryTerms {
+            nationality: "child".into(),
+            parent: Some("parent".into()),
+            equipment: Some(("armor".into(), 2.try_into().unwrap())),
+        };
+        let stock = |nation: &str, tag: &str, delay, n: u32| PoolStock {
+            delay,
+            nationality: nation.into(),
+            equipment: Some(tag.into()),
+            spec: None,
+            quantity: n.try_into().unwrap(),
+        };
+        let mut pool = vec![
+            stock("child", "infantry", 2, 1),
+            stock("child", "infantry", 3, 3),
+            stock("parent", "infantry", 0, 5),
+            stock("parent", "armor", 1, 3),
+            stock("child", "armor", 0, 2),
+            stock("other", "armor", 0, 6),
+        ];
+        let mut kia = ReturningUnit {
+            steps: 0,
+            ..veteran()
+        };
+        let original = pool.clone();
+        row.max_steps = Some(2);
+        assert_eq!(rebuild(&mut row, &kia, &terms, &mut pool), None);
+        assert_eq!(pool, original);
+        assert_eq!(row.active, 6);
+        row.max_steps = Some(7);
+        assert_eq!(rebuild(&mut row, &kia, &terms, &mut pool), Some(2));
+        assert_eq!(
+            (row.active, row.suppressed, row.supply, row.experience),
+            (3, 0, 3, 100)
+        );
+        assert_eq!((row.movement, row.entrenchment), (5, 2));
+        assert!(row.specialists.is_empty());
+        assert_eq!(
+            pool,
+            vec![
+                stock("child", "infantry", 3, 2),
+                stock("parent", "infantry", 0, 5),
+                stock("child", "armor", 0, 1),
+                stock("other", "armor", 0, 6)
+            ]
+        );
+        kia.experience = 45;
+        let before = pool.clone();
+        assert_eq!(rebuild(&mut row, &kia, &terms, &mut pool), Some(0));
+        assert_eq!(row.experience, 45);
+        assert_eq!(pool, before);
+        let infantry = RecoveryTerms {
+            equipment: None,
+            ..terms
+        };
+        assert_eq!(rebuild(&mut row, &kia, &infantry, &mut pool), Some(2));
+        assert_eq!(pool[0].nationality, "parent");
+    }
+
+    #[test]
+    #[ignore = "requires installed Don, West and Zitadelle segment data"]
+    fn installed_segment_models_and_unit_transfers() -> Result<(), Box<dyn std::error::Error>> {
+        use uoc_scenario::campaign_route::SegmentUnits;
+        let root = std::path::PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").unwrap());
+        let load = |dir: &str, front: &str, segment: &str| {
+            SegmentUnits::load(&root, std::path::Path::new(dir), front, segment)
+        };
+        let don = load(
+            "_packages/dlc5/data/campaigns/don.usc",
+            "south",
+            "s_43_01_south",
+        )?;
+        let mut state = CampaignState::new(CampaignId(1), FactionId(1), vec![vec![ScenarioId(1)]])?;
+        let original = ReturningUnit {
+            model: "sov_winf_dlc5".into(),
+            ..veteran()
+        };
+        state.persistent_units.insert(UnitId(228), original.clone());
+        state.upgrade_segment_units(&don);
+        assert_eq!(state.persistent_units[&UnitId(228)], original);
+        assert_eq!(
+            state.persistent_units[&UnitId(287)],
+            ReturningUnit {
+                model: "sov_gwinf_dlc5".into(),
+                ..original
+            }
+        );
+        assert_eq!(state.persistent_units.len(), 2);
+        let west = load(
+            "_packages/base/data/campaigns/west.usc",
+            "italy",
+            "s_44_05_italy",
+        )?;
+        assert_eq!(west.model(UnitId(98)), Some("nz_arm_43"));
+        let north = load(
+            "_packages/dlc8/data/campaigns/zitadelle.usc",
+            "north",
+            "s_03_north_A",
+        )?;
+        assert!(
+            north
+                .transfers()
+                .any(|(a, b, _)| a == UnitId(171) && b == UnitId(636))
+        );
+        assert!((1..1000).any(|id| north.model(UnitId(id)) == Some("ger_winf_dlc8")));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires installed Ardennes campaign and converted Parquet maps"]
+    fn installed_rebuild_uses_incoming_battle_inputs() -> Result<(), Box<dyn std::error::Error>> {
+        use std::{
+            collections::BTreeMap,
+            path::{Path, PathBuf},
+        };
+        use uoc_scenario::{scenario_rasters::ScenarioRasters, terrain_supply::TerrainSupplyTable};
+        let source = PathBuf::from(std::env::var_os("UOC_SOURCE_ROOT").unwrap());
+        let parquet = PathBuf::from(std::env::var_os("UOC_PARQUET_ROOT").unwrap());
+        let player = FactionId(2);
+        let layers = ScenarioRasters::load(
+            &source,
+            &parquet,
+            Path::new("_packages/dlc10/data/campaigns/ardennes.usc/scenarios/unternnordwind"),
+            &BTreeMap::from([("axis", player), ("allies", FactionId(1))]),
+            1_000_000,
+        )?;
+        let table = TerrainSupplyTable::load(&source.join("_packages/base/config/terrain"))?;
+        let mut doc = layers.load_battle(
+            ScenarioId(2),
+            &table,
+            &source.join("_packages/base/data/entity_types"),
+        )?;
+        let unit = doc
+            .scenario
+            .initial_units
+            .iter()
+            .find(|u| {
+                u.faction == player
+                    && u.hq.is_some()
+                    && doc.strengths[&u.legacy_id].campaign_identity
+                    && doc.strengths[&u.legacy_id]
+                        .max_steps
+                        .is_some_and(|n| n >= 3)
+            })
+            .unwrap();
+        let id = unit.legacy_id;
+        let mut state = CampaignState::new(
+            CampaignId(1),
+            player,
+            vec![vec![ScenarioId(1)], vec![ScenarioId(2)]],
+        )?;
+        state.start(ScenarioId(1))?;
+        let mut forces = ReturningForces::default();
+        forces.units.insert(
+            id,
+            ReturningUnit {
+                model: unit.type_name.clone(),
+                steps: 0,
+                ..veteran()
+            },
+        );
+        state.commit_with_roster(
+            &BattleOutcome {
+                scenario: ScenarioId(1),
+                player,
+                opponent: FactionId(1),
+                winner: Some(player),
+                objective_prestige: 30,
+            },
+            forces,
+        )?;
+        let report = state.prepare_roster(&mut doc);
+        assert_eq!(report.rebuilt, 1);
+        assert_eq!(report.pool_steps + report.granted_steps, 3);
+        assert_eq!(state.balance(0)?, 30);
+        let row = &doc.strengths[&id];
+        assert_eq!(
+            (row.active, row.suppressed, row.experience, row.supply),
+            (3, 0, 100, 3)
+        );
+        assert!(row.specialists.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn recovery_keeps_placement_terms_and_rejects_incompatible_strength() {
         let mut row = Strength {

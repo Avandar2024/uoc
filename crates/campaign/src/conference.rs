@@ -15,6 +15,30 @@ pub struct Plan {
     pub segment: String,
     pub cost: u32,
     pub affordable: bool,
+    /// Before any difficulty adjustment. See decompiled_conferences.py:150-156.
+    pub base_reward: u32,
+}
+
+/// Base config/game.yml:2-4. Unmodified represents levels absent from the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConferenceDifficulty {
+    Unmodified,
+    Classic,
+    Hard,
+}
+
+impl ConferenceDifficulty {
+    fn reward(self, base: u32) -> i64 {
+        // campaign.pyc Campaign.end_conference offsets 384-586, SHA256
+        // 19c5384174136ca2ca931ec4693bf5032b86eb6855c390067059d267c82a4823.
+        // All configured factors are fifths, so rounding never encounters a tie.
+        let fifths = match self {
+            Self::Unmodified => 5,
+            Self::Classic => 7,
+            Self::Hard => 9,
+        };
+        (i64::from(base) * fifths + 2) / 5
+    }
 }
 
 impl CampaignState {
@@ -35,6 +59,7 @@ impl CampaignState {
             segment: input.track.default_segment.clone(),
             cost: 0,
             affordable: true,
+            base_reward: 0,
         }];
         for alt in &input.track.alternatives {
             if !alt.tokens.iter().any(|(source, token)| {
@@ -47,12 +72,14 @@ impl CampaignState {
             }) {
                 continue;
             }
-            if alt.reward != 0 {
-                return Err(CampaignError::NotImplemented);
-            }
             let plan = Plan {
                 segment: alt.segment.clone(),
                 cost: alt.cost,
+                base_reward: if alt.cost == 0 && alt.segment != input.track.default_segment {
+                    alt.reward
+                } else {
+                    0
+                },
                 affordable: i64::from(alt.cost) <= available,
             };
             if alt.cost == 0 {
@@ -70,6 +97,16 @@ impl CampaignState {
         selected: &str,
         groups: Vec<Vec<ScenarioId>>,
     ) -> CampaignResult<()> {
+        self.approve_with_difficulty(input, selected, groups, None)
+    }
+
+    pub fn approve_with_difficulty(
+        &mut self,
+        input: &ConferenceInput<'_>,
+        selected: &str,
+        groups: Vec<Vec<ScenarioId>>,
+        difficulty: Option<ConferenceDifficulty>,
+    ) -> CampaignResult<()> {
         let plan = self
             .plans(input)?
             .into_iter()
@@ -83,10 +120,31 @@ impl CampaignState {
         {
             return Err(CampaignError::InvalidProgression);
         }
-        self.spent = self
+        let spent = self
             .spent
             .checked_add(i64::from(plan.cost))
             .ok_or(CampaignError::InvalidProgression)?;
+        if plan.base_reward != 0 {
+            let reward = difficulty
+                .ok_or(CampaignError::NotImplemented)?
+                .reward(plan.base_reward);
+            let prestige = self.prestige_by_faction[&self.player]
+                .checked_add(reward)
+                .ok_or(CampaignError::InvalidProgression)?;
+            prestige
+                .checked_add(i64::from(input.starting_prestige))
+                .ok_or(CampaignError::InvalidProgression)?;
+            let score = self
+                .score_by_faction
+                .get(&self.player)
+                .copied()
+                .unwrap_or_default()
+                .checked_add(reward)
+                .ok_or(CampaignError::InvalidProgression)?;
+            self.prestige_by_faction.insert(self.player, prestige);
+            self.score_by_faction.insert(self.player, score);
+        }
+        self.spent = spent;
         self.conferences.push(ConferenceState {
             tag: input.tag.into(),
             approved: true,
@@ -152,7 +210,7 @@ mod tests {
                 Alternative {
                     segment: "detour".into(),
                     cost: 50,
-                    reward: 0,
+                    reward: 100,
                     tokens: vec![("first".into(), "pass".into())],
                 },
             ],
@@ -169,6 +227,7 @@ mod tests {
         assert_eq!(plans.len(), 2);
         assert_eq!(plans[0].segment, "base");
         assert!(!plans[1].affordable);
+        assert_eq!(plans[1].base_reward, 0);
         let before = run.clone();
         assert!(run.approve(&input, "detour", vec![]).is_err());
         assert_eq!(run, before);
@@ -187,6 +246,64 @@ mod tests {
                 tokens: vec![("__segment".into(), "detour".into())],
             }],
         };
+        let mut rewarded = Track {
+            default_segment: "base".into(),
+            alternatives: vec![Alternative {
+                segment: "bonus".into(),
+                cost: 0,
+                reward: 25,
+                tokens: vec![("__segment".into(), "detour".into())],
+            }],
+        };
+        let played = BTreeSet::from(["detour".into()]);
+        let bonus = ConferenceInput {
+            tag: "bonus",
+            track: &rewarded,
+            played: &played,
+            ..input
+        };
+        assert_eq!(run.plans(&bonus)?[0].base_reward, 25);
+        assert!(matches!(
+            run.approve(&bonus, "bonus", vec![vec![ScenarioId(2)]]),
+            Err(CampaignError::NotImplemented)
+        ));
+        assert_eq!(run, approved);
+        for (level, expected) in [
+            (ConferenceDifficulty::Unmodified, 25),
+            (ConferenceDifficulty::Classic, 35),
+            (ConferenceDifficulty::Hard, 45),
+        ] {
+            let mut branch = run.clone();
+            branch.approve_with_difficulty(&bonus, "bonus", vec![], Some(level))?;
+            assert_eq!(branch.balance(40)?, expected);
+            assert_eq!(branch.score_by_faction[&player], expected);
+            let settled = branch.clone();
+            assert!(
+                branch
+                    .approve_with_difficulty(&bonus, "bonus", vec![], Some(level))
+                    .is_err()
+            );
+            assert_eq!(branch, settled);
+        }
+        assert_eq!(ConferenceDifficulty::Classic.reward(1), 1);
+        assert_eq!(ConferenceDifficulty::Hard.reward(1), 2);
+        let mut overflow = run.clone();
+        overflow.score_by_faction.insert(player, i64::MAX);
+        let before = overflow.clone();
+        assert!(
+            overflow
+                .approve_with_difficulty(&bonus, "bonus", vec![], Some(ConferenceDifficulty::Hard))
+                .is_err()
+        );
+        assert_eq!(overflow, before);
+        rewarded.default_segment = "bonus".into();
+        let default = ConferenceInput {
+            tag: "default",
+            track: &rewarded,
+            played: &played,
+            ..input
+        };
+        assert_eq!(run.plans(&default)?[0].base_reward, 0);
         let later = ConferenceInput {
             tag: "later",
             track: &next,
