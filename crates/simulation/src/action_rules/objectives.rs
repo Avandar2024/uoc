@@ -234,7 +234,7 @@ pub(super) fn settle(
         });
     }
     if after != *before {
-        patches.push(Patch::BattleResources(Change {
+        patches.push(Patch::battle_resources(Change {
             before: before.clone(),
             after,
         }));

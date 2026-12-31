@@ -154,7 +154,7 @@ fn append_updates(
         }));
     }
     if changes.resources != *state.battle_resources() {
-        patches.push(StatePatch::BattleResources(Change {
+        patches.push(StatePatch::battle_resources(Change {
             before: state.battle_resources().clone(),
             after: changes.resources,
         }));

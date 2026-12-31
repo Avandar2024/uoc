@@ -119,7 +119,7 @@ pub(crate) fn action_reorg_truck(
 pub(crate) fn action_set_trucks(
     state: &GameState,
     _command: &IssuedCommand,
-    trucks: &Vec<TruckAllocation>,
+    trucks: &[TruckAllocation],
 ) -> Result<ProposedAction, SimulationError> {
     let mut positions = BTreeSet::new();
     if trucks

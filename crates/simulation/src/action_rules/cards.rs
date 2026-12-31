@@ -38,7 +38,7 @@ pub(super) fn propose_resources(
 ) -> Result<ProposedAction, SimulationError> {
     propose_patches(
         state,
-        vec![StatePatch::BattleResources(Change {
+        vec![StatePatch::battle_resources(Change {
             before: state.battle_resources().clone(),
             after,
         })],
@@ -577,7 +577,7 @@ pub(super) fn sabotage(
     };
     let mut patches = vec![effect];
     if &after != s.battle_resources() {
-        patches.push(StatePatch::BattleResources(Change {
+        patches.push(StatePatch::battle_resources(Change {
             before: s.battle_resources().clone(),
             after,
         }));

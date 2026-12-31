@@ -328,7 +328,7 @@ pub struct BattleResources {
     pub(crate) surrendered_by: Option<FactionId>,
     pub(crate) command_bonus: BTreeMap<FactionId, i32>,
     pub(crate) specialist_reserves: BTreeMap<FactionId, Vec<String>>,
-    /// Outcome for turn_seq[0], independently of the phasing faction.
+    /// Outcome for `turn_seq[0]`, independently of the phasing faction.
     pub outcome: Option<BattleOutcome>,
     pub(crate) orders: Orders,
     /// None for a standalone battle with no attached campaign deck.

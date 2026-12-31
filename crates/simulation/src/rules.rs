@@ -1367,7 +1367,7 @@ mod action_tests {
                         .revision()
                         .checked_add(1)
                         .ok_or(SimulationError::RevisionOverflow)?,
-                    patches: vec![StatePatch::BattleResources(Change { before, after })],
+                    patches: vec![StatePatch::battle_resources(Change { before, after })],
                 },
                 events: Vec::new(),
                 history: HistoryEffect::Record,

@@ -861,36 +861,33 @@ impl BattleEdgePolicy<'_> {
                     }
                     predecessors.insert(to, from);
                     let endpoint = connections.get(&to).copied();
-                    if !crossed_connection {
-                        if let Some(disruption) = endpoint {
-                            best_disruption = Some(
-                                best_disruption.map_or(disruption, |best| best.min(disruption)),
-                            );
-                            shortest_distance.get_or_insert(next_road_distance(distance)?);
-                            let mut distance_from_connection =
-                                rail.get(&to).map_or(0, |entry| entry.distance);
-                            let mut at = from;
-                            while at != start {
-                                distance_from_connection =
-                                    next_road_distance(distance_from_connection)?;
-                                let label = TrafficSupplyLabel {
-                                    disruption,
-                                    distance: distance_from_connection,
-                                };
-                                road.entry(at)
-                                    .and_modify(|prior| {
-                                        (prior.disruption, prior.distance) = merge_road_metrics(
-                                            (prior.disruption, prior.distance),
-                                            (label.disruption, label.distance),
-                                        );
-                                    })
-                                    .or_insert(label);
-                                at = *predecessors.get(&at).ok_or(
-                                    LogisticsError::InvalidNetwork {
-                                        reason: "hub road path is missing a predecessor",
-                                    },
-                                )?;
-                            }
+                    if !crossed_connection && let Some(disruption) = endpoint {
+                        best_disruption =
+                            Some(best_disruption.map_or(disruption, |best| best.min(disruption)));
+                        shortest_distance.get_or_insert(next_road_distance(distance)?);
+                        let mut distance_from_connection =
+                            rail.get(&to).map_or(0, |entry| entry.distance);
+                        let mut at = from;
+                        while at != start {
+                            distance_from_connection =
+                                next_road_distance(distance_from_connection)?;
+                            let label = TrafficSupplyLabel {
+                                disruption,
+                                distance: distance_from_connection,
+                            };
+                            road.entry(at)
+                                .and_modify(|prior| {
+                                    (prior.disruption, prior.distance) = merge_road_metrics(
+                                        (prior.disruption, prior.distance),
+                                        (label.disruption, label.distance),
+                                    );
+                                })
+                                .or_insert(label);
+                            at = *predecessors
+                                .get(&at)
+                                .ok_or(LogisticsError::InvalidNetwork {
+                                    reason: "hub road path is missing a predecessor",
+                                })?;
                         }
                     }
                     let uv =
@@ -1143,39 +1140,6 @@ impl SupplyStepPolicy for BattleEdgePolicy<'_> {
             traffic,
         };
         calculate_supply_step(&params, facts)
-    }
-}
-
-/// Static positionability gate; the caller's policy resolves dynamic facts.
-pub(crate) struct TerrainPositionPolicy<'a> {
-    pub terrain: &'a LegacyTerrainGrid,
-    pub table: &'a TerrainSupplyTable,
-    pub inner: &'a dyn SupplyStepPolicy,
-}
-
-impl SupplyStepPolicy for TerrainPositionPolicy<'_> {
-    fn step(
-        &self,
-        from: HexId,
-        to: HexId,
-        edge: HexEdge,
-    ) -> Result<Option<SupplyStep>, LogisticsError> {
-        let code =
-            self.terrain
-                .resolved_code_at(to)
-                .map_err(|_| LogisticsError::InvalidNetwork {
-                    reason: "terrain coordinate is invalid",
-                })?;
-        let properties = self
-            .table
-            .properties(code)
-            .ok_or(LogisticsError::InvalidNetwork {
-                reason: "terrain classification is unknown",
-            })?;
-        if properties.sea {
-            return Ok(None);
-        }
-        self.inner.step(from, to, edge)
     }
 }
 

@@ -122,7 +122,7 @@ pub(crate) fn action_hq_move(
                 after: Some(after),
             },
         },
-        Patch::BattleResources(Change {
+        Patch::battle_resources(Change {
             before: state.battle_resources().clone(),
             after: resources,
         }),
@@ -295,7 +295,7 @@ pub(crate) fn action_hq_reorg(
                 after: Some(after),
             },
         },
-        Patch::BattleResources(Change {
+        Patch::battle_resources(Change {
             before: state.battle_resources().clone(),
             after: resources,
         }),

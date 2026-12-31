@@ -355,7 +355,7 @@ pub(super) fn upgrade(
             .filter(|v| *v >= 0)
             .ok_or(Reject::InsufficientResources)?;
     }
-    patches.push(Patch::BattleResources(Change { before, after }));
+    patches.push(Patch::battle_resources(Change { before, after }));
     let mut events = vec![DomainEvent::HqChanged { hq: id }];
     if delta != 0 {
         events.push(DomainEvent::PrestigeChanged);
@@ -412,7 +412,7 @@ pub(super) fn arrive(
                     after: Some(unit),
                 },
             },
-            Patch::BattleResources(Change { before, after }),
+            Patch::battle_resources(Change { before, after }),
         ],
         vec![],
     )

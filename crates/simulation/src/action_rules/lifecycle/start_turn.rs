@@ -288,13 +288,13 @@ impl<'a> TurnStart<'a> {
             events.push(DomainEvent::TrucksChanged { faction });
         }
         // A pre-existing deck is phase-zero only.
-        if state.turn().phase_index == 0 {
-            if let Some(cards) = resources.cards.as_mut() {
-                for card in cards.deck.values_mut().filter(|card| card.persistent) {
-                    card.used = false;
-                }
-                events.push(DomainEvent::CardDeckChanged);
+        if state.turn().phase_index == 0
+            && let Some(cards) = resources.cards.as_mut()
+        {
+            for card in cards.deck.values_mut().filter(|card| card.persistent) {
+                card.used = false;
             }
+            events.push(DomainEvent::CardDeckChanged);
         }
         resources.arty_prep = false;
         let stock = match (state.turn().phase_index, resources.cards.as_mut()) {
@@ -396,7 +396,7 @@ impl<'a> TurnStart<'a> {
         }
         events.push(DomainEvent::VisibilityInvalidated);
         if resources != state.battle_resources {
-            patches.push(StatePatch::BattleResources(Change {
+            patches.push(StatePatch::battle_resources(Change {
                 before: state.battle_resources.clone(),
                 after: resources,
             }));

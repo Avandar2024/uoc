@@ -12,6 +12,12 @@ use uoc_observation::PlayerObservation;
 
 /// A COMMITTED command. Its actor and action are minted within the trusted session.
 /// External callers cannot construct or edit one.
+///
+/// ```compile_fail
+/// use uoc_simulation::IssuedCommand;
+/// let cmd = IssuedCommand { expected_revision: 0, actor: uoc_domain::ActionActor::System,
+///                           action: uoc_domain::GameAction::EndTurn };
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssuedCommand {
     expected_revision: u64,
@@ -48,6 +54,12 @@ impl IssuedCommand {
     }
 }
 
+/// A session exposes observations without granting access to its live state.
+///
+/// ```compile_fail
+/// use uoc_simulation::SimulationSession;
+/// fn steal_truth(s: &SimulationSession) { let _ = s.read(); }
+/// ```
 pub struct SimulationSession {
     state: GameState,
     source: CampaignSource,
@@ -410,18 +422,6 @@ impl SimulationSession {
         }
     }
 }
-
-/// ```compile_fail
-/// use uoc_simulation::IssuedCommand;
-/// let cmd = IssuedCommand { expected_revision: 0, actor: uoc_domain::ActionActor::System,
-///                           action: uoc_domain::GameAction::EndTurn };
-/// ```
-///
-/// ```compile_fail
-/// use uoc_simulation::SimulationSession;
-/// fn steal_truth(s: &SimulationSession) { let _ = s.read(); }
-/// ```
-pub fn authority_boundary() {}
 
 #[cfg(test)]
 mod tests {

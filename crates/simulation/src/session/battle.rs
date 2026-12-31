@@ -15,6 +15,10 @@ use uoc_scenario::{
 impl SimulationSession {
     /// No command may supply catalog values. The host explicitly chooses the
     /// weather and range policy for HQ templates with no fixed_range.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public battle bootstrap signature used by existing hosts."
+    )]
     pub fn from_battle_document(
         doc: BattleDocument,
         layers: &ScenarioRasters,

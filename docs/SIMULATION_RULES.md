@@ -121,8 +121,12 @@ Migrate one command family at a time and keep existing handlers working.
   Defense orders retain the previous map entry, including absence. Each
   [patch](../crates/simulation/src/transition.rs) checks its own expected
   value in both directions. Multi-resource transitions such as turn handoff
-  still use aggregate patches. If a command combines both granularities,
-  derive each patch from the preceding staged result, in application order.
+  still use aggregate patches. Each aggregate patch stores both resource
+  snapshots in one box so that smaller edits need less space in the patch
+  vector. This adds one allocation per aggregate patch. If a command combines
+  both granularities, derive each patch from the preceding staged result, in
+  application order. A failed apply must undo the completed prefix, and a
+  failed undo must replay the reverted suffix in forward order.
 - **R5–R6.** [March](../crates/simulation/src/action_rules/combat/march/eligibility.rs)
   is local to the active playing faction and snapshot. Movement uses the
   playable mask, land, ownership, visible occupancy, opposing HQ positions,

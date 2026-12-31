@@ -14,6 +14,10 @@ pub(crate) enum AssetInventory {
     PlayerCards,
     Faction(FactionId),
 }
+
+/// Some scenario fields have reversible edits but no live command producer yet.
+/// Expect dead code only on those variants outside tests. A new producer makes
+/// its expectation stale, and tests must still exercise each edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StatePatch {
     TheaterAsset {
@@ -37,6 +41,7 @@ pub(crate) enum StatePatch {
         id: SupplyHubId,
         value: Change<Option<SupplyHubState>>,
     },
+    #[cfg_attr(not(test), expect(dead_code))]
     SupplySource {
         id: SupplySourceId,
         value: Change<Option<SupplySourceState>>,
@@ -45,6 +50,7 @@ pub(crate) enum StatePatch {
         hex: HexId,
         value: Change<Option<StragglersState>>,
     },
+    #[cfg_attr(not(test), expect(dead_code))]
     PrepositionedAsset {
         id: AssetId,
         value: Change<Option<PrepositionedAssetState>>,
@@ -65,6 +71,7 @@ pub(crate) enum StatePatch {
         edge: HexEdge,
         value: Change<bool>,
     },
+    #[cfg_attr(not(test), expect(dead_code))]
     DestroyedHex {
         hex: HexId,
         value: Change<bool>,
@@ -73,6 +80,7 @@ pub(crate) enum StatePatch {
         edge: HexEdge,
         value: Change<Option<bool>>,
     },
+    #[cfg_attr(not(test), expect(dead_code))]
     RuinedCity {
         hex: HexId,
         value: Change<bool>,
@@ -91,6 +99,7 @@ pub(crate) enum StatePatch {
         record: ActionRecord,
     },
     ActionHistory(Change<Vec<ActionRecord>>),
+    #[cfg_attr(not(test), expect(dead_code))]
     Weather(Change<WeatherState>),
     MoveCard {
         from: uoc_domain::CardPosition,
@@ -139,13 +148,27 @@ pub(crate) enum StatePatch {
         edge: HexEdge,
         value: Change<bool>,
     },
-    BattleResources(Change<BattleResources>),
+    BattleResources(Box<Change<BattleResources>>),
     Turn(Change<TurnState>),
     Rng(Change<DeterministicRandomState>),
     // Immutable per-battle fields (static map, turn sequence, deployment flags, num_turns,
     // initial hub-data completeness)
     // are intentionally not patchable; they are validated once at bootstrap.
 }
+
+impl StatePatch {
+    /// Keep the two full resource snapshots out of every inline patch slot.
+    pub(crate) fn battle_resources(change: Change<BattleResources>) -> Self {
+        Self::BattleResources(Box::new(change))
+    }
+}
+
+/// Ordered edits for one revision. Only Simulation can construct a delta.
+///
+/// ```compile_fail
+/// use uoc_simulation::StateDelta;
+/// let illegal = StateDelta { before_revision: 0, after_revision: 1, patches: vec![] };
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateDelta {
     pub(crate) before_revision: u64,
@@ -160,10 +183,6 @@ impl StateDelta {
         self.after_revision
     }
 }
-/// ```compile_fail
-/// use uoc_simulation::StateDelta;
-/// let illegal = StateDelta { before_revision: 0, after_revision: 1, patches: vec![] };
-/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transition {
     pub(crate) command: crate::session::IssuedCommand,
@@ -428,6 +447,11 @@ pub(crate) fn apply_delta(
     state.revision = delta.after_revision;
     Ok(())
 }
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Only simulation fixtures undo a committed delta.")
+)]
 pub(crate) fn undo_delta(state: &mut GameState, delta: &StateDelta) -> Result<(), SimulationError> {
     if state.revision != delta.after_revision {
         return Err(SimulationError::StaleCommand {
@@ -467,6 +491,116 @@ mod tests {
             },
         )
     }
+
+    #[test]
+    fn scenario_edits_restore_absent_entries_and_unknown_weather() {
+        let hex = HexId(2);
+        let source = SupplySourceState {
+            declaration_order: 0,
+            id: SupplySourceId(7),
+            at: hex,
+            faction: FactionId(1),
+            source_kind: uoc_scenario::supply_sources::SourceKind::Truck,
+            value: 80,
+        };
+        let asset = PrepositionedAssetState {
+            id: AssetId(3),
+            at: Some(hex),
+            kind: "fixture".into(),
+        };
+        let snow = WeatherState {
+            per_hex: [(hex, WeatherKind::Snow)].into(),
+        };
+        crate::test_support::round_trip_patches(
+            &mut sample(),
+            |state| {
+                vec![
+                    StatePatch::SupplySource {
+                        id: source.id,
+                        value: Change {
+                            before: None,
+                            after: Some(source.clone()),
+                        },
+                    },
+                    StatePatch::PrepositionedAsset {
+                        id: asset.id,
+                        value: Change {
+                            before: None,
+                            after: Some(asset.clone()),
+                        },
+                    },
+                    StatePatch::DestroyedHex {
+                        hex,
+                        value: Change {
+                            before: false,
+                            after: true,
+                        },
+                    },
+                    StatePatch::Weather(Change {
+                        before: state.weather.clone(),
+                        after: snow.clone(),
+                    }),
+                ]
+            },
+            |state, _| {
+                assert_eq!(state.supply_sources.get(&source.id), Some(&source));
+                assert_eq!(state.prepositioned_assets.get(&asset.id), Some(&asset));
+                assert!(state.infrastructure.destroyed_hexes.contains(&hex));
+                assert_eq!(state.weather, snow);
+            },
+        );
+    }
+
+    #[test]
+    fn aggregate_and_queue_edits_roll_back_in_both_directions() {
+        use uoc_logistics::trucks::TruckQueue;
+        let mut state = sample();
+        let original = state.clone();
+        let faction = FactionId(1);
+        let queue = |count| TruckQueue::from_slots(vec![count]);
+        let mut staged = state.battle_resources.clone();
+        staged.truck_queues.insert(faction, queue(2));
+        let delta = |expected| StateDelta {
+            before_revision: 0,
+            after_revision: 1,
+            patches: vec![
+                StatePatch::battle_resources(Change {
+                    before: original.battle_resources.clone(),
+                    after: staged.clone(),
+                }),
+                StatePatch::TruckQueue {
+                    faction,
+                    value: Change {
+                        before: queue(expected),
+                        after: queue(1),
+                    },
+                },
+            ],
+        };
+
+        // A stale queue edit must roll back the preceding resource replacement.
+        assert_eq!(
+            apply_delta(&mut state, &delta(3)),
+            Err(SimulationError::InvalidPatch("truck queue mismatch"))
+        );
+        assert_eq!(state, original);
+
+        let valid = delta(2);
+        apply_delta(&mut state, &valid).unwrap();
+        assert_eq!(state.battle_resources.truck_queues[&faction], queue(1));
+        // A stale resource snapshot must replay the queue edit it just undid.
+        state.battle_resources.arty_prep = true;
+        let inconsistent = state.clone();
+        assert_eq!(
+            undo_delta(&mut state, &valid),
+            Err(SimulationError::InvalidPatch("resources mismatch"))
+        );
+        assert_eq!(state, inconsistent);
+        state.battle_resources.arty_prep = false;
+        undo_delta(&mut state, &valid).unwrap();
+        assert_eq!(state, original);
+    }
+
     #[test]
     fn queue_mismatch_rolls_back_prior_order_edits_even_when_queue_is_absent() {
         use uoc_logistics::trucks::TruckQueue;

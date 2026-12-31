@@ -137,7 +137,7 @@ pub(super) fn purchase(
     let missing = || store.missing();
     let request = decode(fp).ok_or(crate::RuleRejection::InvalidForcePoolIdentifier)?;
     if let Purchase::Specialist(tag) = &request {
-        let catalog = state.store_catalog.as_ref().ok_or_else(&missing)?;
+        let catalog = state.store_catalog.as_ref().ok_or_else(missing)?;
         if !catalog.specialists.contains_key(*tag) {
             return Err(crate::RuleRejection::InvalidForcePoolIdentifier.into());
         }
@@ -149,13 +149,13 @@ pub(super) fn purchase(
     if matches!(store, Store::Elite) {
         check_elite_range(state, unit)?;
     }
-    let catalog = state.store_catalog.as_ref().ok_or_else(&missing)?;
-    let terms = catalog.units.get(&id).ok_or_else(&missing)?;
+    let catalog = state.store_catalog.as_ref().ok_or_else(missing)?;
+    let terms = catalog.units.get(&id).ok_or_else(missing)?;
     let before = state
         .battle_resources()
         .cards
         .as_ref()
-        .ok_or_else(&missing)?;
+        .ok_or_else(missing)?;
     let Settlement {
         cards,
         unit: next,
@@ -206,11 +206,11 @@ fn settle(
     let elite = matches!(store, Store::Elite);
     let mut cards = before.clone();
     let BattleConferenceStores::Active(fronts) =
-        cards.conference_stores.as_mut().ok_or_else(&missing)?
+        cards.conference_stores.as_mut().ok_or_else(missing)?
     else {
         return Err(InsufficientResources.into());
     };
-    let inventory = fronts.get_mut(&catalog.front).ok_or_else(&missing)?;
+    let inventory = fronts.get_mut(&catalog.front).ok_or_else(missing)?;
     let rows = if elite {
         inventory
             .elite_store
@@ -260,7 +260,7 @@ fn settle(
             price
         }
         Purchase::Specialist(tag) => {
-            let (faction, nation) = catalog.specialists.get(tag).ok_or_else(&missing)?;
+            let (faction, nation) = catalog.specialists.get(tag).ok_or_else(missing)?;
             if unit.specialists.len() >= terms.max_specialists as usize
                 || *faction != unit.faction
                 || (*nation != terms.nationality && Some(nation) != terms.parent.as_ref())

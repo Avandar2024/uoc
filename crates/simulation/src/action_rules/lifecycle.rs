@@ -246,7 +246,7 @@ pub(crate) fn action_end_game(
                 before: state.turn().clone(),
                 after: turn,
             }),
-            StatePatch::BattleResources(Change {
+            StatePatch::battle_resources(Change {
                 before: state.battle_resources().clone(),
                 after: {
                     let mut b = state.battle_resources().clone();
@@ -280,7 +280,7 @@ pub(crate) fn action_surrender_game(
                 before: state.turn().clone(),
                 after: turn,
             }),
-            StatePatch::BattleResources(Change {
+            StatePatch::battle_resources(Change {
                 before: state.battle_resources().clone(),
                 after: resources,
             }),

@@ -103,7 +103,7 @@ impl TruckOperation {
             if !state.assets_complete || !state.relief.contains_key(&hex) {
                 return Err(missing());
             }
-            let routes = state.hub_routes.as_ref().ok_or_else(&missing)?;
+            let routes = state.hub_routes.as_ref().ok_or_else(missing)?;
             let sites = match snapshot {
                 Some(s) => s,
                 None => snapshot.insert(routes.sites(state)?),

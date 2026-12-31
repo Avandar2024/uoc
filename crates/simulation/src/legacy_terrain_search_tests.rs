@@ -7,7 +7,7 @@ use uoc_logistics::{
         Bridge, ConfiguredSupplyPolicy, Relief, SupplyCostParameters, SupplyEdgeFacts,
         SupplyEdgeSource, TerrainMovement, Weather, static_edge_features,
     },
-    supply_label::SupplyLabel,
+    supply_label::{SupplyLabel, SupplyStep},
     supply_search::{SupplyStepPolicy, search_supply_field},
 };
 use uoc_scenario::{
@@ -91,6 +91,39 @@ impl SupplyEdgeSource for TerrainOnly<'_> {
     }
 }
 
+/// Skip sea destinations before consulting the caller's supply policy.
+struct TerrainPositionPolicy<'a> {
+    terrain: &'a LegacyTerrainGrid,
+    table: &'a TerrainSupplyTable,
+    inner: &'a dyn SupplyStepPolicy,
+}
+
+impl SupplyStepPolicy for TerrainPositionPolicy<'_> {
+    fn step(
+        &self,
+        from: HexId,
+        to: HexId,
+        edge: HexEdge,
+    ) -> Result<Option<SupplyStep>, LogisticsError> {
+        let code =
+            self.terrain
+                .resolved_code_at(to)
+                .map_err(|_| LogisticsError::InvalidNetwork {
+                    reason: "terrain coordinate is invalid",
+                })?;
+        let properties = self
+            .table
+            .properties(code)
+            .ok_or(LogisticsError::InvalidNetwork {
+                reason: "terrain classification is unknown",
+            })?;
+        if properties.sea {
+            return Ok(None);
+        }
+        self.inner.step(from, to, edge)
+    }
+}
+
 /// Demonstrates wiring only: zero disruption and unrestricted ownership are
 /// synthetic inputs, not game rules or authoritative simulation results.
 #[test]
@@ -140,7 +173,7 @@ fn installed_map_runs_terrain_only_search() {
         parameters,
         source: &source,
     };
-    let policy = crate::supply_search::TerrainPositionPolicy {
+    let policy = TerrainPositionPolicy {
         terrain: &terrain,
         table: &table,
         inner: &configured,

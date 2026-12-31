@@ -41,6 +41,10 @@ pub(crate) fn action_transfer(
 
 /// `Game.action_security_unit(self, hq_id, nationality, uv, steps, name_brief, name_full)`, decompiled_game.py:980.
 /// The signature is confirmed; rule semantics remain unverified.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The dispatcher passes state and command followed by six ordered inventory parameters."
+)]
 pub(crate) fn action_security_unit(
     _state: &GameState,
     _command: &IssuedCommand,

@@ -62,7 +62,7 @@ pub(crate) fn action_enroute_hq(
                     after: Some(after),
                 },
             },
-            Patch::BattleResources(Change {
+            Patch::battle_resources(Change {
                 before: s.battle_resources().clone(),
                 after: resources,
             }),

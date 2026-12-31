@@ -212,7 +212,7 @@ pub(super) fn exchange(
             after: (!removed).then_some(next),
         },
     });
-    patches.push(Patch::BattleResources(Change {
+    patches.push(Patch::battle_resources(Change {
         before: s.battle_resources().clone(),
         after: resources,
     }));
@@ -260,11 +260,11 @@ mod delay_tests {
                 let mut advanced = rewarded.clone();
                 assert!(advance_supplied(&mut advanced, hq));
                 vec![
-                    Patch::BattleResources(Change {
+                    Patch::battle_resources(Change {
                         before: state.battle_resources.clone(),
                         after: rewarded.clone(),
                     }),
-                    Patch::BattleResources(Change {
+                    Patch::battle_resources(Change {
                         before: rewarded,
                         after: advanced,
                     }),
