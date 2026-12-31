@@ -222,7 +222,7 @@ pub(super) fn exchange(
 #[cfg(test)]
 mod delay_tests {
     use super::*;
-    use crate::transition::{StateDelta, apply_delta, undo_delta};
+    use crate::test_support::round_trip_patches;
 
     fn row(name: &str) -> StoreOffer {
         StoreOffer {
@@ -252,34 +252,33 @@ mod delay_tests {
         );
         orders.pools.insert(other, [(1, vec![row("other")])].into());
         state.battle_resources.orders.inputs = Some(Arc::new(orders));
-        let original = state.clone();
-        let mut rewarded = state.battle_resources.clone();
-        rewarded.command_bonus.insert(FactionId(1), 1);
-        let mut advanced = rewarded.clone();
-        assert!(advance_supplied(&mut advanced, hq));
-        let delta = StateDelta {
-            before_revision: 0,
-            after_revision: 1,
-            patches: vec![
-                Patch::BattleResources(Change {
-                    before: state.battle_resources.clone(),
-                    after: rewarded.clone(),
-                }),
-                Patch::BattleResources(Change {
-                    before: rewarded,
-                    after: advanced,
-                }),
-            ],
-        };
-        apply_delta(&mut state, &delta).unwrap();
-        let pools = &state.battle_resources.orders.inputs.as_ref().unwrap().pools;
-        assert_eq!(pools[&hq][&0], vec![row("ready"), row("a"), row("b")]);
-        assert_eq!(pools[&hq][&1], vec![row("later")]);
-        assert!(!pools[&hq].contains_key(&2));
-        assert_eq!(pools[&other][&1], vec![row("other")]);
-        assert_eq!(state.battle_resources.command_bonus[&FactionId(1)], 1);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, original);
+        round_trip_patches(
+            &mut state,
+            |state| {
+                let mut rewarded = state.battle_resources.clone();
+                rewarded.command_bonus.insert(FactionId(1), 1);
+                let mut advanced = rewarded.clone();
+                assert!(advance_supplied(&mut advanced, hq));
+                vec![
+                    Patch::BattleResources(Change {
+                        before: state.battle_resources.clone(),
+                        after: rewarded.clone(),
+                    }),
+                    Patch::BattleResources(Change {
+                        before: rewarded,
+                        after: advanced,
+                    }),
+                ]
+            },
+            |state, _| {
+                let pools = &state.battle_resources.orders.inputs.as_ref().unwrap().pools;
+                assert_eq!(pools[&hq][&0], vec![row("ready"), row("a"), row("b")]);
+                assert_eq!(pools[&hq][&1], vec![row("later")]);
+                assert!(!pools[&hq].contains_key(&2));
+                assert_eq!(pools[&other][&1], vec![row("other")]);
+                assert_eq!(state.battle_resources.command_bonus[&FactionId(1)], 1);
+            },
+        );
     }
 
     #[test]

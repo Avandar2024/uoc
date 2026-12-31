@@ -1,4 +1,7 @@
-use crate::test_support::{assert_failure, rejections, round_trip, submit};
+use crate::test_support::{
+    assert_failure, assert_undo_failure, checked_step, player_failure, player_step, rejections,
+    round_trip, undo_all, undo_step,
+};
 use crate::{
     BattleCardBudget, BattleDeckCard, GameState, RuleRejection, SimulationError, SimulationSession,
 };
@@ -183,26 +186,25 @@ fn hq_supply_live_bridge_and_second_command_round_trip() {
         u.supply_level = 0;
         u.suppressed_steps = 1;
     }
-    let before = s.clone();
     let act = |id| GameAction::EmergencySupply {
         hq_id: h,
         unit_id: UnitId(id),
     };
-    let first = submit(&mut s, act(1)).unwrap();
+    let first = checked_step(&mut s, act(1));
     assert_eq!(s.units[&UnitId(1)].suppressed_steps, 0);
     s.infrastructure.destroyed_bridges.insert(edge);
     assert_failure(&mut s, act(2), RuleRejection::UnitIneligible.into());
     s.infrastructure.destroyed_bridges.remove(&edge);
-    let second = submit(&mut s, act(2)).unwrap();
+    let (middle, second) = checked_step(&mut s, act(2));
     assert_eq!(s.hqs[&h].command_points, 1);
     s.hqs.get_mut(&h).unwrap().command_points = 0;
-    let conflicted = s.clone();
-    assert!(crate::transition::undo_delta(&mut s, second.delta()).is_err());
-    assert_eq!(s, conflicted);
+    assert_undo_failure(
+        &mut s,
+        &second,
+        SimulationError::InvalidPatch("HQ command points mismatch"),
+    );
     s.hqs.get_mut(&h).unwrap().command_points = 1;
-    crate::transition::undo_delta(&mut s, second.delta()).unwrap();
-    crate::transition::undo_delta(&mut s, first.delta()).unwrap();
-    assert_eq!(s, before);
+    undo_all(&mut s, [first, (middle, second)]);
 }
 #[test]
 fn air_supply_unopposed_recovery_and_refusals() {
@@ -731,12 +733,11 @@ fn power_hq_refills_current_cp_and_undoes_card_and_hq() {
         // Undo restores CP first. A later deck mismatch must replay that CP edit.
         let mut divergent = s.clone();
         divergent.battle_resources.cards.as_mut().unwrap().prestige += 1;
-        let divergent_before = divergent.clone();
-        assert_eq!(
-            crate::transition::undo_delta(&mut divergent, t.delta()),
-            Err(SimulationError::InvalidPatch("card budget mismatch"))
+        assert_undo_failure(
+            &mut divergent,
+            t,
+            SimulationError::InvalidPatch("card budget mismatch"),
         );
-        assert_eq!(divergent, divergent_before);
     });
 }
 
@@ -907,7 +908,7 @@ fn check_move_and_recoup(used: bool, free: bool, prestige: i64, refund: i64, to:
 #[test]
 fn move_undo_checks_both_slots_before_transferring_the_card() {
     let mut s = state(12);
-    let t = submit(&mut s, move_card(2, 0)).unwrap();
+    let (before, t) = checked_step(&mut s, move_card(2, 0));
     for occupied_destination in [true, false] {
         let mut divergent = s.clone();
         let deck = &mut divergent.battle_resources.cards.as_mut().unwrap().deck;
@@ -916,25 +917,26 @@ fn move_undo_checks_both_slots_before_transferring_the_card() {
         } else {
             deck.get_mut(&CardPosition(0)).unwrap().used = true;
         }
-        let before = divergent.clone();
-        assert_eq!(
-            crate::transition::undo_delta(&mut divergent, t.delta()),
-            Err(SimulationError::InvalidPatch("move card slot mismatch"))
+        assert_undo_failure(
+            &mut divergent,
+            &t,
+            SimulationError::InvalidPatch("move card slot mismatch"),
         );
-        assert_eq!(divergent, before);
     }
+    undo_step(&mut s, &before, &t);
 }
 #[test]
 fn failed_recoup_undo_restores_card_removal_if_prestige_mismatches() {
     let mut s = state(12);
-    let t = submit(&mut s, recoup(2)).unwrap();
-    s.battle_resources.cards.as_mut().unwrap().prestige = 20;
-    let before = s.clone();
-    assert_eq!(
-        crate::transition::undo_delta(&mut s, t.delta()),
-        Err(SimulationError::InvalidPatch("prestige mismatch"))
-    );
-    assert_eq!(s, before);
+    round_trip(&mut s, recoup(2), |s, t, _| {
+        let mut divergent = s.clone();
+        divergent.battle_resources.cards.as_mut().unwrap().prestige = 20;
+        assert_undo_failure(
+            &mut divergent,
+            t,
+            SimulationError::InvalidPatch("prestige mismatch"),
+        );
+    });
 }
 #[test]
 fn recoup_used_and_free_are_independent() {
@@ -1008,12 +1010,8 @@ fn air_supply_from_faction_stock_restores_the_ordered_queue_and_undoes() {
             },
         )
         .unwrap();
-    let before = session.state_for_tests().clone();
     let action = GameAction::AirSupply { unit_id: id };
-    let t = session
-        .player_seat(actor)
-        .submit(ActionIntent::new(0, action.clone()))
-        .unwrap();
+    let (before, t) = player_step(&mut session, actor, ActionIntent::new(0, action.clone()));
     let mut after = session.state_for_tests().clone();
     let u = &after.units[&id];
     assert_eq!(
@@ -1034,12 +1032,8 @@ fn air_supply_from_faction_stock_restores_the_ordered_queue_and_undoes() {
     let stock = &after.battle_resources.theater_assets[&actor][0];
     assert_eq!((stock.to_use, stock.uses_total), (0, Some(0)));
     assert_eq!(
-        session
-            .player_seat(actor)
-            .submit(ActionIntent::new(1, action)),
-        Err(RuleRejection::InsufficientResources.into())
+        player_failure(&mut session, actor, ActionIntent::new(1, action)),
+        SimulationError::Rejected(RuleRejection::InsufficientResources)
     );
-    assert_eq!(session.state_for_tests(), &after);
-    crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-    assert_eq!(after, before);
+    undo_step(&mut after, &before, &t);
 }

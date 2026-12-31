@@ -1,4 +1,5 @@
 //! Exercise both wrappers via an authenticated seat, including exact rollback.
+use crate::test_support::{player_failure, player_step, undo_all, undo_step};
 use crate::*;
 use uoc_domain::*;
 
@@ -100,11 +101,7 @@ fn battle(deployment: bool, prestige: i64) -> SimulationSession {
         .unwrap()
 }
 
-fn buy(
-    session: &mut SimulationSession,
-    elite: bool,
-    fp: &str,
-) -> Result<Transition, SimulationError> {
+fn buy(revision: u64, elite: bool, fp: &str) -> ActionIntent {
     let fp_identifier = ForcePoolIdentifier(fp.into());
     let action = if elite {
         GameAction::EliteStoreDeployUnit {
@@ -117,8 +114,23 @@ fn buy(
             fp_identifier,
         }
     };
-    let intent = ActionIntent::new(session.revision(), action);
-    session.player_seat(ACTOR).submit(intent)
+    ActionIntent::new(revision, action)
+}
+
+/// Selected inventory first, then the inventory that must stay untouched.
+fn stores(state: &GameState, use_elite: bool) -> (&[StoreOffer], &[StoreOffer]) {
+    let cards = state.battle_resources.cards.as_ref().unwrap();
+    let Some(BattleConferenceStores::Active(fronts)) = &cards.conference_stores else {
+        panic!("missing conference inventory")
+    };
+    let front = &fronts["front"];
+    let ordinary = front.store.as_slice();
+    let elite = front.elite_store.as_deref().unwrap();
+    if use_elite {
+        (elite, ordinary)
+    } else {
+        (ordinary, elite)
+    }
 }
 
 #[test]
@@ -129,8 +141,8 @@ fn store_steps_use_unit_equipment_and_selected_conference_only() {
         (false, true, 16, 110),
     ] {
         let mut session = battle(deployment, price);
-        let before = session.state_for_tests().clone();
-        let transition = buy(&mut session, elite, "step__x__other").unwrap();
+        let (before, transition) =
+            player_step(&mut session, ACTOR, buy(0, elite, "step__x__other"));
         assert_eq!(transition.events(), &[DomainEvent::PrestigeChanged]);
         let mut after = session.state_for_tests().clone();
         let unit = &after.units[&UNIT];
@@ -141,20 +153,13 @@ fn store_steps_use_unit_equipment_and_selected_conference_only() {
         );
         let cards = after.battle_resources.cards.as_ref().unwrap();
         assert_eq!(cards.prestige, 0);
-        let Some(BattleConferenceStores::Active(fronts)) = &cards.conference_stores else {
-            panic!()
-        };
-        let front = &fronts["front"];
-        let (spent, untouched) = if elite {
-            (front.elite_store.as_ref().unwrap(), &front.store)
-        } else {
-            (&front.store, front.elite_store.as_ref().unwrap())
-        };
-        assert_eq!(untouched.len(), 5);
-        assert_eq!(spent.len(), 2);
-        assert_eq!(spent[0].price, if elite { 18 } else { 9 });
-        crate::transition::undo_delta(&mut after, transition.delta()).unwrap();
-        assert_eq!(after, before);
+        let (stock, other) = stores(&before, elite);
+        let (remaining, untouched) = stores(&after, elite);
+        assert_eq!(untouched, other);
+        // One step and both tank rows are spent. Infantry and medic remain.
+        assert_eq!(remaining, [stock[0].clone(), stock[4].clone()]);
+        assert_eq!(remaining[0].price, if elite { 18 } else { 9 });
+        undo_step(&mut after, &before, &transition);
     }
 }
 
@@ -162,9 +167,13 @@ fn store_steps_use_unit_equipment_and_selected_conference_only() {
 fn store_specialists_rebuild_inactive_queue_and_undo() {
     for (deployment, elite) in [(true, false), (true, true), (false, true)] {
         let mut session = battle(deployment, 10);
-        let before = session.state_for_tests().clone();
-        let t = buy(&mut session, elite, "spec__x__medic").unwrap();
+        let (before, t) = player_step(&mut session, ACTOR, buy(0, elite, "spec__x__medic"));
+        assert_eq!(t.events(), &[DomainEvent::PrestigeChanged]);
         let mut after = session.state_for_tests().clone();
+        let (stock, other) = stores(&before, elite);
+        let (remaining, untouched) = stores(&after, elite);
+        assert_eq!(untouched, other);
+        assert_eq!(remaining, &stock[..4]);
         let unit = &after.units[&UNIT];
         assert_eq!(unit.specialists[0].active, deployment);
         assert_eq!(unit.experience, 115);
@@ -180,8 +189,7 @@ fn store_specialists_rebuild_inactive_queue_and_undo() {
                 vec![RecoveryLoss::Specialist(0)]
             }
         );
-        crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-        assert_eq!(after, before);
+        undo_step(&mut after, &before, &t);
     }
 }
 
@@ -189,19 +197,16 @@ fn store_specialists_rebuild_inactive_queue_and_undo() {
 fn failed_store_debits_never_consume_stock_or_prestige() {
     for elite in [false, true] {
         let mut session = battle(true, 1);
-        let before = session.state_for_tests().clone();
         assert_eq!(
-            buy(&mut session, elite, "step__x__n"),
-            Err(RuleRejection::InsufficientResources.into())
+            player_failure(&mut session, ACTOR, buy(0, elite, "step__x__n")),
+            SimulationError::Rejected(RuleRejection::InsufficientResources)
         );
-        assert_eq!(session.state_for_tests(), &before);
     }
     let mut session = battle(true, 100);
-    buy(&mut session, false, "eq__x__n__tank").unwrap();
-    let before = session.state_for_tests().clone();
+    let purchase = player_step(&mut session, ACTOR, buy(0, false, "eq__x__n__tank"));
     assert_eq!(
-        buy(&mut session, false, "step__x__n"),
-        Err(RuleRejection::InsufficientResources.into())
+        player_failure(&mut session, ACTOR, buy(1, false, "step__x__n")),
+        SimulationError::Rejected(RuleRejection::InsufficientResources)
     );
-    assert_eq!(session.state_for_tests(), &before);
+    undo_all(&mut session.state_for_tests().clone(), [purchase]);
 }

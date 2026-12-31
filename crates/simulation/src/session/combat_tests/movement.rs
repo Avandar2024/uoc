@@ -1,5 +1,6 @@
 //! Headless movement fixtures on the four-cell diamond 1 → {2, 3} → 4.
 use super::*;
+use crate::test_support::{player_failure, player_step, undo_all};
 
 const VIA: HexId = HexId(2);
 
@@ -24,14 +25,13 @@ fn intent(route: &[HexId]) -> ActionIntent {
     )
 }
 
+#[track_caller]
 fn reject(s: &mut SimulationSession, route: &[HexId]) {
-    let before = s.state.clone();
     assert_eq!(
-        s.player_seat(F).submit(intent(route)),
-        Err(RuleRejection::IllegalRoute.into()),
+        player_failure(s, F, intent(route)),
+        SimulationError::Rejected(RuleRejection::IllegalRoute),
         "route {route:?}"
     );
-    assert_eq!(s.state, before);
 }
 
 #[test]
@@ -54,9 +54,8 @@ fn equal_cost_ties_and_cheaper_detours_preserve_the_submitted_path() {
             steps: 1,
         },
     );
-    let before = s.state.clone();
     for (route, remaining) in [(via_two, 0), (via_three, 2)] {
-        let t = s.player_seat(F).submit(intent(&route)).unwrap();
+        let (before, t) = player_step(&mut s, F, intent(&route));
         let unit = &s.state.units[&A];
         assert_eq!(
             (unit.at, unit.move_points, unit.action_points),
@@ -77,21 +76,11 @@ fn equal_cost_ties_and_cheaper_detours_preserve_the_submitted_path() {
             (route[1] == VIA).then_some(F)
         );
         assert_eq!(s.state.rng, before.rng);
-        let record = s.state.action_history().last().unwrap();
-        assert_eq!(record.ordinal(), before.turn.action_ordinal);
-        assert_eq!(
-            record.action(),
-            &GameAction::Move {
-                unit_id: A,
-                route: route.to_vec()
-            }
-        );
         assert!(
             t.events()
                 .contains(&DomainEvent::UnitMoved { unit: A, to: BACK })
         );
-        crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
-        assert_eq!(s.state, before);
+        undo_all(&mut s.state, [(before, t)]);
     }
 }
 
@@ -106,9 +95,8 @@ fn check_direct_step(s: &mut SimulationSession, allowed: bool) {
     );
     assert_eq!(s.state, before);
     if allowed {
-        let t = s.player_seat(F).submit(intent(&route)).unwrap();
-        crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
-        assert_eq!(s.state, before);
+        let t = player_step(s, F, intent(&route));
+        undo_all(&mut s.state, [t]);
     } else {
         reject(s, &route);
     }
@@ -185,11 +173,9 @@ fn visible_control_stops_a_route_and_cannot_be_crossed_directly() {
     s.state.visibility.hidden_hexes.get_mut(&F).unwrap().clear();
     assert_eq!(s.movement_route(F, A, BACK).unwrap(), None);
     reject(&mut s, &[FROM, VIA, BACK]);
-    let before = s.state.clone();
-    let t = s.player_seat(F).submit(intent(&[FROM, VIA])).unwrap();
+    let step = player_step(&mut s, F, intent(&[FROM, VIA]));
     assert_eq!(s.state.units[&A].move_points, 0);
-    crate::transition::undo_delta(&mut s.state, t.delta()).unwrap();
-    assert_eq!(s.state, before);
+    undo_all(&mut s.state, [step]);
     s.state
         .visibility
         .hidden_hexes
@@ -229,12 +215,10 @@ fn late_rejections_never_publish_intermediate_captures() {
         .insert(TARGET);
     reject(&mut s, &[FROM, TARGET, BACK]);
     s.state.ownership.hex_owner.remove(&BACK);
-    let before = s.state.clone();
     assert_eq!(
-        s.player_seat(F).submit(intent(&[FROM, VIA, BACK])),
-        Err(SimulationError::MissingActionInputs(ActionKind::Move))
+        player_failure(&mut s, F, intent(&[FROM, VIA, BACK])),
+        SimulationError::MissingActionInputs(ActionKind::Move)
     );
-    assert_eq!(s.state, before);
 }
 
 #[test]
@@ -251,19 +235,18 @@ fn movement_requires_available_points_and_rechecks_them_after_each_commit() {
             s.movement_route(F, A, VIA),
             Err(RuleRejection::UnitIneligible.into())
         );
-        assert_eq!(
-            s.player_seat(F).submit(intent(&[FROM, VIA])),
-            Err(RuleRejection::UnitIneligible.into())
-        );
         assert_eq!(s.state, before);
+        assert_eq!(
+            player_failure(&mut s, F, intent(&[FROM, VIA])),
+            SimulationError::Rejected(RuleRejection::UnitIneligible)
+        );
     }
 
     let mut s = marching_session();
     s.state.visibility.intel_positions.insert(F, [BACK].into());
     s.state.visibility.intel_markers.insert(F, [BACK].into());
-    let original = s.state.clone();
     assert_eq!(s.movement_route(F, A, BACK).unwrap(), None);
-    let first = s.player_seat(F).submit(intent(&[FROM, VIA])).unwrap();
+    let first = player_step(&mut s, F, intent(&[FROM, VIA]));
     assert_eq!(
         (
             s.state.units[&A].action_points,
@@ -274,14 +257,10 @@ fn movement_requires_available_points_and_rechecks_them_after_each_commit() {
     assert!(!s.state.visibility.hidden_hexes[&F].contains(&BACK));
     assert!(!s.state.visibility.intel_positions[&F].contains(&BACK));
     assert!(!s.state.visibility.intel_markers[&F].contains(&BACK));
-    let middle = s.state.clone();
     let route = s.movement_route(F, A, BACK).unwrap().unwrap();
     assert_eq!(route, [VIA, BACK]);
     let action = GameAction::Move { unit_id: A, route };
-    let second = s
-        .player_seat(F)
-        .submit(ActionIntent::new(1, action))
-        .unwrap();
+    let second = player_step(&mut s, F, ActionIntent::new(1, action));
     assert_eq!(
         (
             s.state.units[&A].action_points,
@@ -290,8 +269,5 @@ fn movement_requires_available_points_and_rechecks_them_after_each_commit() {
         (1, 0)
     );
     assert_eq!(s.state.revision(), 2);
-    crate::transition::undo_delta(&mut s.state, second.delta()).unwrap();
-    assert_eq!(s.state, middle);
-    crate::transition::undo_delta(&mut s.state, first.delta()).unwrap();
-    assert_eq!(s.state, original);
+    undo_all(&mut s.state, [first, second]);
 }

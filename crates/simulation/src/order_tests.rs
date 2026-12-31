@@ -1,4 +1,4 @@
-use crate::test_support::{assert_recorded, undo_all};
+use crate::test_support::{player_failure, player_step, undo_all, undo_step};
 use crate::*;
 use uoc_domain::*;
 use uoc_spatial::{HexMap, LandSea, legacy_grid::LegacyGrid};
@@ -152,17 +152,10 @@ fn battle(
     edit(&mut data);
     session.with_order_inputs(data).unwrap()
 }
-fn submit(s: &mut SimulationSession, a: GameAction) -> SimulationResult<Transition> {
-    let intent = ActionIntent::new(s.revision(), a);
-    s.player_seat(F).submit(intent)
-}
 
 #[track_caller]
 fn step(s: &mut SimulationSession, a: GameAction) -> (GameState, Transition) {
-    let before = s.state_for_tests().clone();
-    let t = submit(s, a).unwrap();
-    assert_recorded(&before, s.state_for_tests());
-    (before, t)
+    player_step(s, F, ActionIntent::new(s.revision(), a))
 }
 
 // Undo on a copy: the session itself is modified only through the player seat.
@@ -189,15 +182,12 @@ fn round_trip(
     }
     let mut after = s.state_for_tests().clone();
     check(&after, &t, &before);
-    undo_all(&mut after, [(before, t)]);
+    undo_step(&mut after, &before, &t);
 }
 
 #[track_caller]
 fn failure(s: &mut SimulationSession, a: GameAction) -> SimulationError {
-    let before = s.state_for_tests().clone();
-    let error = submit(s, a).unwrap_err();
-    assert_eq!(s.state_for_tests(), &before);
-    error
+    player_failure(s, F, ActionIntent::new(s.revision(), a))
 }
 
 #[track_caller]
@@ -306,7 +296,7 @@ fn bridges_require_control_and_stay_pending() {
                 assert!(s.battle_resources.orders.repairing.contains(&edge));
                 assert!(s.infrastructure.destroyed_bridges.contains(&edge));
             } else {
-                assert_eq!(s.infrastructure.pontoon_bridges[&edge], true)
+                assert!(s.infrastructure.pontoon_bridges[&edge]);
             }
         });
     }

@@ -426,6 +426,7 @@ pub fn authority_boundary() {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{player_failure, player_step, undo_all};
     use std::sync::Arc;
     use uoc_domain::{HexId, PhaseKind};
     use uoc_spatial::HexMap;
@@ -437,34 +438,29 @@ mod tests {
         scenario.deployment_enabled.insert(first, true);
         scenario.deployment_enabled.insert(second, true);
         let mut session = SimulationSession::from_scenario(&scenario).unwrap();
-        let initial = session.state.clone();
         let start = ActionIntent::new(0, GameAction::DeploymentStart);
         assert_eq!(
-            session.player_seat(second).submit(start.clone()),
-            Err(SimulationError::PermissionDenied)
+            player_failure(&mut session, second, start.clone()),
+            SimulationError::PermissionDenied
         );
         assert_eq!(
-            session.player_seat(first).submit(start),
-            Err(SimulationError::NotImplemented("deployment_start"))
+            player_failure(&mut session, first, start),
+            SimulationError::NotImplemented("deployment_start")
         );
-        assert_eq!(session.state, initial);
         let end = |revision| ActionIntent::new(revision, GameAction::DeploymentEnd);
-        let t = session.player_seat(first).submit(end(0)).unwrap();
-        let incoming = session.state.clone();
+        let handoff = player_step(&mut session, first, end(0));
         assert_eq!(
-            session.player_seat(first).submit(end(1)),
-            Err(SimulationError::PermissionDenied)
+            player_failure(&mut session, first, end(1)),
+            SimulationError::PermissionDenied
         );
         assert_eq!(
-            session.player_seat(second).submit(end(0)),
-            Err(SimulationError::StaleCommand {
+            player_failure(&mut session, second, end(0)),
+            SimulationError::StaleCommand {
                 expected: 0,
                 actual: 1
-            })
+            }
         );
-        assert_eq!(session.state, incoming);
-        crate::transition::undo_delta(&mut session.state, t.delta()).unwrap();
-        assert_eq!(session.state, initial);
+        undo_all(&mut session.state, [handoff]);
     }
 
     #[test]
@@ -556,14 +552,17 @@ mod tests {
             },
         );
         let mut session = SimulationSession::from_state(state);
-        let result = session.player_seat(FactionId(2)).submit(ActionIntent::new(
+        let intent = ActionIntent::new(
             0,
             GameAction::Move {
                 unit_id: uoc_domain::UnitId(1),
                 route: vec![HexId(1)],
             },
-        ));
-        assert_eq!(result, Err(SimulationError::PermissionDenied));
+        );
+        assert_eq!(
+            player_failure(&mut session, FactionId(2), intent),
+            SimulationError::PermissionDenied
+        );
         assert_eq!(session.revision(), 0);
     }
     #[test]
@@ -592,14 +591,17 @@ mod tests {
         let view = session.observe(FactionId(1)).unwrap();
         assert_eq!(view.revision(), 0);
         assert_eq!(view.own_units().len(), 1);
-        let result = session.player_seat(FactionId(1)).submit(ActionIntent::new(
+        let intent = ActionIntent::new(
             0,
             GameAction::Move {
                 unit_id: uoc_domain::UnitId(1),
                 route: vec![HexId(1)],
             },
-        ));
-        assert_eq!(result, Err(SimulationError::NotImplemented("action_move")));
+        );
+        assert_eq!(
+            player_failure(&mut session, FactionId(1), intent),
+            SimulationError::NotImplemented("action_move")
+        );
         assert_eq!(session.revision(), 0);
     }
 }

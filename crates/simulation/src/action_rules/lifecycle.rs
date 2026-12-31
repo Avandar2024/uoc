@@ -339,21 +339,20 @@ mod tests {
 
     #[test]
     fn prepared_hub_status_patches_are_faction_scoped_and_reversible() {
-        let mut state = state();
-        let original = state.clone();
-        let patches = prepare_hub_supply_updates(&state, &BTreeSet::from([HexId(10)])).unwrap();
-        assert_eq!(patches.len(), 2);
-        let delta = StateDelta {
-            before_revision: 0,
-            after_revision: 1,
-            patches,
-        };
-        crate::transition::apply_delta(&mut state, &delta).unwrap();
-        assert_eq!(state.supply_hubs[&SupplyHubId(1)].in_supply, Some(true));
-        assert_eq!(state.supply_hubs[&SupplyHubId(2)].in_supply, Some(false));
-        assert_eq!(state.supply_hubs[&SupplyHubId(3)].in_supply, Some(true));
-        crate::transition::undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, original);
+        crate::test_support::round_trip_patches(
+            &mut state(),
+            |state| {
+                let patches =
+                    prepare_hub_supply_updates(state, &BTreeSet::from([HexId(10)])).unwrap();
+                assert_eq!(patches.len(), 2);
+                patches
+            },
+            |state, _| {
+                assert_eq!(state.supply_hubs[&SupplyHubId(1)].in_supply, Some(true));
+                assert_eq!(state.supply_hubs[&SupplyHubId(2)].in_supply, Some(false));
+                assert_eq!(state.supply_hubs[&SupplyHubId(3)].in_supply, Some(true));
+            },
+        );
     }
 
     #[test]

@@ -59,6 +59,28 @@ results, events and history with the existing fixtures. A rejection must leave
 state untouched. Apply followed by undo must restore all authoritative state,
 including revision, RNG, fog and affected caches.
 
+### Transaction fixtures
+
+The [simulation test helpers](../crates/simulation/src/test_support.rs)
+check the submitted actor and action, both delta revisions, the RNG change
+sequence and the action ordinal. EndTurn, DeploymentEnd and final settlement
+of a timed game clear history. Other successful commands append a record with
+the pre-command ordinal. Each successful command advances that ordinal once.
+
+- Use `player_step` and `player_failure` to exercise an authenticated seat
+  with an explicit intent. Use `round_trip` or `checked_step` for direct
+  rule fixtures that act as the current human player.
+- Pass successful steps to `undo_all` in commit order. It undoes them in
+  reverse and compares the complete state at each step. For a deliberately
+  conflicting edit, `assert_undo_failure` checks that the conflict survives.
+- Use `round_trip_patches` for isolated patch producers. It checks the applied
+  state, restores the original and compares the regenerated patches in order.
+
+Run `./scripts/dev python3 -u scripts/test_progress.py --mode simulation --heartbeat 5`
+for the synthetic fixtures. The `control` mode also runs installed scenarios
+with [local assets](LOCAL_GAME_ASSETS.md), including St. Vith truck placement,
+deployment handoff, combat supply refresh and HQ emergency supply.
+
 ## Domain model and migration plan
 
 The following design guides new work in `uoc-simulation`. The first round of

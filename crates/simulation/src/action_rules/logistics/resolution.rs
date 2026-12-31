@@ -260,39 +260,47 @@ mod tests {
 
     #[test]
     fn staged_rewrites_keep_each_predecessor_and_undo_exactly() {
-        use crate::transition::{StateDelta, apply_delta, undo_delta};
+        use crate::test_support::round_trip_patches;
         let mut state =
             crate::SimulationSession::from_scenario(&uoc_scenario::fixtures::synthetic_duel())
                 .unwrap()
                 .state_for_tests()
                 .clone();
         state.supply_hubs = (1..=3).map(|i| (SupplyHubId(i), hub(i, true))).collect();
-        let base = state.clone();
-        let mut stage = HubStage::new(&state.supply_hubs);
         let id = SupplyHubId(3);
-        stage.write(id, None).unwrap();
-        assert!(stage.staged(id).is_none());
-        assert_eq!(stage.base[&id].at, HexId(3));
-        let mut new = hub(3, false);
-        new.at = HexId(7);
-        stage.write(id, Some(new.clone())).unwrap();
-        new.trucks = 4;
-        stage.write(id, Some(new.clone())).unwrap();
-        stage.write(SupplyHubId(2), None).unwrap();
-        stage.write(SupplyHubId(4), Some(hub(4, true))).unwrap();
-        assert_eq!(
-            stage.live_ids().collect::<Vec<_>>(),
-            [SupplyHubId(4), id, SupplyHubId(1)]
+        round_trip_patches(
+            &mut state,
+            |state| {
+                let mut stage = HubStage::new(&state.supply_hubs);
+                stage.write(id, None).unwrap();
+                assert!(stage.staged(id).is_none());
+                assert_eq!(stage.base[&id].at, HexId(3));
+                let mut new = hub(3, false);
+                new.at = HexId(7);
+                stage.write(id, Some(new.clone())).unwrap();
+                new.trucks = 4;
+                stage.write(id, Some(new)).unwrap();
+                stage.write(SupplyHubId(2), None).unwrap();
+                stage.write(SupplyHubId(4), Some(hub(4, true))).unwrap();
+                assert_eq!(
+                    stage.live_ids().collect::<Vec<_>>(),
+                    [SupplyHubId(4), id, SupplyHubId(1)]
+                );
+                stage.log.into_iter().map(HubOutcome::into_patch).collect()
+            },
+            |state, before| {
+                let mut expected = hub(3, false);
+                expected.at = HexId(7);
+                expected.trucks = 4;
+                assert_eq!(state.supply_hubs[&id], expected);
+                assert_eq!(
+                    state.supply_hubs[&SupplyHubId(1)],
+                    before.supply_hubs[&SupplyHubId(1)]
+                );
+                assert!(!state.supply_hubs.contains_key(&SupplyHubId(2)));
+                assert_eq!(state.supply_hubs[&SupplyHubId(4)], hub(4, true));
+            },
         );
-        let delta = StateDelta {
-            before_revision: 0,
-            after_revision: 1,
-            patches: stage.log.into_iter().map(HubOutcome::into_patch).collect(),
-        };
-        apply_delta(&mut state, &delta).unwrap();
-        assert_eq!(state.supply_hubs[&id], new);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, base);
     }
 
     #[test]

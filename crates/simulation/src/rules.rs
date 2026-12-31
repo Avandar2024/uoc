@@ -488,7 +488,10 @@ pub(crate) fn execute_with(
 mod action_tests {
     use super::*;
     use crate::RuleRejection;
-    use crate::test_support::{assert_failure, checked_step, rejections, round_trip, undo_all};
+    use crate::test_support::{
+        assert_failure, assert_undo_failure, checked_step, rejections, round_trip, undo_all,
+        undo_step,
+    };
     use std::sync::Arc;
     use uoc_domain::ActionKind;
     use uoc_domain::{ActionActor, FactionId, HexId};
@@ -1297,14 +1300,10 @@ mod action_tests {
             uoc_domain::ActionKind::DebugEndGame.spec().access,
             ActionAccess::TrustedDebug
         );
-        let command = IssuedCommand::for_tests(
-            0,
-            ActionActor::Human(FactionId(1)),
+        assert_failure(
+            &mut state,
             GameAction::StartTurn { complete: true },
-        );
-        assert_eq!(
-            execute_with(&mut state, command, &LegacyRulesUnderReconstruction),
-            Err(SimulationError::PermissionDenied)
+            SimulationError::PermissionDenied,
         );
     }
     // ---- M2: action-record lifecycle, phase transitions and reversible deltas ----
@@ -1318,17 +1317,26 @@ mod action_tests {
             state: &GameState,
             _command: &IssuedCommand,
         ) -> Result<ProposedAction, SimulationError> {
-            let mut rng_after = state.rng().clone();
-            rng_after.algorithm_tag = "test-rng".into();
-            rng_after.state_bytes = vec![1, 2, 3];
+            let intermediate = crate::DeterministicRandomState {
+                algorithm_tag: "test-rng".into(),
+                state_bytes: vec![1, 2],
+            };
+            let mut rng_after = intermediate.clone();
+            rng_after.state_bytes.push(3);
             Ok(ProposedAction {
                 delta: StateDelta {
                     before_revision: state.revision(),
                     after_revision: state.revision() + 1,
-                    patches: vec![StatePatch::Rng(Change {
-                        before: state.rng().clone(),
-                        after: rng_after,
-                    })],
+                    patches: vec![
+                        StatePatch::Rng(Change {
+                            before: state.rng().clone(),
+                            after: intermediate.clone(),
+                        }),
+                        StatePatch::Rng(Change {
+                            before: intermediate,
+                            after: rng_after,
+                        }),
+                    ],
                 },
                 events: Vec::new(),
                 history: HistoryEffect::Record,
@@ -1382,8 +1390,7 @@ mod action_tests {
             &[2, 0, 4]
         );
         assert_eq!(state.revision(), original.revision() + 1);
-        crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-        assert_eq!(state, original);
+        undo_step(&mut state, &original, &transition);
     }
 
     #[test]
@@ -1440,12 +1447,23 @@ mod action_tests {
         );
         assert_eq!(state.action_history()[1].action(), &GameAction::Surrender);
         assert_eq!(state.rng().algorithm_tag, "test-rng");
+        assert_eq!(state.rng().state_bytes, [1, 2, 3]);
+        let mut changes = transition.rng_changes();
+        let (start, middle) = changes.next().unwrap();
+        assert_eq!(start, original.rng());
+        assert_eq!(middle.state_bytes, [1, 2]);
+        assert_eq!(changes.next(), Some((middle, state.rng())));
+        assert_eq!(changes.next(), None);
 
-        crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-        assert_eq!(
-            state, original,
-            "undo must restore revision, RNG and history exactly"
+        // History and ordinal are undone before the RNG conflict is noticed.
+        let mut divergent = state.clone();
+        divergent.rng.state_bytes.push(4);
+        assert_undo_failure(
+            &mut divergent,
+            &transition,
+            SimulationError::InvalidPatch("rng mismatch"),
         );
+        undo_step(&mut state, &original, &transition);
     }
 
     #[test]
@@ -1460,14 +1478,11 @@ mod action_tests {
         .unwrap();
         *state.action_history.last_mut().unwrap() =
             ActionRecord::new(1, ActionActor::Human(FactionId(1)), GameAction::EndTurn);
-        let before = state.clone();
-        assert_eq!(
-            crate::transition::undo_delta(&mut state, transition.delta()),
-            Err(SimulationError::InvalidPatch(
-                "action history tail mismatch"
-            ))
+        assert_undo_failure(
+            &mut state,
+            &transition,
+            SimulationError::InvalidPatch("action history tail mismatch"),
         );
-        assert_eq!(state, before);
     }
 
     #[test]
@@ -1499,23 +1514,37 @@ mod action_tests {
     }
 
     #[test]
-    fn phase_boundary_rejects_ordinal_overflow_before_commit() {
-        let mut state = bootstrapped();
-        state.turn.action_ordinal = u64::MAX;
-        let original = state.clone();
-        let result = run(
-            &mut state,
-            FactionId(1),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        );
-        assert_eq!(
-            result,
-            Err(SimulationError::InvariantViolation {
-                reason: "action ordinal overflow",
-            })
-        );
-        assert_eq!(state, original);
+    fn phase_boundaries_accept_the_last_revision_and_ordinal_then_reject_overflow() {
+        for (deploying, action) in [
+            (false, GameAction::EndTurn),
+            (true, GameAction::DeploymentEnd),
+        ] {
+            let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+            scenario.deployment_enabled.insert(FactionId(1), deploying);
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+
+            state.turn.action_ordinal = u64::MAX;
+            assert_failure(
+                &mut state,
+                action.clone(),
+                SimulationError::InvariantViolation {
+                    reason: "action ordinal overflow",
+                },
+            );
+            state.turn.action_ordinal = u64::MAX - 1;
+            state.revision = u64::MAX;
+            assert_failure(
+                &mut state,
+                action.clone(),
+                SimulationError::RevisionOverflow,
+            );
+
+            state.revision = u64::MAX - 1;
+            round_trip(&mut state, action, |state, _, _| {
+                assert_eq!(state.revision(), u64::MAX);
+                assert_eq!(state.turn().action_ordinal, u64::MAX);
+            });
+        }
     }
 
     #[test]
@@ -1529,89 +1558,79 @@ mod action_tests {
             &RecordAndRng,
         )
         .unwrap();
-        let recorded = state.clone();
-        let boundary = run(
+        let boundary = checked_step(&mut state, GameAction::EndTurn);
+        assert_undo_failure(
             &mut state,
-            FactionId(1),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
-        assert!(state.action_history().is_empty());
-        assert_eq!(
-            state.turn().action_ordinal,
-            recorded.turn().action_ordinal + 1
+            &record,
+            SimulationError::StaleCommand {
+                expected: 1,
+                actual: 2,
+            },
         );
-        let advanced = state.clone();
-        assert!(matches!(
-            crate::transition::undo_delta(&mut state, record.delta()),
-            Err(SimulationError::StaleCommand { .. })
-        ));
-        assert_eq!(state, advanced);
-        crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
-        assert_eq!(state, recorded);
-        crate::transition::undo_delta(&mut state, record.delta()).unwrap();
-        assert_eq!(state, original);
+        undo_all(&mut state, [(original, record), boundary]);
     }
 
     #[test]
     fn end_turn_advances_phase_clears_history_and_keeps_the_ordinal() {
         let mut state = bootstrapped();
-        let original = state.clone();
-        let transition = run(
-            &mut state,
-            FactionId(1),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
-
-        assert_eq!(state.revision(), 1);
-        assert_eq!(state.turn().turn, 1);
-        assert_eq!(state.turn().phase_index, 1);
-        assert_eq!(state.turn().active_faction, FactionId(2));
-        assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
-        assert_eq!(state.turn().action_ordinal, 2);
-        assert!(
-            state.action_history().is_empty(),
-            "EndTurn.apply clears ar_list"
-        );
-        assert_eq!(transition.events(), &[DomainEvent::TurnBoundary]);
-
-        crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-        assert_eq!(state, original);
+        round_trip(&mut state, GameAction::EndTurn, |state, transition, _| {
+            assert_eq!(state.revision(), 1);
+            assert_eq!(state.turn().turn, 1);
+            assert_eq!(state.turn().phase_index, 1);
+            assert_eq!(state.turn().active_faction, FactionId(2));
+            assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
+            assert_eq!(state.turn().action_ordinal, 2);
+            assert!(state.action_history().is_empty());
+            assert_eq!(transition.events(), &[DomainEvent::TurnBoundary]);
+        });
     }
 
     #[test]
     fn end_turn_wraps_to_the_next_turn_and_rejects_completed_games() {
-        let mut scenario = uoc_scenario::fixtures::synthetic_duel();
-        scenario.balance.base_num_turns = 1;
-        let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+        for turns in [1, 2] {
+            let mut scenario = uoc_scenario::fixtures::synthetic_duel();
+            scenario.balance.base_num_turns = turns;
+            let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
+            // Isolate the last seat's handoff from StartTurn preparation.
+            state.turn.phase_index = 1;
+            state.turn.active_faction = FactionId(2);
+            state.turn.phase_kind = PhaseKind::Playing;
 
-        // Test-only shortcut: a faithful StartTurn is still unported.
-        state.turn.phase_index = 1;
-        state.turn.active_faction = FactionId(2);
-        state.turn.phase_kind = PhaseKind::Playing;
+            round_trip(&mut state, GameAction::EndTurn, |state, _, _| {
+                if turns == 1 {
+                    assert_eq!(state.turn().phase_kind, PhaseKind::Completed);
+                    assert_eq!(state.turn().turn, 1);
+                } else {
+                    assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
+                    assert_eq!(state.turn().turn, 2);
+                    assert_eq!(state.turn().phase_index, 0);
+                    assert_eq!(state.turn().active_faction, FactionId(1));
+                }
+                assert_failure(state, GameAction::EndTurn, SimulationError::InvalidPhase);
+            });
+        }
+    }
 
-        run(
-            &mut state,
-            FactionId(2),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
-        assert_eq!(state.turn().phase_kind, PhaseKind::Completed);
-        assert_eq!(state.turn().turn, 1);
-
-        let completed = state.clone();
-        let rejected = run(
-            &mut state,
-            FactionId(2),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        );
-        assert_eq!(rejected, Err(SimulationError::InvalidPhase));
-        assert_eq!(state, completed);
+    #[test]
+    fn untimed_completion_records_the_command_and_undo_restores_play() {
+        use crate::BattleOutcome;
+        for (action, outcome, surrendered_by) in [
+            (GameAction::EndGame, BattleOutcome::Victory, None),
+            (
+                GameAction::Surrender,
+                BattleOutcome::Surrender,
+                Some(FactionId(1)),
+            ),
+        ] {
+            let mut state = bootstrapped();
+            round_trip(&mut state, action, |state, transition, _| {
+                assert_eq!(state.turn().phase_kind, PhaseKind::Completed);
+                assert_eq!(state.battle_resources().outcome, Some(outcome));
+                assert_eq!(state.battle_resources().surrendered_by, surrendered_by);
+                assert_eq!(transition.events(), &[DomainEvent::TurnBoundary]);
+                assert_failure(state, GameAction::EndTurn, SimulationError::InvalidPhase);
+            });
+        }
     }
 
     #[test]
@@ -1664,11 +1683,11 @@ mod action_tests {
         let mut scenario = uoc_scenario::fixtures::synthetic_duel();
         scenario.turn_sequence.reverse();
         let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
-        let original = state.clone();
         let rules = LegacyRulesUnderReconstruction;
         let outgoing = FactionId(2);
         let incoming = FactionId(1);
-        let end = run(&mut state, outgoing, GameAction::EndTurn, &rules).unwrap();
+        assert_eq!(state.turn().active_faction, outgoing);
+        let (original, end) = checked_step(&mut state, GameAction::EndTurn);
         let waiting = state.clone();
         assert_eq!(state.turn().active_faction, incoming);
         for (actor, action, error) in [
@@ -1687,16 +1706,16 @@ mod action_tests {
             assert_eq!(run(&mut state, actor, action, &rules), Err(error));
             assert_eq!(state, waiting);
         }
-        crate::transition::undo_delta(&mut state, end.delta()).unwrap();
-        assert_eq!(state, original);
+        undo_step(&mut state, &original, &end);
         assert_eq!(
             run(&mut state, incoming, GameAction::EndTurn, &rules),
             Err(SimulationError::PermissionDenied)
         );
         assert_eq!(state, original);
         let replayed = run(&mut state, outgoing, GameAction::EndTurn, &rules).unwrap();
-        assert_eq!(replayed.delta(), end.delta());
+        assert_eq!(replayed, end);
         assert_eq!(state, waiting);
+        undo_step(&mut state, &original, &replayed);
     }
 
     #[test]
@@ -1731,17 +1750,11 @@ mod action_tests {
         let mut scenario = uoc_scenario::fixtures::synthetic_duel();
         scenario.deployment_enabled.insert(FactionId(1), true);
         let mut deploying = crate::bootstrap::state_from_scenario(&scenario).unwrap();
-        let deploying_original = deploying.clone();
-        assert_eq!(
-            run(
-                &mut deploying,
-                FactionId(1),
-                GameAction::EndTurn,
-                &LegacyRulesUnderReconstruction
-            ),
-            Err(SimulationError::InvalidPhase)
+        assert_failure(
+            &mut deploying,
+            GameAction::EndTurn,
+            SimulationError::InvalidPhase,
         );
-        assert_eq!(deploying, deploying_original);
     }
 
     #[test]
@@ -1791,18 +1804,7 @@ mod action_tests {
                     area: inside.then_some(at).into_iter().collect(),
                 },
             );
-            let before = state.clone();
-            assert_eq!(
-                run(
-                    &mut state,
-                    FactionId(1),
-                    action.clone(),
-                    &LegacyRulesUnderReconstruction
-                )
-                .unwrap_err(),
-                expected
-            );
-            assert_eq!(state, before);
+            assert_failure(&mut state, action.clone(), expected);
         }
     }
 
@@ -1856,7 +1858,6 @@ mod action_tests {
                 unit.active_steps = steps;
                 unit.suppressed_steps = 0;
                 unit.supply_level = supply;
-                let before = state.clone();
                 let unit_id = UnitId(id);
                 let fp_identifier = ForcePoolIdentifier(identifier.into());
                 let action = if elite {
@@ -1871,17 +1872,11 @@ mod action_tests {
                     }
                 };
                 let fallback = SimulationError::MissingActionInputs(action.kind());
-                assert_eq!(
-                    run(
-                        &mut state,
-                        FactionId(1),
-                        action,
-                        &LegacyRulesUnderReconstruction
-                    )
-                    .unwrap_err(),
-                    expected.map(SimulationError::Rejected).unwrap_or(fallback)
+                assert_failure(
+                    &mut state,
+                    action,
+                    expected.map(SimulationError::Rejected).unwrap_or(fallback),
                 );
-                assert_eq!(state, before);
             }
         }
     }
@@ -1889,7 +1884,6 @@ mod action_tests {
     #[test]
     fn first_phase_handoff_respects_independent_deployment_flags() {
         use PhaseKind::{AwaitingTurnStart, Deployment, Playing};
-        let rules = LegacyRulesUnderReconstruction;
         for (first, second, next_index, next_kind) in [
             (false, false, 1, AwaitingTurnStart),
             (false, true, 1, Deployment),
@@ -1902,7 +1896,7 @@ mod action_tests {
             scenario.deployment_enabled.insert(seats[0], first);
             scenario.deployment_enabled.insert(seats[1], second);
             let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
-            let original = state.clone();
+            assert_eq!(state.turn().active_faction, seats[0]);
             assert_eq!(
                 state.turn().phase_kind,
                 if first { Deployment } else { Playing }
@@ -1912,7 +1906,7 @@ mod action_tests {
             } else {
                 GameAction::EndTurn
             };
-            let boundary = run(&mut state, seats[0], action, &rules).unwrap();
+            let boundary = checked_step(&mut state, action);
             assert_eq!(state.turn().phase_index, next_index);
             assert_eq!(state.turn().active_faction, seats[next_index]);
             assert_eq!(state.turn().phase_kind, next_kind);
@@ -1920,27 +1914,19 @@ mod action_tests {
             assert!(!state.factions()[&seats[1]].deployed);
             assert!(state.action_history().is_empty());
             if second {
-                let deploying = state.clone();
-                assert_eq!(
-                    run(
-                        &mut state,
-                        seats[1],
-                        GameAction::StartTurn { complete: false },
-                        &rules
-                    ),
-                    Err(SimulationError::InvalidPhase)
+                assert_failure(
+                    &mut state,
+                    GameAction::StartTurn { complete: false },
+                    SimulationError::InvalidPhase,
                 );
-                assert_eq!(state, deploying);
-                let finish = run(&mut state, seats[1], GameAction::DeploymentEnd, &rules).unwrap();
+                let finish = checked_step(&mut state, GameAction::DeploymentEnd);
                 assert!(state.factions()[&seats[1]].deployed);
                 assert_eq!(state.turn().active_faction, seats[0]);
                 assert_eq!(state.turn().phase_kind, AwaitingTurnStart);
                 assert_eq!(state.turn().turn, 1);
-                crate::transition::undo_delta(&mut state, finish.delta()).unwrap();
-                assert_eq!(state, deploying);
+                undo_all(&mut state, [finish]);
             }
-            crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
-            assert_eq!(state, original);
+            undo_all(&mut state, [boundary]);
         }
     }
 
@@ -1961,29 +1947,21 @@ mod action_tests {
             suppressed.active_steps = 0;
             suppressed.suppressed_steps = 1;
             suppressed.ap_start_turn = false;
-            let before = state.clone();
             let action = if first {
                 GameAction::DeploymentEnd
             } else {
                 GameAction::EndTurn
             };
-            let transition = run(
-                &mut state,
-                FactionId(1),
-                action,
-                &LegacyRulesUnderReconstruction,
-            )
-            .unwrap();
-            assert_eq!(state.turn().phase_kind, PhaseKind::Deployment);
-            for unit in state.units().values() {
-                let mut expected = before.units()[&unit.id].clone();
-                expected.action_points = 0;
-                expected.move_points = 0;
-                expected.hidden_defense = true;
-                assert_eq!(unit, &expected);
-            }
-            crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-            assert_eq!(state, before);
+            round_trip(&mut state, action, |state, _, before| {
+                assert_eq!(state.turn().phase_kind, PhaseKind::Deployment);
+                for unit in state.units().values() {
+                    let mut expected = before.units()[&unit.id].clone();
+                    expected.action_points = 0;
+                    expected.move_points = 0;
+                    expected.hidden_defense = true;
+                    assert_eq!(unit, &expected);
+                }
+            });
         }
     }
 
@@ -2033,30 +2011,27 @@ mod action_tests {
                     .intel_markers
                     .insert(side, [HexId(1)].into());
             }
-            let before = state.clone();
-            let transition = run(
+            assert_eq!(state.turn().active_faction, outgoing);
+            round_trip(
                 &mut state,
-                outgoing,
                 GameAction::EndTurn,
-                &LegacyRulesUnderReconstruction,
-            )
-            .unwrap();
-            assert_eq!(state.supply_hubs()[&id].in_supply, expected);
-            let mut visibility = before.visibility.clone();
-            visibility
-                .intel_positions
-                .get_mut(&incoming)
-                .unwrap()
-                .clear();
-            visibility.intel_markers.get_mut(&incoming).unwrap().clear();
-            assert_eq!(state.visibility, visibility);
-            assert!(
-                transition
-                    .events()
-                    .contains(&DomainEvent::VisibilityChanged { faction: incoming })
+                |state, transition, before| {
+                    assert_eq!(state.supply_hubs()[&id].in_supply, expected);
+                    let mut visibility = before.visibility.clone();
+                    visibility
+                        .intel_positions
+                        .get_mut(&incoming)
+                        .unwrap()
+                        .clear();
+                    visibility.intel_markers.get_mut(&incoming).unwrap().clear();
+                    assert_eq!(state.visibility, visibility);
+                    assert!(
+                        transition
+                            .events()
+                            .contains(&DomainEvent::VisibilityChanged { faction: incoming })
+                    );
+                },
             );
-            crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-            assert_eq!(state, before);
         }
     }
 
@@ -2066,18 +2041,10 @@ mod action_tests {
         scenario.deployment_enabled.insert(FactionId(2), true);
         let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
         state.factions.get_mut(&FactionId(2)).unwrap().deployed = true;
-        let before = state.clone();
-        let boundary = run(
-            &mut state,
-            FactionId(1),
-            GameAction::EndTurn,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
-        assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
-        assert_eq!(state.turn().active_faction, FactionId(2));
-        crate::transition::undo_delta(&mut state, boundary.delta()).unwrap();
-        assert_eq!(state, before);
+        round_trip(&mut state, GameAction::EndTurn, |state, _, _| {
+            assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
+            assert_eq!(state.turn().active_faction, FactionId(2));
+        });
     }
 
     #[test]
@@ -2086,15 +2053,8 @@ mod action_tests {
         scenario.deployment_enabled.insert(FactionId(1), true);
         scenario.deployment_enabled.insert(FactionId(2), true);
         let mut state = crate::bootstrap::state_from_scenario(&scenario).unwrap();
-        let original = state.clone();
-
-        let first = run(
-            &mut state,
-            FactionId(1),
-            GameAction::DeploymentEnd,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
+        assert_eq!(state.turn().active_faction, FactionId(1));
+        let (original, first) = checked_step(&mut state, GameAction::DeploymentEnd);
         assert!(state.factions()[&FactionId(1)].deployed);
         assert!(!state.factions()[&FactionId(2)].deployed);
         assert_eq!(state.turn().phase_index, 1);
@@ -2103,49 +2063,26 @@ mod action_tests {
         assert_eq!(state.turn().action_ordinal, 2);
         assert!(state.action_history().is_empty());
 
-        crate::transition::undo_delta(&mut state, first.delta()).unwrap();
-        assert_eq!(state, original);
-
-        let replayed = run(
-            &mut state,
-            FactionId(1),
-            GameAction::DeploymentEnd,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
-        let between = state.clone();
-        let second = run(
-            &mut state,
-            FactionId(2),
-            GameAction::DeploymentEnd,
-            &LegacyRulesUnderReconstruction,
-        )
-        .unwrap();
+        undo_step(&mut state, &original, &first);
+        let (before, replayed) = checked_step(&mut state, GameAction::DeploymentEnd);
+        assert_eq!(replayed, first);
+        let second = checked_step(&mut state, GameAction::DeploymentEnd);
         assert!(state.factions()[&FactionId(1)].deployed);
         assert!(state.factions()[&FactionId(2)].deployed);
         assert_eq!(state.turn().phase_index, 0);
         assert_eq!(state.turn().active_faction, FactionId(1));
         assert_eq!(state.turn().phase_kind, PhaseKind::AwaitingTurnStart);
         assert_eq!(state.turn().action_ordinal, 3);
-        crate::transition::undo_delta(&mut state, second.delta()).unwrap();
-        assert_eq!(state, between);
-        crate::transition::undo_delta(&mut state, replayed.delta()).unwrap();
-        assert_eq!(state, original);
+        undo_all(&mut state, [(before, replayed), second]);
     }
 
     #[test]
     fn deployment_end_is_rejected_outside_deployment_and_undeployed_phase() {
         let mut state = bootstrapped();
-        let original = state.clone();
-        assert_eq!(
-            run(
-                &mut state,
-                FactionId(1),
-                GameAction::DeploymentEnd,
-                &LegacyRulesUnderReconstruction
-            ),
-            Err(SimulationError::InvalidPhase)
+        assert_failure(
+            &mut state,
+            GameAction::DeploymentEnd,
+            SimulationError::InvalidPhase,
         );
-        assert_eq!(state, original);
     }
 }

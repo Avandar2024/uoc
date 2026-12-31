@@ -288,9 +288,28 @@ mod tests {
         state
     }
 
+    #[track_caller]
+    fn check_refresh(
+        state: &mut GameState,
+        supplied: bool,
+        check: impl FnOnce(&GameState, &GameState),
+    ) {
+        crate::test_support::round_trip_patches(
+            state,
+            |state| {
+                let changes = resolve(state, vec![], |_| supplied).unwrap();
+                let mut patches = Vec::new();
+                let mut events = Vec::new();
+                append_updates(state, changes, &mut patches, &mut events).unwrap();
+                assert_eq!(events, [DomainEvent::HqChanged { hq: HqId(1) }]);
+                patches
+            },
+            check,
+        );
+    }
+
     #[test]
     fn recovery_uses_prior_supply_and_movement_and_round_trips() {
-        use crate::transition::{StateDelta, apply_delta, undo_delta};
         use uoc_domain::ActionKind::Entrench;
         let mut state = outage_fixture(3, crate::StoreItem::Step);
         let id = HqId(1);
@@ -318,28 +337,15 @@ mod tests {
         state.battle_resources = moved.resources;
         state.turn.turn = 3;
         state.hqs.get_mut(&id).unwrap().command_points = 5;
-        let original = state.clone();
-        let changes = resolve(&state, vec![], |_| true).unwrap();
-        let mut patches = Vec::new();
-        let mut events = Vec::new();
-        append_updates(&state, changes, &mut patches, &mut events).unwrap();
-        let delta = StateDelta {
-            before_revision: 0,
-            after_revision: 1,
-            patches,
-        };
-        apply_delta(&mut state, &delta).unwrap();
-        assert_eq!(level(&state.battle_resources), 3);
-        assert!(state.battle_resources.orders.recovery_levels.is_empty());
-        assert_eq!(events, vec![DomainEvent::HqChanged { hq: id }]);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, original);
+        check_refresh(&mut state, true, |state, _| {
+            assert_eq!(level(&state.battle_resources), 3);
+            assert!(state.battle_resources.orders.recovery_levels.is_empty());
+        });
     }
 
     #[test]
     fn weighted_recovery_groups_actions_and_replays_the_same_draw() {
         use crate::state::{COMBAT_STREAM, HqBranchState};
-        use crate::transition::{StateDelta, apply_delta, undo_delta};
         use uoc_domain::ActionKind::{Entrench, MotorPool};
         use uoc_scenario::scenario_rasters::battle::HqBranch::{Engineering, Operations};
 
@@ -389,38 +395,22 @@ mod tests {
             state.battle_resources.orders.branches
         );
         state.turn.turn = 2;
-        let before = state.clone();
-        let proposal = |state: &GameState| {
-            let changes = resolve(state, vec![], |_| true).unwrap();
-            let mut patches = Vec::new();
-            append_updates(state, changes, &mut patches, &mut Vec::new()).unwrap();
-            StateDelta {
-                before_revision: 0,
-                after_revision: 1,
-                patches,
+        check_refresh(&mut state, true, |state, before| {
+            // The first high word for seed zero is 0xe220a839. Ticket 1 of 4
+            // selects Operations, and both terms progress by exactly one.
+            let orders = &state.battle_resources.orders;
+            assert_eq!(orders.branches[&id][&Operations].level, 1);
+            assert_eq!(orders.branches[&id][&Engineering].level, 2);
+            for kind in [Entrench, MotorPool] {
+                assert_eq!(orders.inputs.as_ref().unwrap().terms[&(id, kind)].level, 1);
             }
-        };
-        let delta = proposal(&state);
-        assert_eq!(state, before);
-        apply_delta(&mut state, &delta).unwrap();
-        // The first high word for seed zero is 0xe220a839. Ticket 1 of 4
-        // selects Operations, and both terms progress by exactly one.
-        let orders = &state.battle_resources.orders;
-        assert_eq!(orders.branches[&id][&Operations].level, 1);
-        assert_eq!(orders.branches[&id][&Engineering].level, 2);
-        for kind in [Entrench, MotorPool] {
-            assert_eq!(orders.inputs.as_ref().unwrap().terms[&(id, kind)].level, 1);
-        }
-        assert_ne!(state.rng, before.rng);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, before);
-        assert_eq!(proposal(&state), delta);
+            assert_ne!(state.rng, before.rng);
+        });
     }
 
     #[test]
     fn outage_suppresses_logistics_and_one_branch_and_reuses_battle_salt() {
         use crate::state::{COMBAT_STREAM, HqBranchState};
-        use crate::transition::{StateDelta, apply_delta, undo_delta};
         use uoc_domain::ActionKind::Entrench;
         use uoc_scenario::scenario_rasters::battle::HqBranch::{
             Engineering, Logistics, Operations,
@@ -460,39 +450,24 @@ mod tests {
             ]
             .into(),
         );
-        let before = state.clone();
-        let proposal = |state: &GameState| {
-            let changes = resolve(state, vec![], |_| false).unwrap();
-            let mut patches = Vec::new();
-            append_updates(state, changes, &mut patches, &mut Vec::new()).unwrap();
-            StateDelta {
-                before_revision: 0,
-                after_revision: 1,
-                patches,
-            }
-        };
-        let delta = proposal(&state);
-        assert_eq!(state, before);
-        apply_delta(&mut state, &delta).unwrap();
-        let orders = &state.battle_resources.orders;
-        // (794827 + HQ 1 + u 0 + v 1) % 3 = 0. Using the linear
-        // HexId 3 instead of UV would select Engineering.
-        assert_eq!(orders.hq_salt, Some(794827));
-        assert_eq!(orders.branches[&id][&Logistics].level, 0);
-        assert_eq!(orders.branches[&id][&Operations].level, 1);
-        assert_eq!(orders.branches[&id][&Engineering].level, 1);
-        assert_eq!(
-            orders.inputs.as_ref().unwrap().terms[&(id, Entrench)].level,
-            1
-        );
-        let second = resolve(&state, vec![], |_| false).unwrap();
-        assert_eq!(second.rng, state.rng);
-        assert_eq!(second.resources.orders.hq_salt, orders.hq_salt);
-        assert_eq!(second.resources.orders.branches[&id][&Logistics].level, 0);
-        assert_eq!(second.resources.orders.branches[&id][&Engineering].level, 0);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, before);
-        assert_eq!(proposal(&state), delta);
+        check_refresh(&mut state, false, |state, _| {
+            let orders = &state.battle_resources.orders;
+            // (794827 + HQ 1 + u 0 + v 1) % 3 = 0. Using the linear
+            // HexId 3 instead of UV would select Engineering.
+            assert_eq!(orders.hq_salt, Some(794827));
+            assert_eq!(orders.branches[&id][&Logistics].level, 0);
+            assert_eq!(orders.branches[&id][&Operations].level, 1);
+            assert_eq!(orders.branches[&id][&Engineering].level, 1);
+            assert_eq!(
+                orders.inputs.as_ref().unwrap().terms[&(id, Entrench)].level,
+                1
+            );
+            let second = resolve(state, vec![], |_| false).unwrap();
+            assert_eq!(second.rng, state.rng);
+            assert_eq!(second.resources.orders.hq_salt, orders.hq_salt);
+            assert_eq!(second.resources.orders.branches[&id][&Logistics].level, 0);
+            assert_eq!(second.resources.orders.branches[&id][&Engineering].level, 0);
+        });
     }
 
     #[test]
@@ -517,63 +492,56 @@ mod tests {
         let restored = resolve(&state, vec![], |_| true).unwrap();
         assert_eq!(restored.resources.orders.branches[&id][&Logistics].level, 1);
         state.battle_resources = restored.resources;
-        let outage = resolve(&state, vec![], |_| false).unwrap();
-        assert_eq!(outage.resources.orders.branches[&id][&Logistics].level, 0);
-        assert_eq!(outage.resources.orders.hq_salt, None);
-        assert_eq!(outage.rng, state.rng);
+        check_refresh(&mut state, false, |state, before| {
+            let orders = &state.battle_resources.orders;
+            assert_eq!(orders.branches[&id][&Logistics].level, 0);
+            assert_eq!(orders.hq_salt, None);
+            assert_eq!(state.rng, before.rng);
+        });
     }
 
     #[test]
     fn repeated_outage_reorganizes_before_shedding_and_undo_restores_orders() {
-        use crate::transition::{StateDelta, apply_delta, undo_delta};
         let mut state = outage_fixture(0, crate::StoreItem::Step);
         state
             .battle_resources
             .orders
             .recovery_levels
             .insert(HqId(1), [(uoc_domain::ActionKind::Entrench, 3)].into());
-        let before = state.clone();
-        let changes = resolve(&state, vec![], |_| false).unwrap();
-        let mut patches = Vec::new();
-        let mut events = Vec::new();
-        append_updates(&state, changes, &mut patches, &mut events).unwrap();
-        let delta = StateDelta {
-            before_revision: 0,
-            after_revision: 1,
-            patches,
-        };
-        apply_delta(&mut state, &delta).unwrap();
-        let id = HqId(1);
-        let hq = &state.hqs[&id];
-        assert_eq!((hq.at, hq.supply, hq.command_points), (None, 3, 5));
-        assert_eq!(state.battle_resources.orders.disbanded[&id], 0);
-        assert!(
-            !state
-                .battle_resources
-                .orders
-                .recovery_levels
-                .contains_key(&id)
-        );
-        let input = state.battle_resources.orders.inputs.as_ref().unwrap();
-        assert!(input.pools[&id].is_empty());
-        assert!(!input.upgrades.contains_key(&id));
-        assert_eq!(
-            input.terms[&(id, uoc_domain::ActionKind::Entrench)].level,
-            0
-        );
-        assert_eq!(events, vec![DomainEvent::HqChanged { hq: id }]);
-        assert_eq!(state.stragglers, before.stragglers);
-        undo_delta(&mut state, &delta).unwrap();
-        assert_eq!(state, before);
+        check_refresh(&mut state, false, |state, before| {
+            let id = HqId(1);
+            let hq = &state.hqs[&id];
+            assert_eq!((hq.at, hq.supply, hq.command_points), (None, 3, 5));
+            assert_eq!(state.battle_resources.orders.disbanded[&id], 0);
+            assert!(
+                !state
+                    .battle_resources
+                    .orders
+                    .recovery_levels
+                    .contains_key(&id)
+            );
+            let input = state.battle_resources.orders.inputs.as_ref().unwrap();
+            assert!(input.pools[&id].is_empty());
+            assert!(!input.upgrades.contains_key(&id));
+            assert_eq!(
+                input.terms[&(id, uoc_domain::ActionKind::Entrench)].level,
+                0
+            );
+            assert_eq!(state.stragglers, before.stragglers);
+        });
     }
 
     #[test]
     fn first_outage_to_zero_distinguishes_equipment_from_ordinary_steps() {
-        let state = outage_fixture(1, crate::StoreItem::Equipment("fixture".into()));
-        let changes = resolve(&state, vec![], |_| false).unwrap();
-        assert_eq!(changes.counters[0].supply, 0);
-        assert_eq!(changes.counters[0].at, Some(HexId(3)));
-        assert!(changes.resources.orders.inputs.unwrap().pools[&HqId(1)].is_empty());
+        let mut state = outage_fixture(1, crate::StoreItem::Equipment("fixture".into()));
+        check_refresh(&mut state, false, |state, before| {
+            let id = HqId(1);
+            assert_eq!(state.hqs[&id].supply, 0);
+            assert_eq!(state.hqs[&id].at, Some(HexId(3)));
+            let inputs = state.battle_resources.orders.inputs.as_ref().unwrap();
+            assert!(inputs.pools[&id].is_empty());
+            assert_eq!(state.stragglers, before.stragglers);
+        });
 
         let state = outage_fixture(1, crate::StoreItem::Step);
         let before = state.clone();

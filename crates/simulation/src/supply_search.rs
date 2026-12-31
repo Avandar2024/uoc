@@ -1250,6 +1250,9 @@ pub(crate) fn search_controlled_supply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{
+        assert_failure, checked_step, player_failure, player_step, submit, undo_all, undo_step,
+    };
     use uoc_logistics::supply_label::SupplyMovementCost;
 
     #[test]
@@ -2062,11 +2065,12 @@ mod tests {
     #[test]
     #[ignore = "requires installed St. Vith supply and control layers"]
     fn installed_st_vith_deployment_handoff_round_trip() {
-        use crate::rules::{LegacyRulesUnderReconstruction, execute_with};
-        use crate::session::IssuedCommand;
         use crate::state::HqBranchState;
-        use uoc_domain::{ActionActor, GameAction, HqId, NationalityCode, PhaseKind};
-        use uoc_scenario::scenario_rasters::battle::HqBranch::Operations;
+        use crate::{BattleGoal, GoalStatus, ObjectiveState};
+        use uoc_domain::{DomainEvent, GameAction, HqId, NationalityCode, ObjectiveId, PhaseKind};
+        use uoc_scenario::scenario_rasters::battle::{
+            GoalCondition, HqBranch::Operations, ObjectiveRule, Reward,
+        };
 
         installed_fixture_with(
             "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
@@ -2075,6 +2079,22 @@ mod tests {
                 let [outgoing, incoming] = layers.turn_sequence;
                 let mut sc = scenario.clone();
                 sc.deployment_enabled.insert(incoming, true);
+                // A synthetic outgoing reward and incoming HQ refresh both edit
+                // battle resources. The second edit must retain the first.
+                let goal = ObjectiveId(1);
+                let at = sc
+                    .playable_hexes
+                    .iter()
+                    .copied()
+                    .find(|h| sc.initial_ownership[h] == Some(outgoing))
+                    .unwrap();
+                let objective = ObjectiveState {
+                    id: goal,
+                    at: Some(at),
+                    player_faction: Some(outgoing),
+                    controlling_faction: Some(outgoing),
+                    primary: true,
+                };
                 let hub = sc
                     .initial_supply_hubs
                     .as_ref()
@@ -2125,23 +2145,29 @@ mod tests {
                     .unwrap()
                     .with_supply_conditions(weather.clone(), Default::default())
                     .unwrap()
-                    .with_routed_combat(orders.clone(), 42, [])
+                    .with_routed_combat(orders.clone(), 42, [objective.clone()])
                     .unwrap();
                     let action = if deploying {
                         GameAction::DeploymentEnd
                     } else {
                         GameAction::EndTurn
                     };
-                    let submit = |state: &mut GameState| {
-                        let cmd = IssuedCommand::for_tests(
-                            0,
-                            ActionActor::Human(outgoing),
-                            action.clone(),
-                        );
-                        execute_with(state, cmd, &LegacyRulesUnderReconstruction)
-                    };
+                    assert_eq!(session.revision(), 0);
+                    assert_eq!(session.state_for_tests().turn.active_faction, outgoing);
                     for connected in [true, false] {
                         let mut state = session.state_for_tests().clone();
+                        state.battle_resources.goals.insert(
+                            goal,
+                            BattleGoal {
+                                primary: true,
+                                rule: ObjectiveRule {
+                                    deadline: 1,
+                                    condition: GoalCondition::Capture,
+                                    reward: Some(Reward::Truck),
+                                },
+                                status: GoalStatus::Pending,
+                            },
+                        );
                         if !connected {
                             state
                                 .supply_sources
@@ -2164,12 +2190,9 @@ mod tests {
                             )]
                             .into(),
                         );
-                        let before = state.clone();
-                        let transition = submit(&mut state).unwrap();
+                        let (before, transition) = checked_step(&mut state, action.clone());
                         assert_eq!(state.turn.phase_kind, PhaseKind::Deployment);
                         assert_eq!(state.turn.active_faction, incoming);
-                        assert_eq!(state.turn.action_ordinal, before.turn.action_ordinal + 1);
-                        assert!(state.action_history().is_empty());
                         assert_eq!(state.supply_hubs[&hub.id].in_supply, Some(connected));
                         assert!(state.visibility.intel_markers[&incoming].is_empty());
                         assert_eq!(
@@ -2177,6 +2200,26 @@ mod tests {
                             before.visibility.hidden_hexes
                         );
                         assert_eq!(state.weather, before.weather);
+                        let resources = &state.battle_resources;
+                        assert_eq!(
+                            resources.goals[&goal].status,
+                            if deploying {
+                                GoalStatus::Pending
+                            } else {
+                                GoalStatus::Achieved
+                            }
+                        );
+                        assert_eq!(
+                            resources.truck_queues[&outgoing].available(0),
+                            before.battle_resources.truck_queues[&outgoing].available(0)
+                                + u32::from(!deploying)
+                        );
+                        assert_eq!(
+                            transition
+                                .events()
+                                .contains(&DomainEvent::TrucksChanged { faction: outgoing }),
+                            !deploying
+                        );
                         let h = &state.hqs[&id];
                         assert_eq!(
                             (h.supply, h.command_points),
@@ -2188,31 +2231,28 @@ mod tests {
                         assert_eq!(after.branches[&id][&Operations].level, u8::from(connected));
                         let pool = &after.inputs.as_ref().unwrap().pools[&id];
                         assert_eq!(pool[&u8::from(!connected)].len(), 1);
-                        crate::transition::undo_delta(&mut state, transition.delta()).unwrap();
-                        assert_eq!(state, before);
-                        assert_eq!(submit(&mut state).unwrap(), transition);
+                        undo_step(&mut state, &before, &transition);
+                        assert_eq!(submit(&mut state, action.clone()).unwrap(), transition);
                         if !connected {
                             // Capacity fails after the weighted branch draw. Neither the
                             // staged RNG nor the new salt may escape the rejected command.
                             let mut failed = before.clone();
                             failed.hqs.get_mut(&id).unwrap().max_cp = 1;
-                            let original = failed.clone();
-                            assert_eq!(
-                                submit(&mut failed),
-                                Err(SimulationError::NotImplemented(
-                                    "deployment HQ capacity below suppression"
-                                ))
+                            assert_failure(
+                                &mut failed,
+                                action.clone(),
+                                SimulationError::NotImplemented(
+                                    "deployment HQ capacity below suppression",
+                                ),
                             );
-                            assert_eq!(failed, original);
 
                             let mut failed = before;
                             failed.hqs.get_mut(&id).unwrap().supply = 1;
-                            let original = failed.clone();
-                            assert_eq!(
-                                submit(&mut failed),
-                                Err(SimulationError::NotImplemented("HQ straggler distribution"))
+                            assert_failure(
+                                &mut failed,
+                                action.clone(),
+                                SimulationError::NotImplemented("HQ straggler distribution"),
                             );
-                            assert_eq!(failed, original);
                         }
                     }
                 }
@@ -2317,17 +2357,12 @@ mod tests {
                         )
                         .unwrap();
                 }
-                let before = session.state_for_tests().clone();
-                let t = session
-                    .player_seat(actor)
-                    .submit(ActionIntent::new(
-                        0,
-                        GameAction::Combat {
-                            att_id: UnitId(1),
-                            dfe_id: UnitId(2),
-                        },
-                    ))
-                    .unwrap();
+                let attack = GameAction::Combat {
+                    att_id: UnitId(1),
+                    dfe_id: UnitId(2),
+                };
+                let (before, transition) =
+                    player_step(&mut session, actor, ActionIntent::new(0, attack));
                 let mut after = session.state_for_tests().clone();
                 assert_eq!(after.ownership.hex_owner[&d], Some(actor));
                 assert_ne!(before.visibility, after.visibility);
@@ -2348,8 +2383,7 @@ mod tests {
                         assert_eq!(h.in_supply, Some(sites.connected.contains(&h.id)));
                     }
                 }
-                crate::transition::undo_delta(&mut after, t.delta()).unwrap();
-                assert_eq!(after, before);
+                undo_step(&mut after, &before, &transition);
             },
         );
     }
@@ -2357,7 +2391,7 @@ mod tests {
     #[test]
     #[ignore = "requires installed Ardennes scenario and matching rasters"]
     fn installed_st_vith_trucks_use_live_routes() {
-        use uoc_domain::{ActionActor, ActionIntent, GameAction, TruckAllocation};
+        use uoc_domain::{ActionIntent, GameAction, TruckAllocation};
         installed_fixture_with(
             "_packages/dlc10/data/campaigns/ardennes.usc/scenarios/st_vith",
             true,
@@ -2389,21 +2423,12 @@ mod tests {
                         TruckAllocation { hex: b, change: 1 },
                     ],
                 };
-                let original = session.state_for_tests().clone();
-                let first = session
-                    .player_seat(actor)
-                    .submit(ActionIntent::new(0, deploy.clone()))
-                    .unwrap();
-                let second = session
-                    .player_seat(actor)
-                    .submit(ActionIntent::new(1, batch.clone()))
-                    .unwrap();
+                let first = player_step(&mut session, actor, ActionIntent::new(0, deploy.clone()));
+                let second = player_step(&mut session, actor, ActionIntent::new(1, batch.clone()));
                 let mut state = session.state_for_tests().clone();
                 assert_eq!(ids.map(|id| state.supply_hubs[&id].trucks), [3, 2]);
                 assert_eq!(state.battle_resources.truck_queues[&actor].available(0), 0);
-                crate::transition::undo_delta(&mut state, second.delta()).unwrap();
-                crate::transition::undo_delta(&mut state, first.delta()).unwrap();
-                assert_eq!(state, original);
+                undo_all(&mut state, [first, second]);
                 // Remove the two Axis sites to exercise forward placement on
                 // actual traffic edges. Keep the three Allied IDs, including 5.
                 let mut placement = scenario.clone();
@@ -2421,30 +2446,14 @@ mod tests {
                     .unwrap()
                 };
                 let mut build = fresh().with_initial_prepositioned_assets([]).unwrap();
-                let empty = build.state_for_tests().clone();
+                let unavailable =
+                    SimulationError::Rejected(crate::RuleRejection::TruckPositionNotSupplied);
                 for relief in [TerrainRelief::Alpine, TerrainRelief::Mountain] {
-                    let mut blocked = empty.clone();
+                    let mut blocked = build.state_for_tests().clone();
                     std::sync::Arc::make_mut(&mut blocked.relief).insert(a, relief);
-                    let before = blocked.clone();
-                    let cmd = crate::session::IssuedCommand::for_tests(
-                        0,
-                        ActionActor::Human(actor),
-                        deploy.clone(),
-                    );
-                    assert_eq!(
-                        crate::rules::execute_with(
-                            &mut blocked,
-                            cmd,
-                            &crate::rules::LegacyRulesUnderReconstruction
-                        ),
-                        Err(crate::RuleRejection::TruckPositionNotSupplied.into())
-                    );
-                    assert_eq!(blocked, before);
+                    assert_failure(&mut blocked, deploy.clone(), unavailable.clone());
                 }
-                let create = build
-                    .player_seat(actor)
-                    .submit(ActionIntent::new(0, deploy.clone()))
-                    .unwrap();
+                let create = player_step(&mut build, actor, ActionIntent::new(0, deploy.clone()));
                 let id = SupplyHubId(6);
                 let created = &build.state_for_tests().supply_hubs[&id];
                 assert_eq!(
@@ -2463,10 +2472,7 @@ mod tests {
                         TruckAllocation { hex: b, change: 3 },
                     ],
                 };
-                let swap = build
-                    .player_seat(actor)
-                    .submit(ActionIntent::new(1, replace))
-                    .unwrap();
+                let swap = player_step(&mut build, actor, ActionIntent::new(1, replace));
                 let mut rebuilt = build.state_for_tests().clone();
                 assert_eq!(rebuilt.supply_hubs[&id].at, b);
                 assert_eq!(rebuilt.supply_hubs[&id].trucks, 3);
@@ -2474,9 +2480,7 @@ mod tests {
                     rebuilt.battle_resources.truck_queues[&actor].available(0),
                     0
                 );
-                crate::transition::undo_delta(&mut rebuilt, swap.delta()).unwrap();
-                crate::transition::undo_delta(&mut rebuilt, create.delta()).unwrap();
-                assert_eq!(rebuilt, empty);
+                undo_all(&mut rebuilt, [create, swap]);
                 let mut occupied = fresh()
                     .with_initial_prepositioned_assets([crate::PrepositionedAssetState {
                         id: uoc_domain::AssetId(1),
@@ -2484,33 +2488,16 @@ mod tests {
                         kind: "fixture".into(),
                     }])
                     .unwrap();
-                let prior = occupied.state_for_tests().clone();
                 assert_eq!(
-                    occupied
-                        .player_seat(actor)
-                        .submit(ActionIntent::new(0, batch.clone())),
-                    Err(crate::RuleRejection::TruckPositionNotSupplied.into())
+                    player_failure(&mut occupied, actor, ActionIntent::new(0, batch.clone())),
+                    unavailable
                 );
-                assert_eq!(occupied.state_for_tests(), &prior);
                 // Simulate loss of sources without refreshing start-of-turn flags.
                 state.supply_sources.clear();
                 assert_eq!(state.supply_hubs[&ids[0]].in_supply, Some(true));
-                let before = state.clone();
+                assert_eq!(state.turn.active_faction, actor);
                 for action in [deploy, batch] {
-                    let cmd = crate::session::IssuedCommand::for_tests(
-                        0,
-                        ActionActor::Human(actor),
-                        action,
-                    );
-                    assert_eq!(
-                        crate::rules::execute_with(
-                            &mut state,
-                            cmd,
-                            &crate::rules::LegacyRulesUnderReconstruction
-                        ),
-                        Err(crate::RuleRejection::TruckPositionNotSupplied.into())
-                    );
-                    assert_eq!(state, before);
+                    assert_failure(&mut state, action, unavailable.clone());
                 }
             },
         );
@@ -2599,13 +2586,8 @@ mod tests {
                     .into(),
                 )
                 .unwrap();
-                session
-                    .player_seat(faction)
-                    .submit(ActionIntent::new(
-                        0,
-                        GameAction::EmergencySupply { hq_id: h, unit_id },
-                    ))
-                    .unwrap();
+                let supply = GameAction::EmergencySupply { hq_id: h, unit_id };
+                let step = player_step(&mut session, faction, ActionIntent::new(0, supply.clone()));
                 let state = session.state_for_tests();
                 assert_eq!(state.hqs[&h].command_points, 2);
                 let u = &state.units[&unit_id];
@@ -2618,6 +2600,11 @@ mod tests {
                     ),
                     (3, 1, 3, 1)
                 );
+                assert_eq!(
+                    player_failure(&mut session, faction, ActionIntent::new(1, supply)),
+                    SimulationError::Rejected(crate::RuleRejection::UnitIneligible)
+                );
+                undo_all(&mut session.state_for_tests().clone(), [step]);
             },
         );
     }
