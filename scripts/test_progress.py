@@ -169,7 +169,8 @@ def main() -> int:
             steps.append(test_command(args.mode, args.show_test_output))
         elif args.mode == "vector":
             steps.append(["cargo", "test", "--locked", "-p", "uoc-spatial", "--lib"])
-            steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "vector_raster::tests"])
+            steps.append(["cargo", "test", "--locked", *([] if args.show_test_output else ["--quiet"]),
+                          "-p", "uoc-numerics", "--lib", "--", "legacy_hex_geometry::tests", "vector_raster::tests"])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-numerics", "installed_vector_archives_smoke", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-spatial", "installed_vector_edges_are_symmetric", "--", "--ignored", *(["--nocapture"] if args.show_test_output else [])])
         elif args.mode == "control":

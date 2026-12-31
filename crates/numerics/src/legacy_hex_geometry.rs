@@ -67,7 +67,8 @@ impl LegacyHexGeometry {
         let u = (x / stripe).floor() as usize;
         let xr = x - u as f64 * stripe;
         let height = self.hex_height();
-        let shifted_y = y + if u % 2 == 0 { height / 2.0 } else { 0.0 };
+        let even_column = u.is_multiple_of(2);
+        let shifted_y = y + if even_column { height / 2.0 } else { 0.0 };
         let v = (shifted_y / height).floor() as usize;
         let yr = shifted_y - v as f64 * height;
         let mut result = (u, v);
@@ -77,7 +78,7 @@ impl LegacyHexGeometry {
                 result.0 = u
                     .checked_add(1)
                     .ok_or(LegacyGeometryError::InvalidCoordinate)?;
-                if u % 2 == 0 {
+                if even_column {
                     result.1 = v
                         .checked_sub(1)
                         .ok_or(LegacyGeometryError::InvalidCoordinate)?;
@@ -86,7 +87,7 @@ impl LegacyHexGeometry {
                 result.0 = u
                     .checked_add(1)
                     .ok_or(LegacyGeometryError::InvalidCoordinate)?;
-                if u % 2 == 1 {
+                if !even_column {
                     result.1 = v
                         .checked_add(1)
                         .ok_or(LegacyGeometryError::InvalidCoordinate)?;
@@ -105,7 +106,7 @@ impl LegacyHexGeometry {
     ) -> Result<(usize, usize, usize), LegacyGeometryError> {
         let (u, v) = self.cell(point)?;
         let cx = self.radius * (0.5 + 1.5 * u as f64);
-        let cy = self.hex_height() * (v as f64 + if u % 2 == 1 { 0.5 } else { 0.0 });
+        let cy = self.hex_height() * (v as f64 + if u.is_multiple_of(2) { 0.0 } else { 0.5 });
         let (x, y) = (point[0] - cx, point[1] - cy);
         let mut best_side = 0;
         let mut best_distance = f64::INFINITY;
@@ -126,6 +127,23 @@ impl LegacyHexGeometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_corners_resolve_the_row_using_the_origin_column() {
+        let grid = LegacyHexGeometry::new(4, 3, 1.0).unwrap();
+        let h = 3f64.sqrt();
+        // Cross the sloped sides on both sides of the row boundary.
+        for (x, y, from, to) in [
+            (1.0, 3.0 / 8.0, (0, 0), (1, 0)),
+            (1.0, 5.0 / 8.0, (0, 1), (1, 0)),
+            (2.5, 1.0 / 8.0, (1, 0), (2, 0)),
+            (2.5, 7.0 / 8.0, (1, 0), (2, 1)),
+        ] {
+            assert_eq!(grid.cell([x, y * h]), Ok(from));
+            assert_eq!(grid.cell([x + 0.25, y * h]), Ok(to));
+        }
+    }
+
     #[test]
     fn centers_and_side_midpoints_map_in_source_direction_order() {
         let g = LegacyHexGeometry::new(5, 5, 1.0).unwrap();

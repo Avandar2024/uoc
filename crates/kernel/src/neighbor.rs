@@ -142,7 +142,7 @@ pub fn all_ids(u: usize, v: usize, width: usize, height: usize) -> [Option<u32>;
     };
     let below = v.checked_sub(1);
     let above = if v + 1 < height { Some(v + 1) } else { None };
-    let (lower, upper) = if u % 2 == 0 {
+    let (lower, upper) = if u.is_multiple_of(2) {
         (below, Some(v))
     } else {
         (Some(v), above)
@@ -186,11 +186,10 @@ pub fn direction(u: usize, v: usize, x: usize, y: usize) -> Option<usize> {
         return None;
     };
     let same_row = v == y;
-    let odd_column = u % 2 != 0;
-    let (lower, upper) = if odd_column {
-        (same_row, above)
-    } else {
+    let (lower, upper) = if u.is_multiple_of(2) {
         (below, same_row)
+    } else {
+        (same_row, above)
     };
     if lower {
         Some(lower_side)

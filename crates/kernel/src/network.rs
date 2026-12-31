@@ -33,7 +33,7 @@ verus! {
     },
 ))]
 pub fn supply_deficit(value: i32) -> Option<SupplyDeficit> {
-    if value >= 0 && value <= 100 {
+    if (0..=100).contains(&value) {
         Some(SupplyDeficit((100 - value) as u32))
     } else {
         None

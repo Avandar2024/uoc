@@ -27,11 +27,7 @@ pub fn cell_count(width: usize, height: usize, limit: usize) -> Option<usize> {
     },
 ))]
 pub fn encode(u: usize, v: usize, height: usize) -> Option<usize> {
-    let row = match u.checked_mul(height) {
-        Some(row) => row,
-        None => return None,
-    };
-    row.checked_add(v)
+    u.checked_mul(height)?.checked_add(v)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures

@@ -66,6 +66,13 @@ The spatial unit tests cover directed rows with sparse IDs, isolated nodes,
 empty graphs, invalid offsets, out-of-range targets and noncanonical adjacency.
 An empty row belongs to a known node. An absent node returns `None`.
 
+The vector suite checks the corner transitions of even and odd columns,
+the six side directions, and line coordinates stored as either `f32` or `f64`.
+On 64-bit targets it also checks the last cell of a 65,536 by 65,536 grid.
+The grid can use every `u32` identifier. Adding another column exceeds the
+identifier range. This test uses only the dimensions and the corner's two
+edges, without allocating the full topology.
+
 With installed assets and converted Parquet data, run these from the project root.
 
 ```sh

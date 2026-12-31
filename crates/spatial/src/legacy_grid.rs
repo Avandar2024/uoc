@@ -608,6 +608,33 @@ mod tests {
         }
     }
 
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn last_hex_id_round_trips_without_wrapping_neighbors() {
+        // Only the dimensions are needed, so this does not allocate a full grid.
+        let side = 1 << 16;
+        let grid = LegacyGrid::new(side, side, usize::MAX).unwrap();
+        let corner = LegacyUv {
+            u: side - 1,
+            v: side - 1,
+        };
+        let last = HexId(u32::MAX);
+        assert_eq!(grid.id(corner).unwrap(), last);
+        assert_eq!(grid.uv(last).unwrap(), corner);
+        let up = HexId(u32::MAX - 1);
+        let left = HexId(u32::MAX - side as u32);
+        assert_eq!(
+            grid.neighbors(last).unwrap(),
+            [Some(up), None, None, None, None, Some(left)]
+        );
+        check_raster_pair(grid, last, up);
+        check_raster_pair(grid, last, left);
+        assert!(matches!(
+            LegacyGrid::new(side + 1, side, usize::MAX),
+            Err(LegacyGridError::InvalidDimensions)
+        ));
+    }
+
     proptest::proptest! {
         #[test]
         fn grid_ids_raster_edges_and_csr_agree(width in 1usize..=32, height in 1usize..=32) {

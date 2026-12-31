@@ -220,12 +220,55 @@ impl TrafficRaster {
     }
 }
 
+/// Installed line control points can have either f32 or f64 coordinates.
+/// A single point is valid and yields no segments via windows(2), as in
+/// europe_10/lines/rivers/10361.npy. Reject empty or malformed point sets.
+pub fn display_line(bytes: &[u8]) -> Result<Vec<[f32; 2]>, VectorRasterError> {
+    use ndarray_npy::ReadNpyExt;
+    let points = match Array2::<f32>::read_npy(bytes) {
+        Ok(points) => points,
+        Err(ndarray_npy::ReadNpyError::WrongDescriptor(_)) => Array2::<f64>::read_npy(bytes)
+            .map_err(VectorRasterError::Line)?
+            .mapv(|x| x as f32),
+        Err(e) => return Err(VectorRasterError::Line(e)),
+    };
+    if points.ncols() != 2 || points.nrows() == 0 || !points.iter().all(|x| x.is_finite()) {
+        return Err(VectorRasterError::InvalidShape);
+    }
+    Ok(points
+        .rows()
+        .into_iter()
+        .map(|row| [row[0], row[1]])
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::{Array, array};
-    use ndarray_npy::NpzWriter;
+    use ndarray_npy::{NpzWriter, WriteNpyExt};
     use std::io::Cursor;
+
+    #[test]
+    fn display_line_preserves_single_points_and_rejects_nonfinite_conversions() {
+        let mut bytes = Vec::new();
+        array![[1.5f32, 2.0]].write_npy(&mut bytes).unwrap();
+        assert_eq!(display_line(&bytes).unwrap(), [[1.5, 2.0]]);
+
+        bytes.clear();
+        array![[1.5f64, 2.0], [3.0, 0.25]]
+            .write_npy(&mut bytes)
+            .unwrap();
+        assert_eq!(display_line(&bytes).unwrap(), [[1.5, 2.0], [3.0, 0.25]]);
+
+        bytes.clear();
+        array![[f64::MAX, 0.0]].write_npy(&mut bytes).unwrap();
+        assert!(matches!(
+            display_line(&bytes),
+            Err(VectorRasterError::InvalidShape)
+        ));
+    }
+
     #[test]
     fn traffic_preserves_types_and_undefined_line_ids() {
         let mut w = NpzWriter::new(Cursor::new(Vec::new()));
@@ -299,26 +342,4 @@ mod tests {
                 && rail.sample(0, 0, 0).is_ok()
         );
     }
-}
-
-/// Installed line control points can have either f32 or f64 coordinates.
-/// A single point is valid and yields no segments via windows(2), as in
-/// europe_10/lines/rivers/10361.npy. Reject empty or malformed point sets.
-pub fn display_line(bytes: &[u8]) -> Result<Vec<[f32; 2]>, VectorRasterError> {
-    use ndarray_npy::ReadNpyExt;
-    let points = match Array2::<f32>::read_npy(bytes) {
-        Ok(points) => points,
-        Err(ndarray_npy::ReadNpyError::WrongDescriptor(_)) => Array2::<f64>::read_npy(bytes)
-            .map_err(VectorRasterError::Line)?
-            .mapv(|x| x as f32),
-        Err(e) => return Err(VectorRasterError::Line(e)),
-    };
-    if points.ncols() != 2 || points.nrows() == 0 || !points.iter().all(|x| x.is_finite()) {
-        return Err(VectorRasterError::InvalidShape);
-    }
-    Ok(points
-        .rows()
-        .into_iter()
-        .map(|row| [row[0], row[1]])
-        .collect())
 }
