@@ -76,12 +76,15 @@ pub(crate) fn attach_poses(
     }
 }
 
+type UnboundMarkers<'w, 's> =
+    Query<'w, 's, (Entity, &'static ViewDetails), (With<ProjectedObject>, Without<RenderBound>)>;
+
 /// When the application has installed a shared asset catalog, attach render handles.
 /// Default: no catalog => no visible primitives; it never fabricates game art.
 pub(crate) fn attach_meshes(
     mut commands: Commands,
     catalog: Option<Res<VisualAssetCatalog>>,
-    missing: Query<(Entity, &ViewDetails), (With<ProjectedObject>, Without<RenderBound>)>,
+    missing: UnboundMarkers,
 ) {
     let Some(catalog) = catalog else {
         return;
@@ -98,21 +101,25 @@ pub(crate) fn attach_meshes(
     }
 }
 
+type ProjectedPoses<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Ref<'static, uoc_presentation::VisibleHex>,
+        &'static mut RenderPose,
+        Option<&'static mut Transform>,
+        Option<&'static mut Visibility>,
+    ),
+    With<ProjectedObject>,
+>;
+
 /// A view can lose visibility at any moment, including missing/unverified layout.
 /// In those cases the renderer fails closed rather than showing stale coordinates.
 pub(crate) fn synchronize_poses(
     layout: Res<crate::RenderSpatialLayout>,
     frame: Option<Res<uoc_presentation::VisibleFrame>>,
     mut last_mask: Local<Option<u64>>,
-    mut query: Query<
-        (
-            Ref<uoc_presentation::VisibleHex>,
-            &mut RenderPose,
-            Option<&mut Transform>,
-            Option<&mut Visibility>,
-        ),
-        With<ProjectedObject>,
-    >,
+    mut query: ProjectedPoses,
 ) {
     let mask = frame.as_ref().map(|f| f.mask_generation());
     let refresh = *last_mask != mask;
@@ -131,10 +138,10 @@ pub(crate) fn synchronize_poses(
         match layout.position(hex.0) {
             Some(position) => {
                 pose.set_if_neq(RenderPose::Located(position));
-                if let Some(mut transform) = transform {
-                    if transform.translation != position {
-                        transform.translation = position;
-                    }
+                if let Some(mut transform) = transform
+                    && transform.translation != position
+                {
+                    transform.translation = position;
                 }
                 if let Some(mut visibility) = visibility {
                     // An approved objective may have a known pose outside the

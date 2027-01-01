@@ -108,8 +108,10 @@ impl Relief {
     pub(crate) fn top_faces(&self, id: HexId) -> impl Iterator<Item = [Vec3; 3]> + '_ {
         self.patches.get(&id).into_iter().flat_map(move |vertices| {
             self.indices
-                .chunks_exact(3)
-                .map(move |face| [0, 1, 2].map(|i| Vec3::from(vertices[face[i] as usize])))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(move |face| face.map(|i| Vec3::from(vertices[i as usize])))
         })
     }
 
@@ -178,7 +180,9 @@ fn hex_has_complete_upward_faces_and_picks_elevated_surface() {
     let (points, indices) = lattice(10);
     assert_eq!(indices.len(), 1800);
     let vertices: Vec<_> = points.iter().map(|p| [p.x, 0., p.y]).collect();
-    for face in indices.chunks_exact(3) {
+    let (faces, remainder) = indices.as_chunks::<3>();
+    assert!(remainder.is_empty());
+    for face in faces {
         let p = |i: usize| Vec3::from(vertices[face[i] as usize]);
         assert!((p(1) - p(0)).cross(p(2) - p(0)).y > 0.);
     }

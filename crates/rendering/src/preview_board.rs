@@ -1,6 +1,6 @@
 //! Native Bevy geometry for the diagnostic battle board.
 use crate::RenderSpatialLayout;
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use std::collections::BTreeMap;
 use uoc_domain::HexId;
 use uoc_presentation::{BridgeStage, VisibleFrame};
@@ -72,21 +72,26 @@ struct BoardTiles {
     entities: BTreeMap<HexId, Entity>,
 }
 
+#[derive(SystemParam)]
+struct BoardLayers<'w> {
+    surface: Res<'w, BoardSurface>,
+    ground: Option<Res<'w, ground::Ground>>,
+    sea: Option<Res<'w, water::Sea>>,
+    skin: Option<Res<'w, crate::art::BoardSkin>>,
+    map_lines: Option<Res<'w, map_lines::MapLines>>,
+    relief: Option<Res<'w, crate::relief::Relief>>,
+}
+
 fn synchronize_board(
     mut commands: Commands,
     frame: Res<VisibleFrame>,
     layout: Res<RenderSpatialLayout>,
     assets: Res<BoardAssets>,
-    surface: Res<BoardSurface>,
     mut tiles: Local<BoardTiles>,
-    ground: Option<Res<ground::Ground>>,
-    sea: Option<Res<water::Sea>>,
-    skin: Option<Res<crate::art::BoardSkin>>,
-    map_lines: Option<Res<map_lines::MapLines>>,
-    relief: Option<Res<crate::relief::Relief>>,
+    layers: BoardLayers,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let layout_changed = layout.is_changed() || surface.is_changed();
+    let layout_changed = layout.is_changed() || layers.surface.is_changed();
     if !layout_changed && tiles.mask_generation == Some(frame.mask_generation()) {
         return;
     }
@@ -107,8 +112,8 @@ fn synchronize_board(
         if tiles.entities.contains_key(&hex) {
             continue;
         }
-        let patch = ground.as_ref().and_then(|g| g.0.get(&hex));
-        let mesh = if let Some(terrain) = &relief {
+        let patch = layers.ground.as_ref().and_then(|g| g.0.get(&hex));
+        let mesh = if let Some(terrain) = &layers.relief {
             if let Some(handle) = tiles.handles.get(&hex) {
                 handle.clone()
             } else {
@@ -125,13 +130,17 @@ fn synchronize_board(
         } else {
             assets.mesh.clone()
         };
-        let kind = surface.0.get(&hex);
+        let kind = layers.surface.0.get(&hex);
         let mut tile = commands.spawn((
             Mesh3d(mesh),
             Transform::from_translation(at),
             Pickable::IGNORE,
         ));
-        if let Some(water) = sea.as_ref().filter(|_| kind == Some(&BoardTerrain::Sea)) {
+        if let Some(water) = layers
+            .sea
+            .as_ref()
+            .filter(|_| kind == Some(&BoardTerrain::Sea))
+        {
             tile.insert(MeshMaterial3d(water.0.clone()));
         } else {
             match patch.map(|p| &p.material) {
@@ -148,10 +157,10 @@ fn synchronize_board(
             }
         }
         let entity = tile.id();
-        if let (Some(map_lines), Some(terrain)) = (&map_lines, &relief) {
+        if let (Some(map_lines), Some(terrain)) = (&layers.map_lines, &layers.relief) {
             map_lines.attach(hex, entity, terrain, &mut commands, &mut meshes);
         }
-        if let Some(w) = &skin {
+        if let Some(w) = &layers.skin {
             w.0.attach(&mut commands, entity, hex);
         }
         tiles.entities.insert(hex, entity);

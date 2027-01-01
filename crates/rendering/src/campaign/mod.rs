@@ -41,6 +41,16 @@ impl Material2d for Overlay {
     }
 }
 
+// The page camera looks toward local +Z with -Y up. Keep a right-handed
+// view and reject a degenerate direction instead of choosing a fallback axis.
+fn page_view(eye: Vec3, rot: Quat) -> Option<Mat4> {
+    let target = eye + rot * Vec3::Z;
+    let forward = (target - eye).try_normalize()?;
+    let right = forward.cross(rot * Vec3::NEG_Y).try_normalize()?;
+    let basis = Mat3::from_rows(right, right.cross(forward), -forward);
+    Some(Mat4::from_mat3_translation(basis, basis * -eye))
+}
+
 // Restrict the configured perspective projection to the map plane. Inverting
 // its 3x3 homography lets the fragment shader recover reference-map UVs.
 fn mapping(p: &Projection, map: &str, aspect: f32) -> Result<(Mat4, Vec4, Vec4), Error> {
@@ -62,8 +72,8 @@ fn mapping(p: &Projection, map: &str, aspect: f32) -> Result<(Mat4, Vec4, Vec4),
     let [h, pitch, b] = p.camera_hpb.map(f32::to_radians);
     let rot = Quat::from_euler(EulerRot::YXZ, h, pitch, b);
     let eye = Vec3::from(p.camera_pos);
-    let m = Mat4::perspective_rh(p.camera_fovy.to_radians(), aspect, 0.01, 1000.)
-        * Mat4::look_at_rh(eye, eye + rot * Vec3::Z, rot * Vec3::NEG_Y)
+    let m = bevy::math::proj::perspective(p.camera_fovy.to_radians(), aspect, 0.01, 1000.)
+        * page_view(eye, rot).ok_or_else(missing)?
         * Mat4::from_rotation_y(angle.to_radians())
         * Mat4::from_translation(Vec3::new(x, y, z));
     let xyw = |v: Vec4| Vec3::new(v.x, v.y, v.w);
@@ -288,4 +298,45 @@ fn browse(
     if window.title != title {
         window.title = title;
     }
+}
+
+#[test]
+fn page_view_centers_the_eye_and_preserves_camera_axes() {
+    let eye = Vec3::new(3., 4., -2.);
+    let rot = Quat::from_euler(EulerRot::YXZ, 0.8, 0.6, -0.3);
+    let view = page_view(eye, rot).unwrap();
+    assert!(view.transform_point3(eye).abs_diff_eq(Vec3::ZERO, 1e-5));
+    for (local, expected) in [
+        (Vec3::X, Vec3::X),
+        (Vec3::NEG_Y, Vec3::Y),
+        (Vec3::Z, Vec3::NEG_Z),
+    ] {
+        assert!(
+            view.transform_vector3(rot * local)
+                .abs_diff_eq(expected, 1e-5)
+        );
+    }
+    assert!(page_view(Vec3::splat(f32::MAX), Quat::IDENTITY).is_none());
+}
+
+#[test]
+fn overhead_map_recovers_plane_coordinates_at_wide_aspect() {
+    let mut p = Projection {
+        camera_fovy: 90.,
+        camera_pos: [0., 2., 0.],
+        camera_hpb: [0., 90., 0.],
+        map_sizes: [("map".into(), [2., 0., 1.])].into(),
+        map_transforms: [("map".into(), [0.; 4])].into(),
+        map_uv_rect: [("map".into(), [0., 0., 1., 1.])].into(),
+        map_border_size: [("map".into(), [0.1, 0.2])].into(),
+    };
+    let (inverse, crop, border) = mapping(&p, "map", 2.).unwrap();
+    // At height two the plane covers half of the viewport on both axes.
+    let corner = inverse * Vec4::new(0.5, -0.5, 1., 0.);
+    assert!((corner.truncate() / corner.z).abs_diff_eq(Vec3::ONE, 1e-5));
+    assert_eq!(crop, Vec4::new(0., 0., 1., 1.));
+    assert_eq!(border, Vec4::new(0.1, 0.2, 0., 0.));
+
+    p.camera_pos = [0.; 3];
+    assert!(mapping(&p, "map", 2.).is_err());
 }

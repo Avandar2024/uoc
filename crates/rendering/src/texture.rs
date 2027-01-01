@@ -31,8 +31,8 @@ pub fn material_rgba(
     }
     let mut image = Image::new_uninit(
         Extent3d {
-            width: width,
-            height: height,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,

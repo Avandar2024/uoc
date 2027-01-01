@@ -1,5 +1,6 @@
 //! Fixed-angle camera controls in diagnostic world space, unrelated to map hexes.
 use bevy::{
+    ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine},
     prelude::*,
 };
@@ -32,48 +33,53 @@ impl MapCamera {
     }
 }
 
+#[derive(SystemParam)]
+pub(super) struct NavigationInput<'w> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    scroll: Res<'w, AccumulatedMouseScroll>,
+    conversion: Res<'w, MouseScrollPixelsPerLine>,
+}
+
 pub(super) fn navigate_camera(
     frame: Option<Res<uoc_presentation::VisibleFrame>>,
     layout: Option<Res<crate::RenderSpatialLayout>>,
     mut fitted: Local<bool>,
-    keys: Res<ButtonInput<KeyCode>>,
+    input: NavigationInput,
     time: Res<Time>,
-    scroll: Res<AccumulatedMouseScroll>,
-    conversion: Res<MouseScrollPixelsPerLine>,
     camera: Single<(&mut MapCamera, &mut Transform)>,
     inspected: super::InspectedMarker,
 ) {
+    let keys = &input.keys;
     let axis =
         |positive, negative| (keys.pressed(positive) as i8 - keys.pressed(negative) as i8) as f32;
     let direction = Vec2::new(
         axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
         axis(KeyCode::ArrowDown, KeyCode::ArrowUp),
     );
-    let lines = scroll.to_lines(&conversion).delta.y;
+    let lines = input.scroll.to_lines(&input.conversion).delta.y;
     let (mut camera, mut transform) = camera.into_inner();
-    if !*fitted || keys.just_pressed(KeyCode::Home) {
-        if let (Some(scope), Some(layout)) =
+    if (!*fitted || keys.just_pressed(KeyCode::Home))
+        && let (Some(scope), Some(layout)) =
             (frame.as_ref().and_then(|f| f.scope()), layout.as_ref())
+    {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        for at in scope
+            .visible_hexes()
+            .iter()
+            .filter_map(|id| layout.position(*id))
         {
-            let mut min = Vec3::splat(f32::INFINITY);
-            let mut max = -min;
-            for at in scope
-                .visible_hexes()
-                .iter()
-                .filter_map(|id| layout.position(*id))
-            {
-                min = min.min(at);
-                max = max.max(at);
-            }
-            if min.is_finite() {
-                let span = max - min;
-                camera.focus = (min + max) * 0.5 + Vec3::Z * span.z * 0.1;
-                camera.height = ((span.z + 1.) * 0.94)
-                    .max((span.x + 1.) * 0.76)
-                    .clamp(3., 120.);
-                *fitted = true;
-                *transform = camera.transform();
-            }
+            min = min.min(at);
+            max = max.max(at);
+        }
+        if min.is_finite() {
+            let span = max - min;
+            camera.focus = (min + max) * 0.5 + Vec3::Z * span.z * 0.1;
+            camera.height = ((span.z + 1.) * 0.94)
+                .max((span.x + 1.) * 0.76)
+                .clamp(3., 120.);
+            *fitted = true;
+            *transform = camera.transform();
         }
     }
     if keys.just_pressed(KeyCode::Home) {

@@ -464,6 +464,14 @@ lines 39–91 and the selected cinematics/*/campaign_map.yml. An inverse
 plane projection maps the paper image to the mask coordinates. Alignment,
 palette, line weights and transition timing are UNVERIFIED visual choices.
 
+The gallery uses a right-handed view. The camera rotation maps local +Z to
+the target direction and −Y to the up reference. The view rows are the unit
+right vector, the corrected up vector and the negative forward vector. The
+translation moves the eye to the origin in this basis. A degenerate basis
+or a non-finite plane fails the projection, as does an absolute plane
+determinant below `1e-7`. The overhead map fixture checks the inverse at
+a 2:1 viewport aspect ratio and rejects an eye on the map plane.
+
 The CPU computes a bounded eight-neighbor signed chamfer distance. RG8Unorm
 stores source coverage and distance in eighth-pixel units centered at 128.
 The WESL material composites up to four layers in declared order. Equal PNG

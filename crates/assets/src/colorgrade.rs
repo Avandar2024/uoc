@@ -16,12 +16,13 @@ impl Lut {
         }
         let depth = width / n;
         let mut rgba = Vec::with_capacity((width * n * 4) as usize);
+        let (pixels, _) = image.as_raw().as_chunks::<3>();
         // Horizontal blue slices. Each square stores red across and green down.
         // A 3D upload expects complete XY planes before advancing Z.
         for blue in 0..depth {
             for green in 0..n {
-                let offset = ((green * width + blue * n) * 3) as usize;
-                for rgb in image.as_raw()[offset..offset + 3 * n as usize].chunks_exact(3) {
+                let offset = (green * width + blue * n) as usize;
+                for rgb in &pixels[offset..offset + n as usize] {
                     rgba.extend_from_slice(rgb);
                     rgba.push(255);
                 }
@@ -81,5 +82,41 @@ impl Grades {
             units: env.cg_units,
             tables,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_upload_orders_red_then_green_then_blue() {
+        let strip = image::RgbImage::from_fn(4, 2, |x, y| {
+            image::Rgb([(x % 2) as u8, y as u8, (x / 2) as u8])
+        });
+        let lut = Lut::decode(strip).unwrap();
+        assert_eq!(lut.size, [2, 2, 2]);
+        assert_eq!(
+            lut.rgba.as_slice(),
+            [
+                [0, 0, 0, 255],
+                [1, 0, 0, 255],
+                [0, 1, 0, 255],
+                [1, 1, 0, 255],
+                [0, 0, 1, 255],
+                [1, 0, 1, 255],
+                [0, 1, 1, 255],
+                [1, 1, 1, 255],
+            ]
+            .as_flattened()
+        );
+    }
+
+    #[test]
+    fn strip_rejects_a_partial_blue_slice() {
+        assert!(matches!(
+            Lut::decode(image::RgbImage::new(5, 2)),
+            Err(Error::Format("colorgrade LUT dimensions"))
+        ));
     }
 }
