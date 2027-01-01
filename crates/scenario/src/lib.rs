@@ -49,6 +49,28 @@ pub struct InitialMapObjects {
     pub cities: BTreeSet<HexId>,
     pub ruined_cities: BTreeSet<HexId>,
 }
+
+impl InitialMapObjects {
+    fn validate_for_map(&self, map: &HexMap) -> Result<(), ScenarioValidationError> {
+        if !self.destroyed_bridges.is_subset(&self.permanent_bridges)
+            || !self.ruined_cities.is_subset(&self.cities)
+            || self
+                .pontoon_bridges
+                .keys()
+                .any(|edge| self.permanent_bridges.contains(edge))
+            || self
+                .permanent_bridges
+                .iter()
+                .chain(self.pontoon_bridges.keys())
+                .any(|edge| !map.edges().contains_key(edge))
+            || self.cities.iter().any(|hex| !map.has_hex(*hex))
+        {
+            return Err(ScenarioValidationError::InvalidMapObjects);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialSupplyHub {
     pub id: SupplyHubId,
@@ -211,23 +233,7 @@ impl ScenarioDefinition {
             }
         }
         if let Some(objects) = &self.initial_map_objects {
-            if !objects
-                .destroyed_bridges
-                .is_subset(&objects.permanent_bridges)
-                || !objects.ruined_cities.is_subset(&objects.cities)
-                || objects
-                    .pontoon_bridges
-                    .keys()
-                    .any(|edge| objects.permanent_bridges.contains(edge))
-                || objects
-                    .permanent_bridges
-                    .iter()
-                    .chain(objects.pontoon_bridges.keys())
-                    .any(|edge| !self.map.edges().contains_key(edge))
-                || objects.cities.iter().any(|hex| !self.map.has_hex(*hex))
-            {
-                return Err(ScenarioValidationError::InvalidMapObjects);
-            }
+            objects.validate_for_map(&self.map)?;
         }
         let mut source_ids = BTreeSet::new();
         for (id, source) in self.initial_supply_sources.iter().flatten() {
@@ -540,6 +546,41 @@ mod validation_tests {
         assert_eq!(
             scenario.validate(),
             Err(ScenarioValidationError::InvalidMapObjects)
+        );
+    }
+
+    #[test]
+    fn map_objects_are_validated_between_phase_values_and_supply_sources() {
+        let mut scenario = valid();
+        let faction = FactionId(1);
+        let source = SupplySourceId(1);
+        scenario.initial_supply_values.insert(faction, 101);
+        scenario.initial_map_objects = Some(InitialMapObjects {
+            cities: [HexId(99)].into(),
+            ..Default::default()
+        });
+        scenario.initial_supply_sources = Some(vec![(
+            source,
+            supply_sources::InitialSupplySource {
+                at: HexId(1),
+                faction,
+                kind: supply_sources::SourceKind::Rail,
+                value: 101,
+            },
+        )]);
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidPhaseSupplyValue(faction))
+        );
+        scenario.initial_supply_values.clear();
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidMapObjects)
+        );
+        scenario.initial_map_objects = Some(InitialMapObjects::default());
+        assert_eq!(
+            scenario.validate(),
+            Err(ScenarioValidationError::InvalidSupplySourceValue(source))
         );
     }
 

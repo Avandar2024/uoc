@@ -49,7 +49,7 @@ fn read(root: &Path, file: &Path) -> ScenarioResult<String> {
     if !resolved.starts_with(root) {
         return Err(invalid());
     }
-    Ok(std::fs::read_to_string(resolved).map_err(io)?)
+    std::fs::read_to_string(resolved).map_err(io)
 }
 impl CampaignRoute {
     pub fn load(source: &Path, directory: &Path, segments: &[String]) -> ScenarioResult<Self> {

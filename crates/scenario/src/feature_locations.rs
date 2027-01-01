@@ -108,12 +108,12 @@ impl FeatureLocations {
                 }
                 self.cities.insert(cell);
             }
-            if let Some(id) = feature.map_id {
-                if !seen_ids.insert(id) {
-                    return Err(ScenarioImportError::InvalidData {
-                        reason: "duplicate feature id",
-                    });
-                }
+            if let Some(id) = feature.map_id
+                && !seen_ids.insert(id)
+            {
+                return Err(ScenarioImportError::InvalidData {
+                    reason: "duplicate feature id",
+                });
             }
         }
         Ok(())
@@ -148,17 +148,29 @@ mod tests {
             .unwrap();
         assert_eq!(result.cities.len(), 1);
         let playable = result.cities.clone();
-        assert!(
-            result
-                .add_tile(
-                    "- {name: city, map_id: 1, position: [3.5, 3.4]}",
-                    geometry,
-                    false,
-                    &mut seen,
-                    Some(&playable)
-                )
-                .is_err()
-        );
+        // A duplicate outside the playable area is filtered before the ID check.
+        result
+            .add_tile(
+                "- {name: city, map_id: 1, position: [0.5, 0.0]}",
+                geometry,
+                false,
+                &mut seen,
+                Some(&playable),
+            )
+            .unwrap();
+        assert_eq!(result.cities, playable);
+        assert!(matches!(
+            result.add_tile(
+                "- {name: city, map_id: 1, position: [3.5, 3.4]}",
+                geometry,
+                false,
+                &mut seen,
+                Some(&playable),
+            ),
+            Err(ScenarioImportError::InvalidData {
+                reason: "duplicate feature id"
+            })
+        ));
         assert!(
             result
                 .add_tile(

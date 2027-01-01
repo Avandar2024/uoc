@@ -121,10 +121,10 @@ pub fn search_supply_frontier(
                 reason: "frontier position is not in topology",
             })?;
         for (next, edge) in neighbors {
-            if let Some(step) = policy.step(hex, next, edge)? {
-                if let Some(next_label) = label.advance(step)? {
-                    pending.push_back((next, next_label));
-                }
+            if let Some(step) = policy.step(hex, next, edge)?
+                && let Some(next_label) = label.advance(step)?
+            {
+                pending.push_back((next, next_label));
             }
         }
     }
@@ -364,6 +364,30 @@ mod tests {
         let result = search_supply_frontier(&graph, &[(HexId(1), empty)], &Costs, 1).unwrap();
         assert_eq!(result.at(HexId(1)), &[empty]);
         assert!(result.at(HexId(2)).is_empty());
+    }
+
+    #[test]
+    fn frontier_skips_blocked_and_unaffordable_edges_but_propagates_overflow() {
+        let topology = graph();
+        let label = SupplyLabel {
+            remaining: MovementPoints(1),
+            distance: u32::MAX,
+            ..start()
+        };
+        let seeds = [(HexId(1), label)];
+        let expensive = SupplyStep::new(SupplyMovementCost::points(2), 0);
+        let blocked =
+            DestinationSupplyPolicy::new([(HexId(2), None), (HexId(3), Some(expensive))].into());
+        let frontier = search_supply_frontier(&topology, &seeds, &blocked, 1).unwrap();
+        assert_eq!(frontier.at(HexId(1)), &[label]);
+        assert!(frontier.at(HexId(2)).is_empty());
+        assert!(frontier.at(HexId(3)).is_empty());
+
+        // With the one-point edge open, advancing the distance must fail.
+        assert_eq!(
+            search_supply_frontier(&topology, &seeds, &Costs, 1),
+            Err(LogisticsError::SupplyLabelOverflow)
+        );
     }
 
     #[test]
