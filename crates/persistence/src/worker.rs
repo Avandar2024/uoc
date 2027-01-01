@@ -46,7 +46,8 @@ pub enum SaveReply {
     },
     Loaded {
         id: SaveRequestId,
-        save: LoadedSave,
+        /// Keep the full load payload out of the queue slots for write receipts.
+        save: Box<LoadedSave>,
     },
     Failed {
         id: SaveRequestId,
@@ -87,8 +88,10 @@ fn execute(repo: &mut SqliteSaveRepository, job: SaveJob) -> SaveReply {
         ),
         SaveJob::Load { id, save_id } => (
             id,
-            repo.load_untrusted(&save_id)
-                .map(|save| SaveReply::Loaded { id, save }),
+            repo.load_untrusted(&save_id).map(|save| SaveReply::Loaded {
+                id,
+                save: Box::new(save),
+            }),
         ),
     };
     result.unwrap_or_else(|error| SaveReply::Failed { id, error })

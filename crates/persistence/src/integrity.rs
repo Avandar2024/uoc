@@ -38,7 +38,10 @@ mod tests {
         let h = chain_hash(Digest::ZERO, 1, b"a");
         assert_ne!(h, chain_hash(Digest::ZERO, 2, b"a"));
         assert_ne!(h, chain_hash(Digest::ZERO, 1, b"b"));
-        assert_eq!(verify_hash(b"a", hash_bytes(b"a")).is_ok(), true);
-        assert!(verify_hash(b"b", hash_bytes(b"a")).is_err());
+        assert!(verify_hash(b"a", hash_bytes(b"a")).is_ok());
+        assert!(matches!(
+            verify_hash(b"b", hash_bytes(b"a")),
+            Err(PersistenceError::IntegrityMismatch)
+        ));
     }
 }

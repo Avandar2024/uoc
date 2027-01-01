@@ -175,14 +175,14 @@ pub(super) fn record(
     journal: &mut Option<&mut BattleJournal>,
     transition: &Transition,
 ) -> ResultBox<()> {
-    if let Some(j) = journal {
-        if j.append(transition).is_err() {
-            eprintln!(
-                "Write not confirmed at revision {}. Play stopped. Reopen the slot to check its durable revision.",
-                transition.delta().after_revision()
-            );
-            return Err("autosave interrupted".into());
-        }
+    if let Some(j) = journal
+        && j.append(transition).is_err()
+    {
+        eprintln!(
+            "Write not confirmed at revision {}. Play stopped. Reopen the slot to check its durable revision.",
+            transition.delta().after_revision()
+        );
+        return Err("autosave interrupted".into());
     }
     Ok(())
 }
