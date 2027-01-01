@@ -189,36 +189,36 @@ impl AiCoordinator {
             return Ok(AiPulse::Interrupted { reason });
         }
         // Check actual outcome of the previous action. Never trust predicted state as fact.
-        if let Some(active) = self.active.as_mut() {
-            if let Some((idx, committed_revision)) = active.check_after {
-                if obs.revision() < committed_revision {
-                    return Ok(AiPulse::NeedObservation {
-                        revision: committed_revision,
-                    });
-                }
-                let step = &active.plan.steps[idx];
-                if !step.check_after.is_empty() {
-                    match guard.after(step, obs)? {
-                        Condition::Satisfied => {}
-                        Condition::InsufficientEvidence => {
-                            return Ok(AiPulse::BlockedOnEvidence {
-                                reason: "required post/precondition evidence unavailable",
-                            });
-                        }
-                        Condition::NotSatisfied => {
-                            self.active = None;
-                            self.non_movable.clear();
-                            return Ok(AiPulse::Interrupted {
-                                reason: "postcondition of committed action failed",
-                            });
-                        }
+        if let Some(active) = self.active.as_mut()
+            && let Some((idx, committed_revision)) = active.check_after
+        {
+            if obs.revision() < committed_revision {
+                return Ok(AiPulse::NeedObservation {
+                    revision: committed_revision,
+                });
+            }
+            let step = &active.plan.steps[idx];
+            if !step.check_after.is_empty() {
+                match guard.after(step, obs)? {
+                    Condition::Satisfied => {}
+                    Condition::InsufficientEvidence => {
+                        return Ok(AiPulse::BlockedOnEvidence {
+                            reason: "required post/precondition evidence unavailable",
+                        });
+                    }
+                    Condition::NotSatisfied => {
+                        self.active = None;
+                        self.non_movable.clear();
+                        return Ok(AiPulse::Interrupted {
+                            reason: "postcondition of committed action failed",
+                        });
                     }
                 }
-                self.non_movable
-                    .extend(step.reserve_on_success.iter().copied());
-                active.index += 1;
-                active.check_after = None;
             }
+            self.non_movable
+                .extend(step.reserve_on_success.iter().copied());
+            active.index += 1;
+            active.check_after = None;
         }
         if self
             .active
