@@ -11,12 +11,20 @@ use uoc_planning::{ActionCommitFeedback, ActionCommitStatus, ProposalId, Propose
 use uoc_presentation::{ActionOutcome, ActionRequest, CommandStatus, RequestId, UiRejectCode};
 
 #[derive(Debug, Error, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "No live AI request tracker yet.")
+)]
 pub(super) enum AiProtocolError {
     #[error("AI request correlation mismatch")]
     CorrelationMismatch,
 }
 /// The trusted host allocates `host_request_id`; untrusted AI cannot impersonate
 /// `ActionActor::System` or supply its own authenticated faction.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "AI dispatch needs an authenticated host seat.")
+)]
 pub(super) fn into_player_request(
     proposal: &ProposedAction,
     host_request_id: RequestId,
@@ -28,6 +36,10 @@ pub(super) fn into_player_request(
 }
 /// Report the actual authoritative commit result to AiCoordinator, never predicted
 /// success. Return errors on protocol mismatch rather than silently advancing.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "No live AI outcome reader yet.")
+)]
 pub(super) fn from_runtime_outcome(
     outcome: &ActionOutcome,
     expected: RequestId,
@@ -69,7 +81,9 @@ mod tests {
             action: GameAction::EndTurn,
         };
         let req = into_player_request(&proposed, RequestId(71));
+        assert_eq!(req.id, RequestId(71));
         assert_eq!(req.intent.expected_revision(), 11);
+        assert_eq!(req.intent.action(), &proposed.action);
         let outcome = ActionOutcome {
             id: RequestId(71),
             status: CommandStatus::Accepted {
@@ -77,6 +91,7 @@ mod tests {
             },
         };
         let feedback = from_runtime_outcome(&outcome, RequestId(71), proposed.id).unwrap();
+        assert_eq!(feedback.id, proposed.id);
         assert_eq!(
             feedback.status,
             ActionCommitStatus::Accepted { revision: 12 }
@@ -85,5 +100,38 @@ mod tests {
             from_runtime_outcome(&outcome, RequestId(72), proposed.id),
             Err(AiProtocolError::CorrelationMismatch)
         );
+    }
+
+    #[test]
+    fn rejections_keep_the_proposal_id_and_only_the_public_reason() {
+        let request = RequestId(71);
+        let proposal = ProposalId(5);
+        for (code, reason) in [
+            (UiRejectCode::StaleRevision, RejectionClass::StaleRevision),
+            (UiRejectCode::Unauthorized, RejectionClass::PermissionDenied),
+            (
+                UiRejectCode::InternalFailure,
+                RejectionClass::InternalFailure,
+            ),
+            (UiRejectCode::InvalidAction, RejectionClass::InvalidAction),
+            (
+                UiRejectCode::VisibilityUnavailable,
+                RejectionClass::InvalidAction,
+            ),
+            (UiRejectCode::NotInitialized, RejectionClass::InvalidAction),
+            (UiRejectCode::NotImplemented, RejectionClass::InvalidAction),
+        ] {
+            let outcome = ActionOutcome {
+                id: request,
+                status: CommandStatus::Rejected { code },
+            };
+            assert_eq!(
+                from_runtime_outcome(&outcome, request, proposal),
+                Ok(ActionCommitFeedback {
+                    id: proposal,
+                    status: ActionCommitStatus::Rejected { reason },
+                })
+            );
+        }
     }
 }

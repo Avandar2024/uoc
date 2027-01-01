@@ -55,7 +55,14 @@ def test_command(mode: str, show_test_output: bool = False) -> list[str]:
         # Pure-Rust only: avoids compiling Bevy/PBR/runtime during iterative AI work.
         return ["cargo", "test", *([] if show_test_output else ["--quiet"]), "-p", "uoc-planning", "--lib", *(["--", "--nocapture"] if show_test_output else [])]
     full = mode == "full"
-    packages = [] if full else (["-p", "uoc-persistence"] if mode == "persistence" else (["-p", "uoc-planning", "-p", "uoc-runtime"] if mode == "ai" else ["-p", "uoc-rendering", "-p", "uoc-presentation", "-p", "uoc-runtime", "-p", "uoc-game", "-p", "uoc-planning"]))
+    if full:
+        packages = []
+    elif mode == "persistence":
+        packages = ["-p", "uoc-persistence"]
+    elif mode == "ai":
+        packages = ["-p", "uoc-planning", "-p", "uoc-runtime", "--features", "uoc-runtime/ai-support"]
+    else:
+        packages = ["-p", "uoc-rendering", "-p", "uoc-presentation", "-p", "uoc-runtime", "-p", "uoc-game", "-p", "uoc-planning"]
     if shutil.which("cargo-nextest"):
         return ["cargo", "nextest", "run", *( ["--workspace"] if full else []), *packages,
                 "--show-progress=counter", "--status-level=" + ("all" if show_test_output else "fail"),
@@ -200,6 +207,12 @@ def main() -> int:
         if args.mode == "ai":
             steps.append(["cargo", "check", *([] if args.show_test_output else ["--quiet"]), "-p", "uoc-runtime", "--features", "ai-support"])
         if args.mode == "full":
+            # These private adapters have no live system registration in default builds.
+            steps.append([
+                "cargo", "test", "--locked", "-p", "uoc-runtime", "--lib",
+                "--features", "ai-support,save-support", "--", "ai_contract::", "save_bridge::",
+                *(["--nocapture"] if args.show_test_output else []),
+            ])
             # Nextest intentionally doesn't run doctests; always validate them separately.
             steps.append(["cargo", "test", *([] if args.show_test_output else ["--quiet"]), "--workspace", "--doc"])
     print(f"[PLAN] mode={args.mode}, stages={len(steps)}, heartbeat={args.heartbeat}s, timeout={args.timeout}s", flush=True)
