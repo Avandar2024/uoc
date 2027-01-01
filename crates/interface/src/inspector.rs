@@ -1,5 +1,5 @@
 //! Browses the current projection, never retaining an object's last known details.
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use uoc_domain::FactionId;
 use uoc_presentation::{
     InspectedObject, ProjectedObject, ViewDetails, VisibleFrame, VisibleHex, VisibleKey,
@@ -44,30 +44,42 @@ pub(super) fn pick_object(
 }
 
 #[derive(Default)]
-pub(super) struct Cursor {
+struct Cursor {
     generation: Option<u64>,
     viewer: Option<FactionId>,
     selected: Option<VisibleKey>,
 }
 
+#[derive(SystemParam)]
+pub(super) struct InspectorInput<'w, 's> {
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    picks: MessageReader<'w, 's, PickedObject>,
+    cursor: Local<'s, Cursor>,
+}
+
 pub(super) fn inspect_objects(
     frame: Res<VisibleFrame>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mut input: InspectorInput,
     types: Option<Res<OwnUnitLabels>>,
     mut commands: Commands,
     objects: Query<(Entity, &ProjectedObject, &VisibleHex, &ViewDetails)>,
     marked: Query<Entity, With<InspectedObject>>,
     mut label: Single<&mut Text, With<InspectorLabel>>,
-    mut cursor: Local<Cursor>,
-    mut picks: MessageReader<PickedObject>,
 ) {
-    let pressed = |key| keys.as_ref().is_some_and(|keys| keys.just_pressed(key));
+    let pressed = |key| {
+        input
+            .keys
+            .as_ref()
+            .is_some_and(|keys| keys.just_pressed(key))
+    };
     let previous = pressed(KeyCode::KeyP);
     let next = pressed(KeyCode::KeyN);
-    let pick = picks
+    let pick = input
+        .picks
         .read()
         .filter(|pick| pick.generation == frame.generation())
         .last();
+    let cursor = &mut input.cursor;
     if cursor.generation == Some(frame.generation()) && !previous && !next && pick.is_none() {
         return;
     }

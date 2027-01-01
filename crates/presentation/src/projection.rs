@@ -127,7 +127,7 @@ fn retire(
 
 /// Project a contiguous update only against its actual base. If multiple snapshots
 /// were accepted before Project, rebuild from the latest validated snapshot.
-pub(crate) fn synchronize(
+fn synchronize(
     mut commands: Commands,
     frame: Res<VisibleFrame>,
     mut index: ResMut<ProjectionIndex>,
